@@ -8,6 +8,8 @@ const engine = process.argv[2] || path.join(here, '..', 'engine', 'crucible-engi
 let fails = 0
 const check = (name, cond, info) => { if (!cond) { fails++; console.log(`FAIL ${name}${info ? ': ' + info : ''}`) } else console.log(`ok   ${name}`) }
 const byId = (res, id) => res.results.find(r => r.id === id) || {}
+// a request in the user's own words, for the checks on what reaches the agents (v5.6)
+const ASKED = 'Build a tool that runs end to end, the way I would run it, on a real case. Its records must be "readable" by every step.'
 
 { const { res, calls, logs } = await run(engine, 'trivial')
   check('trivial: exactly 3 agents (planner, solver, attacker)', calls.length === 3, calls.join(' '))
@@ -178,7 +180,7 @@ for (const sc of ['trivial', 'race', 'exhaustive', 'staged', 'multi', 'frontier'
 { const full = await run(engine, 'exhaustive')
   check('budget: ceiling recorded and respected on a normal run', full.res.budget && full.res.budget.agents <= full.res.budget.ceiling && !full.res.budget.wrapped, JSON.stringify(full.res.budget))
   const { res, calls, logs, prompts } = await run(engine, 'exhaustive', 'standard', { maxAgents: 9 })
-  const work = calls.filter(c => !['synthesizer', 'reflector'].includes(c)).length
+  const work = calls.filter(c => !['synthesizer', 'reflector', 'answer-check', 'answer-fix'].includes(c)).length
   check('budget: a run at its ceiling wraps up instead of spawning more', res.budget.wrapped && work <= 9 && calls.length < full.calls.length, `${work} work agents; ${calls.join(' ')}`)
   check('budget: wrapped run still synthesizes and writes a handoff', calls.includes('synthesizer') && /wrapped up early/.test(prompts.synthesizer || '') && /crucible-handoff\.md/.test(prompts.synthesizer || ''))
   check('budget: no errors when wrapping', !logs.some(l => /ERR/.test(l)), logs.filter(l => /ERR/.test(l)).join(' | ')) }
@@ -323,7 +325,7 @@ for (const sc of ['trivial', 'race', 'exhaustive', 'staged', 'multi', 'frontier'
   check('critical: a scope that is not critical gets one further attempt, not the full set', byId(res, 'x1').fanout.width === 2 && !calls.includes('solver:x1:r5') && res.plan.scopes.find(x => x.id === 'x1').critical === false && res.plan.scopes.find(x => x.id === 'proof').critical === true, JSON.stringify(byId(res, 'x1').fanout))
   check('critical: no errors', !logs.some(l => /ERR/.test(l)), logs.filter(l => /ERR/.test(l)).join(' | ')) }
 for (const m of [14, 16, 20]) { const { res, calls, logs } = await run(engine, 'own', 'standard', { maxAgents: m })
-  check(`critical: at a ceiling of ${m} agents the critical scopes are worked and reviewed; the extras give way`, byId(res, 'skel').final === 'verified' && byId(res, 'proof').final === 'verified' && !res.skipped.includes('proof') && ['unconverged', 'not_started'].includes(byId(res, 'x1').final) && calls.filter(c => !['synthesizer', 'reflector'].includes(c)).length <= m, res.results.map(x => x.id + ':' + x.final).join(' ') + ' skipped ' + JSON.stringify(res.skipped)) }
+  check(`critical: at a ceiling of ${m} agents the critical scopes are worked and reviewed; the extras give way`, byId(res, 'skel').final === 'verified' && byId(res, 'proof').final === 'verified' && !res.skipped.includes('proof') && ['unconverged', 'not_started'].includes(byId(res, 'x1').final) && calls.filter(c => !['synthesizer', 'reflector', 'answer-check', 'answer-fix'].includes(c)).length <= m, res.results.map(x => x.id + ':' + x.final).join(' ') + ' skipped ' + JSON.stringify(res.skipped)) }
 { const { logs } = await run(engine, 'own', 'standard', { maxAgents: 14 })
   check('critical: a skipped step says what the budget is kept for', logs.some(l => /kept for parts not yet started/.test(l))) }
 { const { res } = await run(engine, 'exhaustive')
@@ -332,7 +334,7 @@ for (const m of [14, 16, 20]) { const { res, calls, logs } = await run(engine, '
   check('critical: a later layer whose plan marks nothing keeps all of its scopes critical', res.plan.scopes.every(x => x.critical === null) && res.layers.length === 2) }
 { const { res, prompts } = await run(engine, 'own', 'standard', { badOwner: true, planOnly: true })
   check('plan checks: a success item whose owner is not a scope is reported, in the plan and to the plan critic', res.plan.lint.some(l => /S2 .* names an owner that is not a scope: "nobody"/.test(l)) && /Mechanical checks found/.test(prompts['plan-critic:v1'] || ''), JSON.stringify(res.plan.lint))
-  const ok = await run(engine, 'own', 'standard', { planOnly: true })
+  const ok = await run(engine, 'own', 'standard', { planOnly: true, problem: ASKED, quotes: true })
   check('plan checks: a plan with owners, items and a chosen critical set passes them', ok.res.plan.lint.length === 0 && ok.res.cost.critical.join() === 'skel,proof' && ok.res.cost.criticalAgents > 0, JSON.stringify(ok.res.plan.lint))
   check('plan rules: the planner is told about ownership, the skeleton, the early proof and the critical mark', /11\. Ownership\./.test(ok.prompts.planner) && /the skeleton/.test(ok.prompts.planner) && /end-to-end proof/.test(ok.prompts.planner) && /13\. Mark what is critical/.test(ok.prompts.planner)) }
 { const { res, calls } = await run(engine, 'exhaustive', 'standard', { cls: 'test_strength' })
@@ -370,6 +372,64 @@ for (const m of [14, 16, 20]) { const { res, calls, logs } = await run(engine, '
 for (const sc of ['own', 'fix', 'stop']) { const a = await run(engine, sc), b = await run(engine, sc)
   check(`resume ${sc}: the same plan builds the same prompts every time`, JSON.stringify(a.prompts) === JSON.stringify(b.prompts) && JSON.stringify(a.calls.slice().sort()) === JSON.stringify(b.calls.slice().sort())) }
 // the review pack (run selection, digest, what the user said afterwards, expectations, probe verdict): Python, on made-up runs
+// the user's own words (v5.6): the agents that work on the request or judge it get the words, not only the planner's reading
+{ const { res, prompts, calls } = await run(engine, 'own', 'standard', { problem: ASKED, quotes: true })
+  const said = `THE USER'S REQUEST, in their own words:\n<<<\n${ASKED}\n>>>`
+  check('words: every solver and every attacker gets the request as the user wrote it', calls.filter(c => /^(solver|critic):/.test(c)).every(c => prompts[c].includes(said)), calls.filter(c => /^(solver|critic):/.test(c) && !prompts[c].includes(said)).join(' '))
+  check('words: it is there to read the part as the user meant it, not to widen it', /not so that you widen it/.test(prompts['solver:skel:r1']) && /The planner's reading of the whole problem \(orientation only\): p/.test(prompts['solver:skel:r1']))
+  check('words: the owner of an item sees the words the item rests on', prompts['solver:proof:r1'].includes('S1: the tool runs end to end on a real case (the user\'s words: "runs end to end ... on a real case")') && !prompts['solver:x1:r1'].includes('the user\'s words: "'))
+  check('words: the roles that judge the whole get the request in full', [Object.keys(prompts).find(l => l.startsWith('completeness')), 'synthesizer', 'answer-check'].every(l => l && prompts[l].includes(said)))
+  check('words: a quote that is in the request passes the plan checks whatever its case, quote marks or an ellipsis', res.plan.lint.length === 0, JSON.stringify(res.plan.lint))
+  check('words: the planner is told to quote and why', /Give each item its quote: the user's own words it rests on, copied exactly/.test(prompts.planner)) }
+{ const long = 'A requirement. '.repeat(400)
+  const { prompts } = await run(engine, 'own', 'standard', { problem: long })
+  check('words: a long request is cut for the many and whole for the few', prompts['solver:skel:r1'].includes('(the first 2500 characters; the whole text is in /tmp/run/problem.md)') && !prompts['solver:skel:r1'].includes(long) && prompts.synthesizer.includes(long) && prompts['answer-check'].includes(long)) }
+{ const made = await run(engine, 'own', 'standard', { planOnly: true, problem: ASKED, quotes: 'made-up' })
+  check('plan checks: a quote that is not in the request is reported, in the plan and to the plan critic', made.res.plan.lint.some(l => /success item S1 quotes words that are not in the user's request: "it must also print a weekly report"/.test(l)) && /quotes words that are not in the user's request/.test(made.prompts['plan-critic:v1'] || ''), JSON.stringify(made.res.plan.lint))
+  const none = await run(engine, 'own', 'standard', { planOnly: true, problem: ASKED })
+  check('plan checks: a plan whose items quote nothing is reported', none.res.plan.lint.length === 1 && /no success item quotes the user's own words/.test(none.res.plan.lint[0]), JSON.stringify(none.res.plan.lint))
+  const ctx = await run(engine, 'own', 'standard', { planOnly: true, problem: 'Build it.', context: ASKED, quotes: true })
+  check('plan checks: words from the context the user gave count as theirs', ctx.res.plan.lint.length === 0, JSON.stringify(ctx.res.plan.lint)) }
+{ const { prompts, calls } = await run(engine, 'exhaustive', 'standard', { planOnly: true, revisePlan: true, context: 'the user said: keep it small' })
+  check('words: a plan revision keeps the context the first plan had', calls.includes('planner:v2') && prompts['planner:v2'].includes('CONTEXT FROM THE USER / MAIN SESSION:\nthe user said: keep it small'), calls.join(' ')) }
+{ const { prompts } = await run(engine, 'exhaustive', 'standard', { leftover: 'material' })
+  const rp = Object.keys(prompts).find(l => l.startsWith('repair:'))
+  check('words: a repair after the review is told the statement it repairs against', !!rp && /Pinned statement of the scope: s\nSuccess criterion: c/.test(prompts[rp])) }
+// a part that builds on another is told when that one did not hold (v5.6)
+{ const bad = await run(engine, 'staged', 'standard', { refute: 'a' })
+  check('order: a part whose prerequisite was discarded is told so and not to build on it as a fact', bad.res.results.find(r => r.id === 'a').final === 'debunked' && /NOT ESTABLISHED: a \(debunked\)\..*Do not build on its claim as a fact.*return blocked/.test(bad.prompts['solver:b:r1'] || ''), bad.res.results.map(r => r.id + ':' + r.final).join(' '))
+  const good = await run(engine, 'staged')
+  check('order: a part whose prerequisite held gets no such note', good.res.results.find(r => r.id === 'a').final === 'verified' && !/NOT ESTABLISHED/.test(good.prompts['solver:b:r1']) && /Results of prerequisite scopes \(each with the status it ended in\):\n- a \[verified\]/.test(good.prompts['solver:b:r1'])) }
+// the floor holds against what the user types (v5.6): a typed model or effort can raise a checker, never lower it under its solver
+{ const low = await run(engine, 'race', 'standard', { models: { critic: 'sonnet' }, effort: { critic: 'low' } })
+  check('floor: a checker typed below its solver is raised to it', low.models['solver:a:r1'] === 'opus' && low.models['critic:a:r1'] === 'opus' && low.efforts['critic:a:r1'] === 'high', `${low.models['critic:a:r1']}@${low.efforts['critic:a:r1']}`)
+  const up = await run(engine, 'exhaustive', 'standard', { models: { solver: 'opus' } })
+  check('floor: a solver typed up takes its checkers and reviewers with it', up.models['solver:c:r1'] === 'opus' && up.models['critic:c:r1'] === 'opus' && Object.keys(up.models).filter(l => /^debunk:c:/.test(l)).every(l => up.models[l] === 'opus'), `${up.models['critic:c:r1']} ${Object.keys(up.models).filter(l => /^debunk:c:/.test(l)).map(l => up.models[l])}`)
+  const hi = await run(engine, 'exhaustive', 'standard', { models: { critic: 'opus' }, effort: { solver: 'low' } })
+  check('floor: a typed model or effort that does not break it is used as typed', hi.models['critic:c:r1'] === 'opus' && hi.efforts['solver:c:r1'] === 'low' && hi.models['solver:c:r1'] === 'sonnet') }
+// the answer check (v5.6): the merged reply is held against the user's words and the record by an agent that did not write it
+{ const A1 = { id: 'A1', kind: 'overstated', quote: 'both results are settled', record: 'scopes/b/round-02/claim.md says it is a dead end', correction: 'The second result is not confirmed.' }
+  const A2 = { id: 'A2', kind: 'lost', quote: 'readable by every step', record: 'scopes/c/claim.md', correction: 'One more point matters: the records need a version field.' }
+  const first = 'The reply as first written: both results are settled and confirmed.'
+  const clean = await run(engine, 'exhaustive', 'standard', { problem: ASKED })
+  const pc = clean.prompts['answer-check'] || ''
+  check('answer check: it runs after the reply is written, on the strongest route, and no correction is started when it finds nothing', clean.calls.indexOf('answer-check') > clean.calls.indexOf('synthesizer') && !clean.calls.includes('answer-fix') && clean.models['answer-check'] === 'opus' && clean.efforts['answer-check'] === 'high' && clean.res.answerCheck.status === 'clean' && clean.res.synthesis.user_answer === first, JSON.stringify(clean.res.answerCheck))
+  check('answer check: it gets the reply, the user\'s words and every part with its status and files', pc.includes(first) && pc.includes(ASKED) && /- d: d \[debunked\]/.test(pc) && /- a: a \[verified\].*\(files: \/tmp\/run\/scopes\/a\//.test(pc) && /Only "verified" is settled/.test(pc))
+  const fixed = await run(engine, 'exhaustive', 'standard', { answerIssues: [A1, A2] })
+  check('answer check: what it finds is worked in once, and the record says what was found', fixed.calls.filter(c => c === 'answer-fix').length === 1 && fixed.calls.filter(c => c === 'answer-check').length === 1 && fixed.res.answerCheck.status === 'corrected' && /^The corrected reply/.test(fixed.res.synthesis.user_answer) && !/Read with care/.test(fixed.res.synthesis.user_answer) && /## Answer check\n- A1 \[overstated, applied\]/.test(fixed.res.synthesis.report), JSON.stringify(fixed.res.answerCheck))
+  check('answer check: the correcting agent gets the reply and each point with its record', (fixed.prompts['answer-fix'] || '').includes(first) && /- A1 \[overstated\] passage: "both results are settled" \| record: scopes\/b/.test(fixed.prompts['answer-fix']) && /Judge each on the record/.test(fixed.prompts['answer-fix']))
+  const rej = await run(engine, 'exhaustive', 'standard', { answerIssues: [A1, A2], answerReject: 'A2' })
+  check('answer check: a point the record refutes is rejected with its reason and does not reach the user', rej.res.answerCheck.issues.find(x => x.id === 'A2').outcome === 'rejected' && /the file says otherwise/.test(rej.res.synthesis.report) && !/version field/.test(rej.res.synthesis.user_answer))
+  const part = await run(engine, 'exhaustive', 'standard', { answerIssues: [A1, A2], answerFix: 'partial' })
+  check('answer check: a point neither worked in nor refuted is added to the reply in plain words', /^The corrected reply/.test(part.res.synthesis.user_answer) && /\*\*Read with care\.\*\*[^]*- One more point matters: the records need a version field\./.test(part.res.synthesis.user_answer) && !/- The second result is not confirmed\./.test(part.res.synthesis.user_answer) && part.res.answerCheck.issues.find(x => x.id === 'A2').outcome === 'added', part.res.synthesis.user_answer)
+  for (const how of ['fail', 'short']) { const f = await run(engine, 'exhaustive', 'standard', { answerIssues: [A1, A2], answerFix: how })
+    check(`answer check: when the correction ${how === 'fail' ? 'fails' : 'comes back cut off'} the first reply is kept and every point is added to it`, f.res.synthesis.user_answer.startsWith(first) && /- The second result is not confirmed\.\n- One more point matters/.test(f.res.synthesis.user_answer) && /the correction failed/.test(f.res.answerCheck.status), f.res.synthesis.user_answer) }
+  const nochk = await run(engine, 'exhaustive', 'standard', { answerCheck: 'fail' })
+  check('answer check: a checker that returns nothing leaves the reply as it was and says it was not checked', nochk.res.synthesis.user_answer === first && /^not checked/.test(nochk.res.answerCheck.status))
+  const one = await run(engine, 'trivial')
+  check('answer check: a single part has no merged reply to check', !one.calls.includes('answer-check') && one.res.answerCheck === null)
+  const est0 = await run(engine, 'exhaustive', 'standard', { planOnly: true })
+  check('answer check: the estimate counts it', est0.res.cost.estimate.agents >= 2) }
 { const { spawnSync } = await import('child_process')
   const r = spawnSync('python3', [path.join(here, 'test_review.py')], { encoding: 'utf8' })
   check('review pack: tests/test_review.py passes', r.status === 0, (r.stderr || '').split('\n').slice(-12).join(' | '))

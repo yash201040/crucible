@@ -257,6 +257,8 @@ def run_digest(run_dir: Path, row: dict | None = None) -> dict:
         finals[x.get("final")] = finals.get(x.get("final"), 0) + 1
     syn = res.get("synthesis") or {}
     items = syn.get("success_items") or []
+    ac = res.get("answerCheck") or None
+    asked = (res.get("plan") or {}).get("successItems") or []
     sol = [a for a in m.get("agents") or [] if a.get("role") == "solver"]
     b = res.get("budget") or {}
     skipped = list(res.get("skipped") or []) + [x.get("id") for x in results if x.get("final") == "not_started"]
@@ -277,8 +279,13 @@ def run_digest(run_dir: Path, row: dict | None = None) -> dict:
         "answer": {"solved": syn.get("solved"), "confidence": syn.get("confidence"), "contradictions": len(syn.get("contradictions") or []), "human_review_items": len(syn.get("human_review_items") or []),
                    "answer_file": (run_dir / "answer.md").exists(), "handoff_file": (run_dir / "crucible-handoff.md").exists(), "inline": bool(syn.get("inline")),
                    "success_items": {s: sum(1 for it in items if it.get("status") == s) for s in sorted({it.get("status") for it in items})} if items else None,
-                   "open_blocking_recorded": sum(p["open_left"] or 0 for p in parts) if any(p["open_left"] is not None for p in parts) else None},
-        "plan": {"parts": len((res.get("plan") or {}).get("scopes") or []), "lint": (res.get("plan") or {}).get("lint"), "review": (res.get("plan") or {}).get("review_status"), "layers": res.get("layers")},
+                   "open_blocking_recorded": sum(p["open_left"] or 0 for p in parts) if any(p["open_left"] is not None for p in parts) else None,
+                   # the check of the merged reply (v5.6): how many points it found, of what kind, and what became of them
+                   "check": ({"status": ac.get("status"), "points": len(ac.get("issues") or []),
+                              "by_kind": {k: sum(1 for i in ac.get("issues") or [] if i.get("kind") == k) for k in sorted({i.get("kind") for i in ac.get("issues") or []})},
+                              "by_outcome": {k: sum(1 for i in ac.get("issues") or [] if i.get("outcome") == k) for k in sorted({i.get("outcome") for i in ac.get("issues") or []})}} if ac else None)},
+        "plan": {"parts": len((res.get("plan") or {}).get("scopes") or []), "lint": (res.get("plan") or {}).get("lint"), "review": (res.get("plan") or {}).get("review_status"), "layers": res.get("layers"),
+                 "items": len(asked), "items_quoted": sum(1 for it in asked if str(it.get("quote") or "").strip())},
         "paid_calls": m.get("paid_calls"), "parts": parts,
     }
 
@@ -358,6 +365,8 @@ METRICS = {
     "agents.returned_nothing_share": lambda d: _share(len(d.get("agents_returned_nothing") or []), d.get("agents")),
     "between_parts.requests_unanswered": lambda d: len((d.get("between_parts") or {}).get("requests_unanswered") or []),
     "answer.open_blocking_recorded": lambda d: (d.get("answer") or {}).get("open_blocking_recorded"),
+    "answer.check_points": lambda d: ((d.get("answer") or {}).get("check") or {}).get("points") if not str(((d.get("answer") or {}).get("check") or {}).get("status") or "not").startswith("not") else None,
+    "plan.items_quoted_share": lambda d: _share((d.get("plan") or {}).get("items_quoted", 0), (d.get("plan") or {}).get("items")),
 }
 OPS = {"<=": lambda v, t: v <= t, ">=": lambda v, t: v >= t, "==": lambda v, t: v == t}
 MIN_AGENTS = 15     # a run smaller than this says little about attempts, budget or context

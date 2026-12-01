@@ -132,6 +132,30 @@
    "why": "a helper that is stopped, fails or runs out of time costs tokens and hands back nothing; holds only for runs in which a solver started at least one. The effect helpers are meant to have, fewer solvers past 300K tokens of context, is the number of v5.1-part-size (53 of 100 solvers on the first v5.0 run)",
    "status": "open",
    "checked": []
+  },
+  {
+   "id": "v5.6-answer-check-earns-its-place",
+   "since": "v5.6",
+   "change": "one fresh agent checks the merged reply against the user's words and the record, and what it finds is worked in once",
+   "metric": "answer.check_points",
+   "baseline": null,
+   "op": ">=",
+   "target": 1,
+   "why": "the reply was the one result no agent had checked; if the check finds nothing over several large runs it is two agents per run for nothing and should be removed",
+   "status": "open",
+   "checked": []
+  },
+  {
+   "id": "v5.6-items-rest-on-the-users-words",
+   "since": "v5.6",
+   "change": "each item of the success definition carries the user's own words it rests on, and those words go to the agents that work on it",
+   "metric": "plan.items_quoted_share",
+   "baseline": 0,
+   "op": ">=",
+   "target": 0.6,
+   "why": "until v5.6 solvers and checkers saw only the planner's rewording of the request; a rewording can lose or change what was asked",
+   "status": "open",
+   "checked": []
   }
  ]
 }

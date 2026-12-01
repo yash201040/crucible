@@ -37,7 +37,7 @@ export const meta = {
 const A = args || {}
 // Bumped with every behaviour change. The front desk passes expectVersion; a stale snapshot (e.g. a launch by
 // name that resolved to a registry copy loaded before an install) then fails loudly instead of ignoring new args.
-const ENGINE_VERSION = 'v5.5'
+const ENGINE_VERSION = 'v5.6'
 if (A.expectVersion && A.expectVersion !== ENGINE_VERSION) throw new Error(`crucible-engine ${ENGINE_VERSION} launched, but ${A.expectVersion} was expected: launch by scriptPath (~/.claude/workflows/crucible-engine.js)`)
 if (!A.runDir || !A.problem) throw new Error('crucible-engine needs args.runDir and args.problem')
 const RUN = String(A.runDir).replace(/\/+$/, '')
@@ -93,7 +93,7 @@ const parseRoute = t => {
   return { provider: m[1] || 'claude', model: m[2] === 'session' ? null : m[2], effort: m[3] || null, id: t }
 }
 // contract, appeal and the repair check are the attacking side; a repair is the solving side
-const ROLE_OF = { contract: 'critic', appeal: 'critic', repair_check: 'critic', repair: 'solver' }
+const ROLE_OF = { contract: 'critic', appeal: 'critic', repair_check: 'critic', repair: 'solver', answer_check: 'gaps', answer_fix: 'synth' }
 function routeOf(role, tn, seat, table) {
   const roles = (table || RT).roles
   let e = roles[role]
@@ -201,7 +201,7 @@ const reserveFor = (exceptId, critOnly) => Math.ceil([...NOT_STARTED.values()].f
 // allowance weight of a route's model (opus = 1; a non-Claude route costs money, not allowance)
 const wOf = rt => (!rt || rt.model === null ? 1 : rt.provider !== 'claude' ? 0 : (RT.weight[rt.model] !== undefined ? RT.weight[rt.model] : 1))
 const scopeWeight = sc => (wOf(routeOf('solver', tierName(sc))) + wOf(routeOf('critic', tierName(sc)))) / 2
-const estimateAgents = p => Math.ceil(p.scopes.reduce((n, s) => n + scopeCost(s), 0) + (p.scopes.length > 1 ? 1 : 0) + (A.noReflect ? 0 : 1) + (p.complexity_tier === 'S' ? 0 : D.gapIters))
+const estimateAgents = p => Math.ceil(p.scopes.reduce((n, s) => n + scopeCost(s), 0) + (p.scopes.length > 1 ? (p.complexity_tier === 'S' ? 1 : 2) : 0) + (A.noReflect ? 0 : 1) + (p.complexity_tier === 'S' ? 0 : D.gapIters))
 // weeklyPct counts each agent by its model's weight: a Sonnet agent draws about half of what an Opus agent draws
 const weightedAgents = p => p.scopes.reduce((n, s) => n + scopeCost(s) * scopeWeight(s), 0) + ((p.scopes.length > 1 ? 1 : 0) + 1 + (p.complexity_tier === 'S' ? 0 : D.gapIters)) * wOf(routeOf('planner'))
 const costOf = (n, w = 1) => ({ agents: n, outTokensM: +(n * CALIB.outPerAgent / 1e6).toFixed(1), weeklyPct: Math.round(100 * n * w * CALIB.outPerAgent / CALIB.weeklyOut) })
@@ -295,15 +295,24 @@ const j = o => JSON.stringify(o, null, 1)
 const scopeDir = id => `${RUN}/scopes/${id}`
 const roundDir = (id, r) => `${scopeDir(id)}/round-${pad(r)}`
 // overrides typed by the user (args.effort / args.models) are keyed by the five role families
-const FAMILY = { plan_critic: 'critic', contract: 'critic', critic2: 'critic', referee: 'critic', appeal: 'critic', repair_check: 'critic', gaps: 'critic', repair: 'solver', fetcher: 'solver', strategist: 'planner' }
+const FAMILY = { plan_critic: 'critic', contract: 'critic', critic2: 'critic', referee: 'critic', appeal: 'critic', repair_check: 'critic', gaps: 'critic', answer_check: 'critic', answer_fix: 'synth', repair: 'solver', fetcher: 'solver', strategist: 'planner' }
 // tn: the scope's difficulty (roles routed by difficulty); floor: the route this role must not be weaker than; seat: reviewer seat
-const opt = (role, label, phaseName, schema, tn, floor, seat) => {
+// The route a role really runs on: the table's route with what the user typed (args.models / args.effort) applied.
+// Floors are built from it and applied after it, so a typed override can raise a checker but never put one below the
+// solver it checks (PROTECTED.md 4). Until v5.6 the override was applied after the floor and could undo it.
+const eff = (role, tn, seat) => {
   const fam = FAMILY[role] || role
-  let rt = atLeast(routeOf(role, tn, seat) || parseRoute('session'), floor)
+  let rt = routeOf(role, tn, seat) || parseRoute('session')
+  if (rt.provider === 'claude' && MOD[fam]) rt = { ...rt, model: MOD[fam] === 'session' ? null : MOD[fam], id: `${MOD[fam]}${rt.effort ? '@' + rt.effort : ''} (typed)` }
+  if (EFF[fam]) rt = { ...rt, effort: EFF[fam] }
+  return rt
+}
+const opt = (role, label, phaseName, schema, tn, floor, seat) => {
+  let rt = atLeast(eff(role, tn, seat), floor)
   const o = { label, phase: phaseName, schema }
-  const e = EFF[fam] || rt.effort
+  const e = rt.effort
   if (e) o.effort = e
-  if (rt.provider === 'claude') { const m = MOD[fam] || rt.model; if (m) o.model = m } else {
+  if (rt.provider === 'claude') { if (rt.model) o.model = rt.model } else {
     o.route = { ...rt, effort: e || rt.effort }
     o.fb = atLeast(((x) => (x && x.provider === 'claude' ? x : parseRoute(RT.fallback)))(routeOf(role, tn, seat, ROUTING_DEFAULT)), floor)
   }
@@ -343,6 +352,15 @@ Rules for every crucible agent:
 - For external or live data, follow the user's own tool rules (their CLAUDE.md or AGENTS.md). What one agent fetches is shared by all agents of this run: before any external call, check the run's shared data in ${RUN}/data/${A.fetchIndex ? ` and the session fetch index ${A.fetchIndex}` : ''} for data already fetched and reuse it.${A.dataNote ? ` ${A.dataNote}` : ''}${A.dataRules ? `\n- The user asked for ${TOOL} on this run. Before any external or live-data work, read ${A.dataRules} and follow it (it is written for the main session: skip its line about loading a skill unless you make such calls, and its end-of-task report, which the run does once). ${A.dataBudget ? `The user set a ${TOOL} budget of ${A.dataBudget} for this whole run, shared by all agents: calls within it need no asking. ` : ''}You cannot ask the user mid-run: a call above ${A.dataBudget ? 'that budget' : 'its ask-before thresholds'} is not made; name it in your result as needed-but-not-made.` : ''}${A.domainChecklist ? `\n- Domain failure-mode checklist for this run: ${A.domainChecklist} (read the sections relevant to your scope).` : ''}
 `.trim()
 
+// The user's own words (v5.6). An orchestrator that rewrites a task for its workers can lose or change part of it, so
+// the roles that work on the request, or judge whether it was met, get the words themselves next to the planner's
+// reading of them: cut short for the many (every solver and checker), in full for the few that judge the whole.
+const askText = max => `THE USER'S REQUEST, in their own words${max && A.problem.length > max ? ` (the first ${max} characters; the whole text is in ${RUN}/problem.md)` : ''}:\n<<<\n${max && A.problem.length > max ? A.problem.slice(0, max) + ' …' : A.problem}\n>>>`
+// a quoted passage counts as the user's when each of its pieces (split at an ellipsis) is in the request or its context
+const plainText = t => String(t || '').toLowerCase().replace(/[\u2018\u2019\u201C\u201D"'`*_]/g, '').replace(/\s+/g, ' ').trim()
+const USER_SAID = plainText(`${A.problem}\n${A.context || ''}`)
+const inUserWords = (q, more) => { const src = more ? `${USER_SAID} ${plainText(more)}` : USER_SAID; const parts = plainText(q).split(/\.{3,}|…/).map(x => x.trim()).filter(x => x.length >= 4); return parts.length > 0 && parts.every(x => src.includes(x)) }
+
 // ═══════════════════════════ schemas ═══════════════════════════
 const S = (properties, required) => ({ type: 'object', properties, required: required || Object.keys(properties) })
 const str = (description) => (description ? { type: 'string', description } : { type: 'string' })
@@ -377,7 +395,7 @@ const PLAN = S({
   strategy_rationale: str(),
   horizon: { type: 'string', enum: ['single_pass', 'multi_layer'], description: 'single_pass: one decomposition can cover the whole task; multi_layer: later work can only be planned once earlier results exist (research then design then build then validate; a search whose next step depends on what is found)' },
   success_definition: str('when the whole task is done'),
-  success_items: { type: 'array', description: 'the success definition broken into its items, each with exactly one owning scope: the scope that is held to it. Empty for a single-scope plan.', items: S({ id: str('S1, S2, ...'), item: str('one thing the user must be able to do, see or rely on at the end'), owner: str('id of the scope that delivers it') }) },
+  success_items: { type: 'array', description: 'the success definition broken into its items, each with exactly one owning scope: the scope that is held to it. Empty for a single-scope plan.', items: S({ id: str('S1, S2, ...'), item: str('one thing the user must be able to do, see or rely on at the end'), owner: str('id of the scope that delivers it'), quote: str('the user\'s own words this item rests on, copied exactly from the problem or its context (a phrase or a sentence; join two pieces with ...); empty only for an item the user did not state') }, ['id', 'item', 'owner']) },
   scopes: { type: 'array', items: SCOPE, minItems: 1 },
   integration_notes: str('how scope results combine into the deliverable'),
   shared_data: { type: 'array', description: 'external data two or more scopes will need (same dataset, source pages, searches); fetched once before the pairs start. Empty when scopes need different data or none.', items: S({
@@ -501,6 +519,22 @@ const SYNTH = S({
   report: str('the internal report (markdown); returned, not written: the save step writes it to report_path'),
   handoff: str('the crucible-handoff.md content when a HANDOFF instruction is given, else empty; returned, not written'),
 }, ['solved', 'user_answer', 'headline', 'answer', 'contradictions', 'confidence', 'human_review_items', 'report_path', 'report', 'handoff'])
+// The check of the merged reply (v5.6): what a fresh agent found in it against the record, and the corrected reply.
+const ANSWER_CHECK = S({
+  issues: { type: 'array', description: 'only what you can point to; empty when the reply holds', items: S({
+    id: str('A1, A2, ...'),
+    kind: { type: 'string', enum: ['overstated', 'unanswered', 'lost', 'wrong', 'machinery'] },
+    quote: str('the passage of the reply, copied exactly; for unanswered or lost, the user\'s words or the finding that is missing'),
+    record: str('the file you opened and what it says'),
+    correction: str('what the reply should say instead, in one or two plain sentences the user could read as they are (no orchestration vocabulary)'),
+  }) },
+  note: str(),
+}, ['issues'])
+const ANSWER_FIX = S({
+  user_answer: str('the whole reply again, with the corrections that hold worked in and nothing else changed'),
+  applied: strs('ids of the points worked in'),
+  rejected: { type: 'array', items: S({ id: str(), why: str('what the record shows instead') }) },
+}, ['user_answer', 'applied', 'rejected'])
 // The harness refuses subagent writes of final-report files ("subagents should return findings as text"), so
 // the synthesizer and closer return report, answer and handoff; crucible_run.py save writes them.
 const RETURN_NOTE = 'Return report, user_answer and handoff as fields; do not write report.md, answer.md or crucible-handoff.md yourself (the harness refuses those writes from subagents; the save step writes them from your fields).'
@@ -563,7 +597,7 @@ const DECOMPOSE_RULES = `How to decompose:
 8. Shared data: if two or more scopes will need the same external data (the same price history, filings, papers, pages or searches), list it once under shared_data with the scope ids that use it; it is fetched once, before any pair starts, so parallel agents do not pay for the same calls. Do not list data only one scope needs. Leave empty for problems that need no external data.
 9. Interconnection: components that cannot be understood or changed independently belong in one scope (or in staged scopes), not in parallel ones. Where you are unsure whether a boundary holds, say so under risks: solvers report coupling they discover, and the run restructures scopes (merge, re-split, add a missing input) on that evidence.
 10. Horizon: multi_layer only when later work genuinely cannot be planned until earlier results exist; the run can then re-plan on top of this layer's results. Otherwise single_pass.
-11. Ownership. Break the success definition into its items (success_items) and give each exactly one owning scope: the scope that is held to it. An item nobody owns is not delivered (in one run the user's main quality concern had no owner: a reviewer found the problem and nobody fixed it). Give every scope an owns list: the interfaces, record formats, files or folders, user-facing surfaces and decisions it alone settles. Whatever two or more scopes touch (a shared record, a naming convention, the overall user interface, the data handed from one step to the next) gets one owner; the others use it and send the owner a request when it does not fit, instead of each working around it in its own way.
+11. Ownership. Break the success definition into its items (success_items) and give each exactly one owning scope: the scope that is held to it. An item nobody owns is not delivered (in one run the user's main quality concern had no owner: a reviewer found the problem and nobody fixed it). Give each item its quote: the user's own words it rests on, copied exactly from the problem or its context, not reworded. The quote goes to the agents that work on the item, so that they hold it against what the user said and not only against your wording of it. Leave the quote empty only for an item the user did not state, and then let the item say what in their request implies it. Give every scope an owns list: the interfaces, record formats, files or folders, user-facing surfaces and decisions it alone settles. Whatever two or more scopes touch (a shared record, a naming convention, the overall user interface, the data handed from one step to the next) gets one owner; the others use it and send the owner a request when it does not fit, instead of each working around it in its own way.
 12. A build made of several components (a product, a tool, a pipeline):
    a. Plan one early scope, the skeleton, that carries one real case through the whole chain in the thinnest form that works, on the real interfaces. It owns the data handed between the steps and the overall structure the user sees. The component scopes depend on it and each deepens one step.
    b. Plan the end-to-end proof (the assembled result run on a real case, the way the user will run it) as its own scope that depends only on the skeleton and on what the proof cannot run without. Never make it wait for hardening or optional scopes: when the budget runs out, the scopes that are last in the order are the ones that do not run.
@@ -572,12 +606,16 @@ const DECOMPOSE_RULES = `How to decompose:
 13. Mark what is critical: the scopes without which the result is unusable. For a build these are the skeleton, the end-to-end proof and whatever carries the user's main point or main risk; for a question, the scopes that decide the answer. Hardening, extra breadth, alternatives and optional extras are not critical. Critical scopes start first, the budget they need is kept for them, and they get every retry; the rest get what is left. If more than about half of the scopes are critical, you have not chosen.`
 
 // Mechanical checks on a plan's ownership and order. They cost nothing; the plan critic gets them, and so does the result.
-function planLint(p) {
+function planLint(p, goal) {
   const out = [], ids = new Set(p.scopes.map(x => x.id))
   if (p.scopes.length < 2) return out
   const items = p.success_items || []
   if (!items.length) out.push('the plan lists no success_items: nothing ties the items of the success definition to the scopes that must deliver them')
   for (const it of items) if (!ids.has(it.owner)) out.push(`success item ${it.id} ("${cut(it.item, 80)}") names an owner that is not a scope: "${it.owner}"`)
+  // an item is tied to the user's words by its quote: a quote that is not in the request was reworded or made up
+  const quoted = items.filter(it => real(it.quote))
+  for (const it of quoted) if (!inUserWords(it.quote, goal)) out.push(`success item ${it.id} quotes words that are not in the user's request: "${cut(it.quote, 80)}"`)
+  if (items.length && !quoted.length) out.push('no success item quotes the user\'s own words: nothing shows the items are what the user asked for and not a rewording of it')
   const noOwns = p.scopes.filter(x => !(x.owns || []).length).map(x => x.id)
   if (noOwns.length) out.push(`scopes without an owns list: ${noOwns.join(', ')}`)
   const seen = new Map()
@@ -629,7 +667,7 @@ ${A.context ? `\nCONTEXT:\n${A.context}\n` : ''}${extra ? `\n${extra}\n` : ''}
 PLAN v${v}:
 ${j(plan)}
 
-${planLint(plan).length ? `Mechanical checks found (each is an issue unless the plan gives a reason):\n${planLint(plan).map(x => `- ${x}`).join('\n')}\n\n` : ''}Attack it. Misread problem? Gaps in the success definition? Overlapping scopes that would redo each other's work? Too coarse to go deep, or too fine to matter (including a simple problem split into needless scopes)? A scope that does not earn its own solver/attacker pair (a lookup, a summary of other scopes, a slice that reads the same evidence as a sibling and should be merged)? Scopes rated hard or frontier that could be split into narrower moderate ones? Ambiguous statements a solver could satisfy with an easier reading? Success criteria nobody can check? Difficulty ratings that are too low for hard work or too high for easy work? Missing domain checks? Wrong strategy, horizon or dependency order? Check that each scope's statement is true/sensible as written.
+${planLint(plan, problem).length ? `Mechanical checks found (each is an issue unless the plan gives a reason):\n${planLint(plan, problem).map(x => `- ${x}`).join('\n')}\n\n` : ''}Attack it. Misread problem? Gaps in the success definition? Overlapping scopes that would redo each other's work? Too coarse to go deep, or too fine to matter (including a simple problem split into needless scopes)? A scope that does not earn its own solver/attacker pair (a lookup, a summary of other scopes, a slice that reads the same evidence as a sibling and should be merged)? Scopes rated hard or frontier that could be split into narrower moderate ones? Ambiguous statements a solver could satisfy with an easier reading? Success criteria nobody can check? Difficulty ratings that are too low for hard work or too high for easy work? Missing domain checks? Wrong strategy, horizon or dependency order? Check that each scope's statement is true/sensible as written.
 Ownership and order (kinds no_owner, wrong_order, wrong_critical): is every item of the success definition listed and owned by exactly one scope whose statement really commits to it? Is anything that two scopes touch left without an owner (a shared record, the overall user interface, the data handed between steps)? For a build: is there an early skeleton that carries one real case end to end, and an end-to-end proof that does not wait for every other scope? Is any scope several components' worth of work for one agent (too_coarse)? Does research that should shape a scope finish before that scope starts? Are the critical marks right: the user's main point and main risk critical, hardening and extras not? Investigate yourself where needed.
 Approve only if you would bet on this plan. Write your review to ${pdir}/review-v${v}.md.`,
       opt('plan_critic', `${tag}plan-critic:v${v}`, 'Decompose', PLAN_REVIEW))
@@ -643,6 +681,7 @@ ROLE: PLANNER (revision). Revise the decomposition. Accept the critic's points t
 
 PROBLEM:
 ${problem}
+${A.context ? `\nCONTEXT FROM THE USER / MAIN SESSION:\n${A.context}\n` : ''}${extra ? `\n${extra}\n` : ''}
 CURRENT PLAN v${v}:
 ${j(plan)}
 CRITIC ISSUES:
@@ -663,7 +702,7 @@ Write ${pdir}/plan-v${v + 1}.json and .md, then return the revised plan.`,
     plan.scopes = plan.scopes.map(s => ({ ...s, id: pre(s.id), depends_on: (s.depends_on || []).filter(d => own.has(d)).map(pre) }))
     if (plan.success_items) plan.success_items = plan.success_items.map(it => (own.has(it.owner) ? { ...it, owner: pre(it.owner) } : it))
   }
-  plan.lint = planLint(plan)
+  plan.lint = planLint(plan, problem)
   if (plan.lint.length) log(`${tag}plan checks: ${plan.lint.join('; ')}`)
   return plan
 }
@@ -825,7 +864,7 @@ const STRATEGIES = [
 async function attempt(scope, X, L, o) {
   const { tn, brief, contractText, contract } = X
   const sTn = o.solverTn || tn
-  const solverRoute = routeOf('solver', sTn) || parseRoute('session')
+  const solverRoute = eff('solver', sTn)
   // aFirst..aLast: the rounds of the whole attempt, when a caller drives it one round at a time (o.first === o.last) and hands back o.carry
   const aFirst = o.aFirst || o.first, aLast = o.aLast || o.last, cy = o.carry || {}
   const nRounds = aLast - aFirst + 1
@@ -976,11 +1015,13 @@ async function runPair(scope, plan, upstream, atlasText) {
   const brief = `SCOPE ${scope.id}: ${scope.title}  [difficulty: ${tn}]
 Statement (pinned reading): ${scope.statement}
 In scope: ${scope.in_scope}
-Out of scope (sibling scopes cover these): ${scope.out_of_scope}${(scope.owns || []).length ? `\nThis scope owns (it alone settles these and answers for them): ${scope.owns.join('; ')}` : ''}${mine.length ? `\nItems of the user's success definition this scope is held to: ${mine.map(it => `${it.id}: ${it.item}`).join(' | ')}` : ''}
+Out of scope (sibling scopes cover these): ${scope.out_of_scope}${(scope.owns || []).length ? `\nThis scope owns (it alone settles these and answers for them): ${scope.owns.join('; ')}` : ''}${mine.length ? `\nItems of the user's success definition this scope is held to: ${mine.map(it => `${it.id}: ${it.item}${real(it.quote) ? ` (the user's words: "${cut(it.quote, 300)}")` : ''}`).join(' | ')}` : ''}
 Success criterion: ${scope.success_criterion}
 Verification oracles: ${(scope.verification_oracles || []).join('; ')}
 Domain checks: ${(scope.domain_checks || []).join('; ')}
-Overall problem (orientation only): ${plan.problem_restatement}${upstream ? `\n\nResults of prerequisite scopes (already reviewed):\n${upstream}` : ''}${dataFor(scope) ? `\n\n${dataFor(scope)}` : ''}${pmap ? `\n\n${pmap}` : ''}${atlasText ? `\n\n${atlasText}` : ''}${scope.prior_state ? `\n\nEARLIER WORK ON THIS SCOPE (from an interrupted session; continue from it, do not redo it; its files are under ${scopeDir(scope.id)}/):\n${scope.prior_state}` : ''}`
+The planner's reading of the whole problem (orientation only): ${plan.problem_restatement}
+${askText(2500)}
+Your part is the scope above. The request is here so that you read your part the way the user meant it, not so that you widen it; where the pinned statement and the user's words disagree, say so in your result.${upstream ? `\n\nResults of prerequisite scopes (each with the status it ended in):\n${upstream}` : ''}${dataFor(scope) ? `\n\n${dataFor(scope)}` : ''}${pmap ? `\n\n${pmap}` : ''}${atlasText ? `\n\n${atlasText}` : ''}${scope.prior_state ? `\n\nEARLIER WORK ON THIS SCOPE (from an interrupted session; continue from it, do not redo it; its files are under ${scopeDir(scope.id)}/):\n${scope.prior_state}` : ''}`
 
   // Moderate+ scopes: the attacking side writes the acceptance contract BEFORE any solution exists.
   let contract = null
@@ -999,7 +1040,7 @@ ROLE: CONTRACT WRITER. Before any solution exists, define how this scope's resul
 ${brief}
 
 Write ${scopeDir(scope.id)}/contract.md and return the contract.`,
-      opt('contract', `contract:${scope.id}`, 'Pairs', CONTRACT, tn, routeOf('solver', tn)))
+      opt('contract', `contract:${scope.id}`, 'Pairs', CONTRACT, tn, eff('solver', tn)))
     if (contract) { contract.frozen_dir = String(contract.frozen_dir || '').trim().startsWith('/') ? String(contract.frozen_dir).trim() : ''; contract.acceptance_tests = contract.acceptance_tests || []; contract.negative_tests = reals(contract.negative_tests); contract.forbidden_shortcuts = reals(contract.forbidden_shortcuts); contract.open_classes = reals(contract.open_classes); contract.outside_control = reals(contract.outside_control) }
     if (contract) {
       // a net under the instruction above: a clause over an open set is read as "the listed instances", in code
@@ -1048,7 +1089,7 @@ For each finding: run its failing check (or the closest runnable equivalent) aga
 - caveat: the defect is real but does not block acceptance under the contract as written (it is kept as a caveat). This includes one more instance of a class of cases the contract samples (a further mutant, wrong implementation or input) when the instances the contract lists pass and the behaviour itself is right, and a defect whose cause lies outside this scope.
 - rejected: the finding is wrong, cannot be reproduced, or asks for more than the pinned statement and the contract require.
 Judge against the contract as written, not a stricter standard and not a looser one. Set check_executed true only for a check you ran yourself. Set repairable false only if the findings you upheld show that the approach itself is wrong, so that patching this submission cannot settle them; otherwise true. Write ${scopeDir(scope.id)}/referee/ruling.md.`,
-      opt('referee', `referee:${scope.id}`, 'Pairs', REFEREE, tn, routeOf('critic', tn)))
+      opt('referee', `referee:${scope.id}`, 'Pairs', REFEREE, tn, eff('critic', tn)))
     if (rf) {
       const rul = {}
       for (const x of rf.rulings || []) if (x && x.id) rul[x.id] = x
@@ -1159,7 +1200,7 @@ const DEFAULT_LENSES = [
 async function debunk(pair) {
   if (!pair) return null
   const sc = pair.scope
-  const T = tierOf(sc), tn = tierName(sc), floor = pair.solverRoute || routeOf('solver', tn)
+  const T = tierOf(sc), tn = tierName(sc), floor = pair.solverRoute || eff('solver', tn)
   if (pair.outcome === 'exhausted') return { ...pair, final: 'exhausted' }
   if (pair.outcome === 'blocked') return { ...pair, final: 'blocked' }
   if (pair.outcome === 'budget' && !pair.rounds) return { ...pair, final: 'not_started' }
@@ -1236,6 +1277,8 @@ Give each refutation exactly one verdict: AGREE (it is correct), DISAGREE_EVIDEN
   const fix = await call(`${COMMON}
 
 ROLE: SOLVER (repair). Your result for scope "${sc.title}" held at the core, but checks found fixable flaws. Judge each on evidence (run its check), fix the real ones properly, and say which you rejected and why. Do not change the core claim unless a fix forces it (then say so).
+Pinned statement of the scope: ${sc.statement}
+Success criterion: ${sc.success_criterion}
 Claim: ${b.solver.claim}
 Flaws found:
 ${flaws.map(f => `- ${f}`).join('\n')}
@@ -1303,7 +1346,8 @@ async function completeness(plan, results, label) {
   const g = await call(`${COMMON}
 
 ROLE: COMPLETENESS CRITIC. Decide whether the task's success definition is already met by the reviewed results, and whether genuinely missing scopes exist.
-PROBLEM: ${plan.problem_restatement}
+${askText(0)}
+PROBLEM (the planner's reading): ${plan.problem_restatement}
 Success definition: ${plan.success_definition}
 Strategy: ${plan.strategy}
 Scopes planned: ${plan.scopes.map(s => s.id).join(', ')}${(plan.success_items || []).length ? `\nItems of the success definition and the scope held to each: ${plan.success_items.map(it => `${it.id} (${it.owner}): ${cut(it.item, 120)}`).join(' | ')}. An item whose owner did not deliver it is a gap.` : ''}${plan.scopes.length > 1 ? `\nRequests between scopes are in ${RUN}/board/ (if the folder exists): a request with no reply file is an open cross-scope problem.` : ''}
@@ -1335,7 +1379,13 @@ async function runLayer(k, plan, multi) {
 
   for (let iter = 0; iter <= gapIters + restructureBonus && pending.length && !satisfied && !WRAP; iter++) {
     if (iter > 0) log(`${tag}gap iteration ${iter}: ${pending.length} new scope(s)`)
-    const upstreamFor = sc => (sc.depends_on || []).map(d => ALL.find(x => x.scope.id === d)).filter(Boolean).map(summarize).join('\n')
+    // A part starts whatever its prerequisites ended as. It is told which of them did not hold, so that an error in one
+    // part is not built on as a fact by the next (v5.6).
+    const upstreamFor = sc => {
+      const ups = (sc.depends_on || []).map(d => ALL.find(x => x.scope.id === d)).filter(Boolean)
+      const weak = ups.filter(r => r.final !== 'verified')
+      return ups.map(summarize).join('\n') + (weak.length ? `\nNOT ESTABLISHED: ${weak.map(r => `${r.scope.id} (${r.final})`).join(', ')}. Such a result did not hold up under checking, or was not checked to the end. Do not build on its claim as a fact: check yourself what you take from it, say in your claim what rests on it, and if your part cannot be done without it return blocked with a boundary issue instead of working around it.` : '')
+    }
     const settle = (sc, x) => { const r = x || { scope: sc, final: 'failed', outcome: 'failed', rounds: 0, best: null, ledger: { claim: '', rounds: [] } }; r.layer = k; results.push(r); ALL.push(r); ran.add(sc.id); return r }
     const before = new Set(ATLAS.map(e => e.id))   // finished before this batch: the same set on a resume
     const atlasIds = sc => new Set([...before, ...(sc.depends_on || []), ...(sc.supersedes || [])])
@@ -1425,7 +1475,8 @@ async function runLayer(k, plan, multi) {
     synthJob = () => call(`${COMMON}
 
 ROLE: SYNTHESIZER. Integrate the reviewed results into the deliverable for the human. Add no new claims of your own: everything must trace to a scope result and its files.
-PROBLEM: ${plan.problem_restatement}
+${askText(0)}
+PROBLEM (the planner's reading): ${plan.problem_restatement}
 Success definition: ${plan.success_definition}
 Deliverable: ${plan.deliverable}
 Integration notes: ${plan.integration_notes}
@@ -1581,7 +1632,68 @@ const smallClean = ALL.length <= 1 && ALL.every(r => r.final === 'verified' && !
 const reflectJob = (A.noReflect || smallClean) ? null : () => call(reflectorPrompt(ALL.map(r => `- ${r.scope.id} [${tierName(r.scope)}] final=${r.final} outcome=${r.outcome} rounds=${r.rounds} verdicts=${((r.ledger && r.ledger.rounds) || []).map(x => x.verdict + '/' + x.executed + 'exec').join('>')}${r.referee ? ` referee=${r.referee.upheld}upheld/${r.referee.cleared}cleared` : ''}${r.fanout ? ` parallel=${r.fanout.width}@${r.fanout.at}:${r.fanout.attempts.map(a => a.strategy + '=' + a.outcome).join(',')}->${r.fanout.winner || 'kept-earlier'}` : ''}${r.supersededBy ? ` superseded-by ${r.supersededBy}` : ''}${(r.votes || []).length ? ` debunk=${r.votes.map(v => v.core_verdict).join(',')}` : ''}${r.appeal ? ` appeal=${r.appeal.refutation_stands ? 'upheld' : 'overturned'}` : ''}`).join('\n'), WRAP ? WRAP_WHY : 'no', LAYERS.length), opt('reflector', 'reflector', 'Synthesis', REFLECTION))
 if (synthJob || reflectJob) phase('Synthesis')
 const [synthOut, reflection] = await parallel([synthJob || (async () => LAYERS[LAYERS.length - 1].synth), reflectJob || (async () => null)])
-const synthesis = synthOut || LAYERS[LAYERS.length - 1].synth || { headline: '', answer: '', contradictions: [], confidence: 'low', human_review_items: ['synthesizer failed: read report files'], report_path: '' }
+let synthesis = synthOut || LAYERS[LAYERS.length - 1].synth || { headline: '', answer: '', contradictions: [], confidence: 'low', human_review_items: ['synthesizer failed: read report files'], report_path: '' }
+
+// The answer check (v5.6). Every part has a checker; the merged reply the user reads had none, although one agent
+// writes it from many results and it is where a caveat is dropped or a result made firmer than its record. One fresh
+// agent holds the reply against the user's own words and the record; what it finds is worked in once, by an agent that
+// judges each point on the record. A point that could not be worked in is added to the reply in plain words. A
+// single-part run has no merge, and a small plan's merge is not worth two more agents.
+let answerCheck = null
+if (synthOut && !synthesis.inline && String(synthesis.user_answer || '').trim() && !PAUSED && ALL.length > 1 && LAYERS[0].plan.complexity_tier !== 'S') {
+  const items = LAYERS.flatMap(x => x.plan.success_items || [])
+  const chk = await call(`${COMMON}
+
+ROLE: ANSWER CHECKER. The reply below is about to go to the user. One agent wrote it from the results of many, and nobody has checked it. Find where it is wrong against the record. Do not improve its style, do not redo the work and do not add findings of your own.
+${askText(0)}
+Success definition (the planner's reading): ${LAYERS[0].plan.success_definition}${items.length ? `\nItems of the success definition: ${items.map(it => `${it.id} (${it.owner}): ${cut(it.item, 160)}${real(it.quote) ? ` ["${cut(it.quote, 160)}"]` : ''}`).join(' | ')}` : ''}
+
+THE REPLY:
+<<<
+${synthesis.user_answer}
+>>>
+
+THE RECORD: each part with the status it ended in, its claim and its files. Only "verified" is settled: it survived its checker and the review. Contested, flawed, unreviewed and unconverged results are best attempts with open points; not_started was never worked; exhausted is a rigorous dead end; blocked and superseded were replaced by another part; debunked and failed were discarded.
+${ALL.map(r => `- ${r.scope.id}: ${r.scope.title} [${r.final}${r.supersededBy ? `, superseded by ${r.supersededBy}` : ''}] ${cut(claimOf(r), 500)} (files: ${claimPathOf(r) || scopeDir(r.scope.id)})${openItems(r) ? ' ' + cut(openItems(r), 700) : ''}`).join('\n')}
+
+Look for, opening the files where a statement matters:
+- overstated: a statement firmer than its record. A result that is not verified presented as settled, a caveat or an open point left out, a figure that is not in the files of the version that was kept.
+- unanswered: something the user asked for, in their words above, that the reply neither delivers nor says is open.
+- lost: a finding of a part that changes what the user should conclude or do, and is not in the reply.
+- wrong: a statement that contradicts the files it rests on, or the reply contradicting itself.
+- machinery: words about the orchestration (parts, agents, rounds, statuses and their labels, ids, run folders).
+Report only what you can point to: the passage, the file and what it says, and the correction. Wording you would merely have chosen differently is not a point. No points is a normal, good outcome.`,
+    opt('answer_check', 'answer-check', 'Synthesis', ANSWER_CHECK, undefined, eff('synth')))
+  const pts = chk ? (chk.issues || []).filter(x => x && real(x.correction)).map((x, i) => ({ ...x, id: x.id || `A${i + 1}` })) : []
+  if (!chk) answerCheck = { status: 'not checked: the answer checker returned nothing', issues: [] }
+  else if (!pts.length) answerCheck = { status: 'clean', issues: [] }
+  else {
+    const before = String(synthesis.user_answer)
+    const fix = await call(`${COMMON}
+
+ROLE: SYNTHESIZER (correction). A check of the reply below against the record found the points listed. Judge each on the record: open the file it names. Work in the points that hold; reject the ones that do not and say what the record shows instead. Change nothing else, and return the whole reply.
+THE REPLY:
+<<<
+${before}
+>>>
+POINTS:
+${pts.map(x => `- ${x.id} [${x.kind}] passage: "${cut(x.quote, 400)}" | record: ${cut(x.record, 400)} | correction: ${cut(x.correction, 500)}`).join('\n')}
+${ANSWER_RULES}`,
+      opt('answer_fix', 'answer-fix', 'Synthesis', ANSWER_FIX))
+    const after = fix ? String(fix.user_answer || '').trim() : ''
+    const usable = after.length >= before.trim().length * 0.6   // a reply that came back much shorter was cut off, not corrected
+    const rejected = new Map(usable ? (fix.rejected || []).filter(x => x && x.id).map(x => [x.id, x.why]) : [])
+    const applied = new Set(usable ? (fix.applied || []) : [])
+    const left = pts.filter(x => !applied.has(x.id) && !rejected.has(x.id))
+    // a point nobody worked in and nobody refuted still reaches the user, in the checker's plain words
+    const note = left.length ? `\n\n**Read with care.** A last check of this answer against the underlying work found the following, which the text above does not yet reflect:\n${left.map(x => `- ${x.correction}`).join('\n')}` : ''
+    answerCheck = { status: !usable ? 'points added to the reply: the correction failed' : left.length ? 'corrected in part; the rest added to the reply' : 'corrected',
+      issues: pts.map(x => ({ id: x.id, kind: x.kind, quote: cut(x.quote, 200), correction: cut(x.correction, 300), outcome: applied.has(x.id) ? 'applied' : rejected.has(x.id) ? 'rejected' : 'added', why: rejected.get(x.id) ? cut(rejected.get(x.id), 300) : '' })) }
+    synthesis = { ...synthesis, user_answer: (usable ? after : before) + note,
+      report: `${synthesis.report || ''}\n\n## Answer check\n${answerCheck.issues.map(x => `- ${x.id} [${x.kind}, ${x.outcome}] "${x.quote}": ${x.correction}${x.why ? ` (rejected: ${x.why})` : ''}`).join('\n')}` }
+  }
+  log(`answer check: ${answerCheck.status}${answerCheck.issues.length ? ` (${answerCheck.issues.map(x => x.kind + '/' + x.outcome).join(', ')})` : ''}`)
+}
 
 const scopesAll = LAYERS.flatMap(x => x.plan.scopes)
 return {
@@ -1631,5 +1743,6 @@ return {
   })),
   atlas: ATLAS,
   synthesis,
+  answerCheck, // null: no merged reply, or a small plan
   reflection: reflection || null,
 }

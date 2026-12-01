@@ -29,10 +29,11 @@ Agents run unattended, so they are started with permission prompts off: Claude C
 
 ## Status
 
-Version 5.5. What that rests on:
+Version 5.6. What that rests on:
 
-- The engine's rules are covered by a regression suite that needs no model (`node tests/run.mjs`, about 280 checks).
+- The engine's rules are covered by a regression suite that needs no model (`node tests/run.mjs`, about 310 checks).
 - The engine has done two large real runs under Claude Code (280 and 302 agents), on v4 and v5.0. The changes since then (staged retries, budget by importance, ownership of parts, closed acceptance lists) are tested in the suite and on small live probes, but **have not yet been through a large real run**. The same holds for helper sessions (v5.5): their counting, limits and closing are tested with a stand-in and on live sessions three levels deep, and whether they make a long run cheaper is not yet measured.
+- Version 5.6 gives every agent the request in the user's own words and adds a check of the final reply against the record (`CHANGELOG.md`; the studies behind it are in `references/orchestration-research.md`). Tested in the suite only.
 - The standalone runner has been run end to end on a small problem. The Codex path is written from the Codex CLI's documented flags and tested against a stand-in binary; **it has not yet been run against the real Codex CLI**. Expect to fix a detail on first use, and please report it.
 
 ## Install

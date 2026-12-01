@@ -2,6 +2,29 @@
 
 Every change to the framework, newest first. Automatic entries come from `crucible-evolve` (run = after one run, periodic = weekly/monthly review) and cite the run and evidence they rest on.
 
+## 2026-12-02 (manual; asked for by the user): v5.7, a register of files, and one agent unless a split is justified
+
+Asked for by the user, on the v5.6 report. Two points. First: where one agent can do a task alone a team does worse (one of the studies: 83% of single bug fixes solved alone, 59% with sub-agents), so crucible must decide what one agent can do alone, and must be able to undo a split that the work shows was wrong; the shape of the team should follow the stage the work is in. Second: two agents writing the same file should be impossible, not discouraged: each agent registers the files it will change, and nothing is changed until the exploration has reported, so that the boundaries are known when the work on the files begins.
+
+What was already there
+- A narrow task is one part with one checker (planner rule 3, and the plan critic's `too_fine`).
+- A split that the work shows to be wrong is undone: a solver or a checker reports the coupling, the part ends `blocked`, and one restructuring pass merges or re-splits on that evidence, with the earlier work as the new part's input (`supersedes`). This pass is added whatever the depth.
+- Stages: a plan with horizon `multi_layer` is planned again on the results of each stage.
+- Each solver wrote its work into its own round folder. Nothing said what happens when the work is a change to the user's own files.
+
+What changed
+- **A register of files.** Every scope now has `writes`: the paths outside the run directory it may create, change or delete; empty for a part that only reads. Code, not an agent, does the rest. Two parts whose paths overlap never run at the same time: the one with the lower priority waits (`after`, a scheduling order that carries no results), and the plan checks report the overlap so that the planner gives the path to one of them. A solver is told its paths and that it changes nothing else; a part that registered nothing is told to change nothing; each part sees what the others may change. A solver returns `files_changed`, and code compares it with the register: a change outside the part's paths blocks that round whatever its checker made of it, and the next round is told which change to undo. The checker is told the list and to check that it is complete. Every role is told that only a solver, or the repair of a reviewed result, changes files outside the run directory.
+- **Nothing is changed before the exploration has reported.** The parts that register nothing and wait for no writing part are the exploration (research, analysis, proofs of concept kept in the run directory). Code starts no writing part until every one of them has finished. A part that checks the changed files afterwards is not counted as exploration. The planner is told: if you cannot yet say which files each part will change, plan the exploration alone and let the next plan, made from its results, register the paths.
+- **Further attempts at a part that changes files run one at a time.** Side by side they would have written the same files; they now stop at the first that holds.
+- **One agent unless a split is justified.** Planner rule 3 now starts from one scope and gives the measured reason. A plan of two or more parts carries `why_split`: why one agent with one checker could not do the whole task in one session. The plan checks report a plan without it, and a plan in which no two parts can run side by side (each waits for the one before it: the split buys no speed and adds a handoff at every step). The plan critic is asked the same question.
+
+What it does not do
+- **It does not stop an agent that ignores its brief.** The engine runs no command and cannot lock a file. Two parts are never given the same path at the same time, and a change outside a part's paths is found from the solver's own list and by its checker, then held against it. A solver that changes a file and does not say so is caught only if its checker looks. Separate working copies would close that; they add a merge step that can fail, so they wait for a run that shows the need (`files.breach_parts` above zero).
+- **No layer of managers.** A lead that plans its own sub-team would be one more rewriting of the task between the user and the agent that does the work, which is where the studies find the loss. The shape of the team varies in three other ways: how many parts and stages the planner sets, re-splitting and merging on the evidence of the run, and helpers under a solver. `references/orchestration-research.md` says what would change this.
+- A plan made before v5.7 has no `writes` lists and runs as it did.
+
+Tests: 42 new checks in `tests/run.mjs` (351 in all). One new number for a review (`references/expectations.json`): parts whose solver reported a change outside its paths, target zero. Not yet seen on a real run, like everything since v5.0.
+
 ## 2026-12-01 (manual; asked for by the user): v5.6, the user's own words and a check of the reply
 
 Asked for by the user: read a talk on seven agent orchestration patterns ("7 agent orchestration patterns backed by research", CS Dojo, 30 Nov 2026) and say what crucible should take from it. The talk's sources were read, not the talk's summary of them; `references/orchestration-research.md` holds what each one measured and what crucible takes and leaves. Most of the seven patterns are what crucible already does (a fresh checker for every result, a split only where parts are independent, checkers with distinct lenses, the producer's identity withheld, rounds only while what is open shrinks). Four gaps were found in the code, and one flaw that the reading turned up beside them.

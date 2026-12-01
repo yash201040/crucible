@@ -79,7 +79,7 @@ const ASKED = 'Build a tool that runs end to end, the way I would run it, on a r
   check('reflect: no applier or framework edit inside a run', !calls.some(c => /applier|verify:/.test(c)))
   check('reflect: launched together with the synthesizer', Math.abs(calls.indexOf('reflector') - calls.indexOf('synthesizer')) === 1) }
 // effort policy set by the user: never max; xhigh only for the attacking side of frontier scopes; attacker never below solver
-for (const sc of ['trivial', 'race', 'exhaustive', 'staged', 'multi', 'frontier', 'resplit', 'saturate', 'sched', 'own', 'fix', 'stop']) for (const depth of ['standard', 'max']) {
+for (const sc of ['trivial', 'race', 'exhaustive', 'staged', 'multi', 'frontier', 'resplit', 'saturate', 'sched', 'own', 'fix', 'stop', 'reg', 'chain']) for (const depth of ['standard', 'max']) {
   const { efforts } = await run(engine, sc, depth)
   const vals = Object.entries(efforts)
   check(`effort ${sc}/${depth}: never max`, !vals.some(([, e]) => e === 'max'))
@@ -369,7 +369,7 @@ for (const m of [14, 16, 20]) { const { res, calls, logs } = await run(engine, '
   check('handoff: the synthesizer is told a complete list is appended and to give the order of work', /appends below your text a complete list/.test(prompts.synthesizer || '') && /order in which to assemble/.test(prompts.synthesizer || '')) }
 { const plan = await run(engine, 'exhaustive', 'standard', { planOnly: true }), full = await run(engine, 'exhaustive')
   check('estimate: it counts the retries a plan is likely to need (within a third of what the mock run used)', Math.abs(plan.res.cost.estimate.agents - full.calls.length) <= full.calls.length / 3, `${plan.res.cost.estimate.agents} estimated, ${full.calls.length} used`) }
-for (const sc of ['own', 'fix', 'stop']) { const a = await run(engine, sc), b = await run(engine, sc)
+for (const sc of ['own', 'fix', 'stop', 'reg']) { const a = await run(engine, sc), b = await run(engine, sc)
   check(`resume ${sc}: the same plan builds the same prompts every time`, JSON.stringify(a.prompts) === JSON.stringify(b.prompts) && JSON.stringify(a.calls.slice().sort()) === JSON.stringify(b.calls.slice().sort())) }
 // the review pack (run selection, digest, what the user said afterwards, expectations, probe verdict): Python, on made-up runs
 // the user's own words (v5.6): the agents that work on the request or judge it get the words, not only the planner's reading
@@ -430,6 +430,42 @@ for (const sc of ['own', 'fix', 'stop']) { const a = await run(engine, sc), b = 
   check('answer check: a single part has no merged reply to check', !one.calls.includes('answer-check') && one.res.answerCheck === null)
   const est0 = await run(engine, 'exhaustive', 'standard', { planOnly: true })
   check('answer check: the estimate counts it', est0.res.cost.estimate.agents >= 2) }
+// v5.7: the write registry, exploration before any change, and one agent unless a split is justified
+{ const { res, calls, prompts, logs } = await run(engine, 'reg')
+  const at = l => calls.indexOf(l), lastOf = id => Math.max(...calls.map((c, i) => (c.split(':')[1] === id ? i : -1)))
+  const sc = id => res.plan.scopes.find(s => s.id === id)
+  check('files: two parts that register overlapping paths never run at the same time', at('solver:w2:r1') > lastOf('w1') && sc('w2').after.includes('w1') && res.plan.writeOrder.some(n => /^w2 waits for w1: both may change \/repo\/src\/a\/x\.js$/.test(n)), calls.join(' '))
+  check('files: the part with the higher priority goes first, whatever the order in the plan', !sc('w1').after.includes('w2'))
+  check('files: parts whose paths are apart still run side by side', at('solver:w3:r1') < lastOf('w1') && at('solver:w1:r1') < lastOf('w3') && sc('w3').after.join() === 'lookup', calls.join(' '))
+  check('files: no part changes a file before every exploring part has reported', ['w1', 'w2', 'w3'].every(w => at(`solver:${w}:r1`) > lastOf('lookup') && sc(w).after.includes('lookup')) && res.plan.writeOrder.some(n => /start only when the exploring scope\(s\) lookup have reported/.test(n)), calls.join(' '))
+  check('files: a part that checks the changed files is not counted as exploration', ['w1', 'w2', 'w3'].every(w => !sc(w).after.includes('postcheck')) && at('solver:postcheck:r1') > lastOf('w1') && sc('postcheck').after.length === 0)
+  check('files: the overlap is reported in the plan checks and to the plan critic', res.plan.lint.some(l => /^w2 and w1 both register \/repo\/src\/a\/x\.js and neither waits for the other/.test(l)) && /both register \/repo\/src\/a\/x\.js/.test(prompts['plan-critic:v1'] || ''), JSON.stringify(res.plan.lint))
+  check('files: a writing part is told its paths, and its checker sees them', /Files this scope may change outside the run directory \(registered; no other scope changes them while this one runs\): \/repo\/src\/a\./.test(prompts['solver:w1:r1']) && /Files this scope may change outside the run directory/.test(prompts['critic:w1:r1']) && /Fill files_changed/.test(prompts['solver:w1:r1']))
+  check('files: a part that registered nothing is told to change nothing', /This scope changes nothing outside the run directory \(it registered no paths\)/.test(prompts['solver:lookup:r1']) && !/Files this scope may change/.test(prompts['solver:lookup:r1']))
+  check('files: each part sees what the other parts may change', /- w1: w1\. May change: \/repo\/src\/a/.test(prompts['solver:w3:r1']) && /- w2: w2\. May change: \/repo\/src\/a\/x\.js; \/repo\/docs\//.test(prompts['solver:w3:r1']))
+  check('files: the checker is told what the solver says it changed', /Files the solver reports as changed outside the run directory: \/repo\/src\/a\/main\.js\. Check that the list is complete/.test(prompts['critic:w1:r1']) && !/CODE CHECK/.test(prompts['critic:w1:r1']))
+  check('files: the record keeps what each part registered and changed', byId(res, 'w2').writes.join() === '/repo/src/a/x.js,/repo/docs/' && byId(res, 'w2').filesChanged.join() === '/repo/src/a/x.js' && byId(res, 'w2').writeBreaches.length === 0 && byId(res, 'lookup').writes.length === 0)
+  check('files: every role is told who may change files', /Only a solver, or the repair of a reviewed result, changes files outside the run directory/.test(prompts['critic:w1:r1']) && /Only a solver/.test(prompts['debunk:w1:1']))
+  check('files: no errors', !logs.some(l => /ERR/.test(l)), logs.filter(l => /ERR/.test(l)).join(' | '))
+  const br = await run(engine, 'reg', 'standard', { breach: true }), w3 = byId(br.res, 'w3')
+  check('files: a change outside the registered paths blocks the round although the checker passed it', w3.roundLog[0].verdict === 'major_issues' && w3.roundLog[0].blocking === 1 && w3.rounds === 2 && br.logs.some(l => /w3 r1: the solver reports changes outside its registered paths \(\/repo\/src\/a\/y\.js\)/.test(l)), JSON.stringify(w3.roundLog))
+  check('files: the checker and the next round are told which change it was', /CODE CHECK: these reported changes are outside the registered paths: \/repo\/src\/a\/y\.js\./.test(br.prompts['critic:w3:r1']) && /W-w3/.test(br.prompts['solver:w3:r2']) && /files were changed outside the paths this scope registered: \/repo\/src\/a\/y\.js/.test(br.prompts['solver:w3:r2']))
+  check('files: once the change is undone the part can be accepted, and the record keeps that it happened', w3.final === 'verified' && w3.writeBreaches.join() === '/repo/src/a/y.js' && w3.roundLog[1].blocking === 0)
+  check('files: what a part writes inside the run directory is not a change to register', !w3.filesChanged.some(f => f.startsWith('/tmp/run')) && w3.filesChanged.includes('/repo/tests/t.js'))
+  const rel = await run(engine, 'reg', 'standard', { relPath: true })
+  check('files: a registered path that is not absolute is reported', rel.res.plan.lint.some(l => /registered paths that are not absolute.*w3: tests\/\*\*/.test(l)), JSON.stringify(rel.res.plan.lint))
+  const one = await run(engine, 'stop'), ser = await run(engine, 'stop', 'standard', { hWrites: true })
+  const fo = x => byId(x.res, 'h').fanout
+  check('files: further attempts at a part that changes files run one at a time and stop at the first that holds', fo(one).width === 3 && fo(ser).width === 2 && fo(ser).winner === 'fresh' && !ser.calls.includes('solver:h:r7') && one.calls.includes('solver:h:r7') && ser.logs.some(l => /h: it changes registered files, so the attempts run one at a time/.test(l)) && byId(ser.res, 'h').final === byId(one.res, 'h').final, JSON.stringify(fo(ser)))
+  const old = await run(engine, 'exhaustive')
+  check('files: a plan made before the registry runs as it did', !/outside the run directory \(/.test(old.prompts['solver:a:r1']) && !/files_changed/.test(old.prompts['solver:a:r1']) && !/Files the solver reports/.test(old.prompts['critic:a:r1']) && old.res.plan.writeOrder.length === 0 && old.res.plan.scopes.every(s => s.writes === null && s.after.length === 0))
+  check('split: the planner is told to start from one agent and to justify a split', /3\. Start from one scope: one agent with one checker\./.test(prompts['planner']) && /say which in why_split/.test(prompts['planner']) && /14\. Files\./.test(prompts['planner']))
+  check('split: the plan critic is asked whether one agent could do the whole task', /Could one agent with one checker do the whole task in one working session/.test(prompts['plan-critic:v1']))
+  const nw = await run(engine, 'own', 'standard', { quotes: true, noWhy: true, problem: ASKED })
+  check('split: a plan of several parts that does not say why it is split is reported', nw.res.plan.lint.length === 1 && /no why_split/.test(nw.res.plan.lint[0]), JSON.stringify(nw.res.plan.lint))
+  const ch = await run(engine, 'chain')
+  check('split: a plan in which no two parts can run side by side is reported', ch.res.plan.lint.some(l => /no two scopes can run at the same time/.test(l)), JSON.stringify(ch.res.plan.lint))
+  check('split: a plan with parts side by side is not', !res.plan.lint.some(l => /no two scopes can run at the same time/.test(l)) && res.plan.whySplit === 'three components, each with its own tests') }
 { const { spawnSync } = await import('child_process')
   const r = spawnSync('python3', [path.join(here, 'test_review.py')], { encoding: 'utf8' })
   check('review pack: tests/test_review.py passes', r.status === 0, (r.stderr || '').split('\n').slice(-12).join(' | '))

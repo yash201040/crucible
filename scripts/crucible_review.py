@@ -286,6 +286,11 @@ def run_digest(run_dir: Path, row: dict | None = None) -> dict:
                               "by_outcome": {k: sum(1 for i in ac.get("issues") or [] if i.get("outcome") == k) for k in sorted({i.get("outcome") for i in ac.get("issues") or []})}} if ac else None)},
         "plan": {"parts": len((res.get("plan") or {}).get("scopes") or []), "lint": (res.get("plan") or {}).get("lint"), "review": (res.get("plan") or {}).get("review_status"), "layers": res.get("layers"),
                  "items": len(asked), "items_quoted": sum(1 for it in asked if str(it.get("quote") or "").strip())},
+        # the write registry (v5.7): parts that registered paths, parts held back so that two never write the same path at once,
+        # and parts whose solver reported a change outside its paths (null for a plan made before the registry)
+        "files": ({"writing_parts": sum(1 for r in results if r.get("writes")), "held_back": len((res.get("plan") or {}).get("writeOrder") or []),
+                   "breach_parts": sum(1 for r in results if r.get("writeBreaches")), "breaches": sorted({f for r in results for f in r.get("writeBreaches") or []})}
+                  if any(r.get("writes") is not None for r in results) else None),
         "paid_calls": m.get("paid_calls"), "parts": parts,
     }
 
@@ -366,6 +371,7 @@ METRICS = {
     "between_parts.requests_unanswered": lambda d: len((d.get("between_parts") or {}).get("requests_unanswered") or []),
     "answer.open_blocking_recorded": lambda d: (d.get("answer") or {}).get("open_blocking_recorded"),
     "answer.check_points": lambda d: ((d.get("answer") or {}).get("check") or {}).get("points") if not str(((d.get("answer") or {}).get("check") or {}).get("status") or "not").startswith("not") else None,
+    "files.breach_parts": lambda d: (d.get("files") or {}).get("breach_parts") if (d.get("files") or {}).get("writing_parts") else None,
     "plan.items_quoted_share": lambda d: _share((d.get("plan") or {}).get("items_quoted", 0), (d.get("plan") or {}).get("items")),
 }
 OPS = {"<=": lambda v, t: v <= t, ">=": lambda v, t: v >= t, "==": lambda v, t: v == t}

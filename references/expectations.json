@@ -156,6 +156,18 @@
    "why": "until v5.6 solvers and checkers saw only the planner's rewording of the request; a rewording can lose or change what was asked",
    "status": "open",
    "checked": []
+  },
+  {
+   "id": "v5.7-no-change-outside-the-registry",
+   "since": "v5.7",
+   "change": "each part registers the paths it may change; parts whose paths overlap never run at the same time, nothing is changed before the exploring parts have reported, and a change reported outside a part's paths blocks its round",
+   "metric": "files.breach_parts",
+   "baseline": null,
+   "op": "==",
+   "target": 0,
+   "why": "two agents writing the same files was the largest single cause of failure where agents changed code side by side (26.5% in one study). Holds only for runs in which a part registered paths. A part above zero means an agent ignored its brief: code finds that afterwards and cannot prevent it, and separate working copies would be the next step",
+   "status": "open",
+   "checked": []
   }
  ]
 }

@@ -73,6 +73,20 @@ test('what a part made is open to whoever checks it, whatever it is called', asy
   }
 })
 
+test('a refusal names its true reason', async () => {
+  const note = `${RUN}/board/to-s2--from-s9--x.md`, read = (file_path, c) => ask({ tool: 'Read', file_path }, c)
+  for (const c of [card(), checker({ closed: [...checker().closed, ...card().closed] }), corrects({ closed: [...corrects().closed, ...card().closed] })]) {
+    expect(await read(`${RUN}/scopes/s9/round-01/claim.md`, c)).toMatch(/kept apart, so that neither leans on the other/)
+    expect(await read(note, { ...c, closed: [...c.closed, note] })).toMatch(/kept apart, so that neither leans on the other/)
+    expect(await bash(`for f in "${RUN}"/board/*; do cat "$f"; done`, { ...c, closed: [...c.closed, note] }, [note])).toMatch(/kept apart, so that neither leans on the other/)
+    expect(await read(`${RUN}/request.md`, { ...c, closed: [...c.closed, `${RUN}/request.md`] })).toMatch(/kept from this part on purpose/)
+    expect(await read(`${RUN}/.launches/args.json`, c)).toMatch(/the run's own bookkeeping/)
+  }
+  expect(await read(`${RUN}/scopes/s1/round-01/claim.md`, checker())).toMatch(/without the words of whoever made it/)
+  expect(await read(`${RUN}/scopes/s1/round-01/critique.md`, corrects())).toMatch(/findings, each with its check/)
+  expect(await read(`${RUN}/scopes/s1/round-01/seat-2/notes.md`, card({ kind: 'seat', seat: 'seat:s1:r1:1', closed: [`${RUN}/scopes/s1/round-01/seat-2/`] }))).toMatch(/seats of one part do not see each other/)
+})
+
 test('a maker that corrects gets findings, not the reports with the verdict', async () => {
   const c = corrects(), D = `${RUN}/scopes/s1`, files = ['round-01/critique.md', 'round-01/claim.md', 'debunk/lens-2.md', 'referee/ruling.md'].map(f => `${D}/${f}`)
   for (const e of [{ tool: 'Read', file_path: files[0] }, { tool: 'Read', file_path: `${D}/round-12/critique-2.md` }, { tool: 'Read', file_path: files[2] }, { tool: 'Read', file_path: files[3] }, { tool: 'Bash', command: `cat "${files[0]}"` }, { tool: 'Bash', command: `cd "${D}" && cat round-01/critique.md referee/ruling.md` },

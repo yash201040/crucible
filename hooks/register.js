@@ -215,8 +215,13 @@ const hears = (card, x) => !signed(x.from, card.unit) && !parted(card, x.from) &
 // Why this call must not go through, or ''. exists: is there something at a path.
 export async function refusal(e, card, cwd, home0, exists) {
   const run = clean(card.run), closed = closedTo(card)
-  const why = rule => (rule.includes('/.launches') ? 'it is the run\'s own bookkeeping' : card.kind === 'check' ? 'a checker judges what was handed in, without the words of whoever made it'
-    : unitDir(run, clean(rule)) === card.unit ? 'what was found reaches you as findings, each with its check, and not as a report' : 'this part and that one are kept apart, so that neither leans on the other')
+  const why = rule => {      // the true reason, so that the agent goes on instead of looking for another way in
+    const at = clean(rule), unit = unitDir(run, at)
+    if (under(at, run + '/.launches')) return 'it is the run\'s own bookkeeping'
+    if (!unit && !under(at, run + '/board')) return 'something in the request is kept from this part on purpose, so that its result does not lean on it'
+    if (unit !== card.unit) return 'this part and that one are kept apart, so that neither leans on the other'
+    return card.kind === 'check' ? 'a checker judges what was handed in, without the words of whoever made it' : card.kind === 'seat' ? 'the seats of one part do not see each other' : 'what was found reaches you as findings, each with its check, and not as a report'
+  }
   if (MESSAGES.includes(e.tool)) return 'agents of a run write to each other through its board folder, not by messages'
   if (STARTS.test(e.tool)) return 'agents of a run start no agents, threads or schedules of their own; work that is too big is handed back as too big'
   if (SPEAKS.test(e.tool)) return 'only the front desk speaks with the user: put it into what you hand in'

@@ -246,7 +246,7 @@ const chainOf = (xs, again) => {
 function expect(sc) {
   const T = tierOf(sc), tn = tierName(sc), t = tally()
   if (T.contract && !sc.contract_path) more(t, 'contract', 1, tn)
-  more(t, 'solver', T.exp, tn); more(t, 'critic', T.exp + (routeOf('critic2', tn) ? 1 : 0), tn)
+  more(t, isTeam(sc) || seatsOf(sc).length ? 'join' : 'solver', T.exp, tn); more(t, 'critic', T.exp + (routeOf('critic2', tn) ? 1 : 0), tn)
   if (T.panel) { more(t, 'debunker', T.panel, tn); more(t, 'repair', 0.75, tn); more(t, 'repair_check', 0.75, tn) }
   if (T.fan) { const x = P_OPEN[tn] * T.branchDepth * (1 + 0.5 * fan2(T, sc) * 0.75); more(t, 'referee', P_OPEN[tn], tn); more(t, 'solver', x, tn); more(t, 'critic', x, tn) }
   return plus(t, within(sc, expect))
@@ -1395,7 +1395,8 @@ const STRATEGIES = [
 async function attempt(scope, X, L, o) {
   const { tn, brief, contractText, contract } = X
   const sTn = o.solverTn || tn
-  let solverRoute = eff('solver', sTn), last = o.last
+  // what a joiner put together is not handed to a weaker model for its corrections (X.joined: the joiner's route)
+  let solverRoute = atLeast(eff('solver', sTn), X.joined), last = o.last
   // aFirst..aLast: the rounds of the whole attempt, when a caller drives it one round at a time (o.first === o.last) and hands back o.carry
   const aFirst = o.aFirst || o.first, aLast = o.aLast || o.last, cy = o.carry || {}
   const nRounds = aLast - aFirst + 1
@@ -1416,7 +1417,7 @@ async function attempt(scope, X, L, o) {
       const make = X.produce; X.produce = null
       s = await make(r, rd)   // undefined: one agent is enough after all
       if (s === null && X.halted) { HELD = Math.max(0, HELD - 2); outcome = 'budget'; break }
-      if (s !== undefined) solverRoute = atLeast(eff('join', sTn), solverRoute)
+      if (s !== undefined) solverRoute = atLeast(X.joined = eff('join', sTn), solverRoute)
     }
     if (s === undefined) s = await call(`${COMMON}
 
@@ -1439,7 +1440,7 @@ ${prevDir && hasFindings ? `- First adjudicate the findings as a reviewer of a d
 - Checkers see only your structured return and your artifacts, so put everything a skeptic needs into them: a short claim, the assertions it rests on (atomic, plain, checkable), a high-level provenance (method, data, tools, sources), and evidence pointing at artifacts.
 Status: "claim" = complete answer you would defend; "progress" = mid-way; "exhausted" = every credible avenue tried and failed with concrete evidence${r < MIN_ROUNDS_BEFORE_EXHAUST ? ` (not allowed before round ${MIN_ROUNDS_BEFORE_EXHAUST}; use "progress")` : ''}. A rigorous negative result is valuable; giving up early is a failure, and every exhaustion claim is audited.
 If you find that this scope cannot be done correctly in isolation (it is tightly coupled to another scope, needs an input no scope produces, or the split itself is wrong), report it in boundary_issues with the evidence. If it blocks the work, use status "blocked" (allowed in any round): the run will restructure the scopes rather than have you force a result. Report coupling you notice even when it does not block you, with blocks_correctness false.`,
-      at(opt('solver', `solver:${scope.id}:r${r}`, 'Pairs', SOLVER, sTn), seatFor(scope, 'make', X.plan)))
+      at(opt('solver', `solver:${scope.id}:r${r}`, 'Pairs', SOLVER, sTn, solverRoute), seatFor(scope, 'make', X.plan)))
     if (!s) { if (HELD > 0) HELD--; if (dual && HELD > 0) HELD--; outcome = 'solver_failed'; break }
     if (s.status === 'exhausted' && r < MIN_ROUNDS_BEFORE_EXHAUST) s.status = 'progress'
     // a part that is more than one agent's work becomes a team: its lead starts from what this agent saw (v6)
@@ -1633,6 +1634,7 @@ Forbidden shortcuts: ${contract.forbidden_shortcuts.join(' | ')}${contract.open_
 
   const X = { tn, brief, contractText, contract, r0, plan, k: k || 1, board: plan.scopes.length > 1 ? boardText(scope) : '' }
   X.produce = isTeam(scope) ? (r, rd) => teamWork(scope, X, r, rd) : seatsOf(scope).length ? (r, rd) => seatWork(scope, X, r, rd) : null
+  if (X.produce && X.r0) X.joined = eff('join', X.tn)
   const main = await attempt(scope, X, L, { first: r0 + 1, last: r0 + SERIAL })
   if (X.grew) { T = tierOf(scope); tn = tierName(scope) }
   let outcome = main.outcome, best = main.best, solverRoute = main.solverRoute, referee = null, fanout = null

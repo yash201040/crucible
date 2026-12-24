@@ -34,6 +34,12 @@ export async function promises(engine, check) {
     check('broken: the run goes on, and the record says that the fault is crucible\'s own', x.res.results.find(r => r.id === 'f').final === 'failed' && x.res.failedAgents.some(f => f.label === 'the part f' && /own code broke on it: .*iterable/.test(f.why)) && x.calls.includes('solver:z:r1'), JSON.stringify(x.res.failedAgents))
     check('broken: whoever looks at the plan again, or writes the answer, reads why', ['rethink:top', 'synthesizer'].every(l => /own code broke on it/.test(x.prompts[l])), ['rethink:top', 'synthesizer'].map(l => (/errors? \[failed\][^\n]*|\bf \[failed\][\s\S]{0,200}/.exec(x.prompts[l]) || [''])[0]).join(' // ')) }
 
+  // ── what a joiner put together is corrected by no weaker model than the joiner's (live on 2026-12-24: the cheapest one did it) ──
+  { const plan = planOf([unit('n', { shape: 'estimate', seats: [{ who: 'a', approach: 'x' }, { who: 'b', approach: 'y' }], why: 'w' }), unit('b')])
+    const wrong = { ...holds, verdict: 'major_issues', objections: [{ id: 'o1', severity: 'major', blocks_acceptance: true, status: 'confirmed', where: 'w', class: 'behaviour', issue: 'wrong', evidence: 'e', failing_check: 'f' }] }
+    const m = (await go(plan, [[/^critic:[nb]:r1$/, () => wrong]])).models
+    check('models: a joined result is corrected, and checked, by no weaker model than the joiner\'s; a plain part keeps its own', m['join:n:r1'] === 'opus' && m['solver:n:r2'] === 'opus' && m['critic:n:r2'] === 'opus' && m['solver:b:r1'] === 'sonnet' && m['solver:b:r2'] === 'sonnet', ['join:n:r1', 'solver:n:r2', 'critic:n:r2', 'solver:b:r1', 'solver:b:r2'].map(l => `${l} ${m[l]}`).join(', ')) }
+
   // ── work in stages: the price names what is still to be planned ──
   { const one = planOf([unit('look', { shape: 'find', difficulty: 'moderate', why: 'w' }), unit('try')], { horizon: 'multi_layer' })
     const later = [{ what: 'the build, in about six components', parts: 6, difficulty: 'hard' }, { what: 'the proof on a real case', parts: 1, difficulty: 'moderate' }]

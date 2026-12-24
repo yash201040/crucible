@@ -3,12 +3,26 @@ import fs from 'fs'
 export async function run(enginePath, scenario, depth = 'standard', extra = {}) {
   const src = fs.readFileSync(enginePath, 'utf8').replace(/^export const meta/m, 'const meta')
 
-const calls = [], efforts = {}, models = {}, logs = [], prompts = {}, relays = []
+const calls = [], efforts = {}, models = {}, logs = [], prompts = {}, relays = [], schemas = {}, results = {}, running = new Set(), beside = {}
 const scope = (id, p, deps=[], difficulty='moderate', more={}) => ({ id, title: id, statement: 's', in_scope: 'i', out_of_scope: 'o', success_criterion: 'c', verification_oracles: ['t'], domain_checks: ['d'], debunk_lenses: ['L1'], starting_angle: 'a', depends_on: deps, priority: p, difficulty, ...more })
 const canon = v => (v === null || v === undefined ? 'n' : v === true ? 't' : v === false ? 'f' : typeof v === 'number' ? (Number.isInteger(v) ? String(v) : 'r' + Math.floor(v * 1000 + 0.5)) : typeof v === 'string' ? '"' + v + '"' : Array.isArray(v) ? '[' + v.map(canon).join(',') + ']' : '{' + Object.keys(v).filter(k => k !== '_ck').sort().map(k => k + ':' + canon(v[k])).join(',') + '}')
 const ck = v => { const t = canon(v); let h = 0x811c9dc5; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0 } return h.toString(16).padStart(8, '0') }
 async function agent(prompt, o) {
-  const l = o.label; calls.push(l); efforts[l] = o.effort || '-'; models[l] = o.model || '-'
+  const l = o.label; calls.push(l); efforts[l] = o.effort || '-'; models[l] = o.model || '-'; schemas[l] = o.schema
+  beside[l] = [...running]; running.add(l)   // who was at work when this agent started
+  try {
+    if (extra.delay) await new Promise(ok => setTimeout(ok, extra.delay(l)))
+    if (extra.busy && extra.busy[l] > 0) { extra.busy[l]--; throw new Error('429: too many concurrent requests for this account') }
+    let r = await answer0(prompt, o)
+    if (extra.office) { const x = extra.office(l, calls.length); if (x && r) r = { ...r, _office: x } }
+    const id = /\nCRUCIBLE-SEAT (\{.*\})$/.exec(prompt); if (id && r) results[`${l}|${JSON.parse(id[1]).call}`] = JSON.parse(JSON.stringify(r))   // what a journal would hold
+    return r
+  } finally { running.delete(l) }
+}
+async function answer0(prompt, o) {
+  const l = o.label
+  // a test's own answers come first: [[/label/, (prompt, label, calls) => answer or undefined], ...]
+  for (const [re, f] of extra.answers || []) if (re.test(l)) { const v = f(prompt, l, calls); if (v !== undefined) { prompts[l] = prompt; return v } }
   if (/^You are a RELAY\./.test(prompt)) {   // a non-Claude route: the relay agent starts the external agent and passes its result on
     const spec = JSON.parse(prompt.match(/<<<CRUCIBLE-RELAY-\S+\n(.*)\n---PROMPT---/)[1])
     relays.push({ label: l, provider: spec.provider, model: spec.model, effort: spec.effort, relayModel: o.model, prompt })
@@ -45,8 +59,14 @@ async function answer(prompt, o) {
     if (scenario === 'multi') { const L2 = l.startsWith('L2:'); return { problem_restatement: 'p', deliverable: 'd', complexity_tier: 'M', strategy: 'exhaustive', strategy_rationale: 'r', horizon: 'multi_layer', success_definition: 's', scopes: L2 ? [scope('build', 1, [], 'hard'), scope('check', 2, ['build'], 'easy')] : [scope('research', 1, [], 'moderate'), scope('lookup', 2, [], 'trivial')], integration_notes: 'n', assumptions: [], risks: [] } }
     return { problem_restatement: 'p', deliverable: 'd', complexity_tier: 'M', strategy: scenario === 'staged' ? 'staged' : scenario === 'race' ? 'race' : 'exhaustive', strategy_rationale: 'r', horizon: 'single_pass', success_definition: 's', scopes: scenario === 'staged' ? [scope('a',1), scope('b',2,['a'])] : [scope('a',1,[],'hard'), scope('b',2,[],'hard'), scope('c',3,[],'easy'), scope('d',4)], integration_notes: 'n', shared_data: scenario === 'exhaustive' ? [{ id: 'prices', what: 'SPY daily 2010-2025', used_by: ['a','b'], source_hint: '' }, { id: 'papers', what: 'momentum papers', used_by: ['c'], source_hint: '' }] : [], assumptions: [], risks: [] }
   }
+  if (k === 'lead') return { problem_restatement: 'p', deliverable: 'd', complexity_tier: 'S', strategy: 'exhaustive', strategy_rationale: 'r', horizon: 'single_pass', success_definition: 's', why_split: 'two components', scopes: [scope('one', 1, [], 'easy'), scope('two', 2, ['one'], 'easy')], integration_notes: 'n', shared_data: [], assumptions: [], risks: [] }
+  if (k === 'join') return { status: 'claim', claim: parts[1] + ' joined', assertions: ['the parts fit'], provenance: 'joined', evidence: [{ kind: 'executed', detail: 'd', where: 'w' }], acceptance: [], objection_responses: [], avenues: [], confidence: 0.8, boundary_issues: [], item_fates: [...prompt.matchAll(/^\s*(\S+#\d+|F\d+) /gm)].map(m => ({ item: m[1], fate: 'used', why: '' })) }
+  if (k === 'seat') return { rows: [{ text: `${l} found this`, where: 'w', evidence: 'e', kind: 'executed' }], summary: 's', not_covered: [] }
+  if (k === 'sort') return { same: [], order: [] }
+  if (k === 'verify' || k === 'look') return { verdicts: [...prompt.matchAll(/^(F\d+): /gm)].map(m => ({ id: m[1], verdict: 'confirmed_by_running', where: 'w', basis: 'ran it' })) }
+  if (k === 'rethink') return { plan_stands: true, reading: 'as expected', drop: [], parts: [] }
   if (k === 'fetch') return { id: parts[1], summary: parts[1] + ' fetched ok', files: ['/tmp/run/data/' + parts[1] + '/x.csv'], calls: 3, cost_usd: 0.01, gaps: [] }
-  if (k === 'plan-critic') return extra.revisePlan && l.endsWith('v1') ? { verdict: 'revise', issues: [{ kind: 'too_coarse', scope: 'a', issue: 'i', fix: 'f' }] } : { verdict: 'approve', issues: [] }
+  if (k === 'plan-critic' || k === 'lead-critic') return extra.revisePlan && l.endsWith('v1') ? { verdict: 'revise', issues: [{ kind: 'too_coarse', scope: 'a', issue: 'i', fix: 'f' }] } : { verdict: 'approve', issues: [] }
   if (k === 'contract') return { pinned_statement: 'p', acceptance_tests: [{ id: 't1', test: 't', threshold: extra.openContract ? 'every wrong implementation the verifier writes from the spec must make the suite raise' : 'x', kind: 'executable' }], ...(extra.openContract ? { open_classes: ['mutants of the parser: M1-M4 must be caught'], outside_control: ['the live run needs Docker: attempted and logged when it is down'] } : {}), negative_tests: ['n'], forbidden_shortcuts: ['f'], ...(extra.emptyFrozen ? { frozen_dir: '/tmp/run/c', frozen_sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', frozen_files: 0 } : {}) }
   const id = parts[1]
   const sub = (claim, status, extra={}) => ({ status, claim, assertions: ['x is y'], provenance: 'computed', evidence: [{ kind: 'executed', detail: 'd', where: 'w' }], acceptance: [], objection_responses: [], avenues: [], confidence: 0.8, ...extra })
@@ -102,8 +122,8 @@ async function answer(prompt, o) {
   const parallel = async th => Promise.all(th.map(t => t().catch(e => { logs.push('THUNK ERR ' + e); return null })))
   const pipeline = async (items, ...stages) => Promise.all(items.map(async (it, i) => { let v = it; try { for (const s of stages) v = await s(v, it, i); return v } catch (e) { logs.push('STAGE ERR ' + e); return null } }))
   const workflow = async ref => { const f = (extra.files || {})[ref.scriptPath]; if (!f) throw new Error('cannot read ' + ref.scriptPath); return JSON.parse(JSON.stringify(f)) }
-  const fn = new Function('args', 'budget', 'agent', 'parallel', 'pipeline', 'phase', 'log', 'workflow', `return (async () => { ${src} })()`)
-  const { files, ...args } = extra
-  const res = await fn({ runDir: '/tmp/run', problem: 'p', depth, ...args }, { total: null, spent: () => 0, remaining: () => Infinity }, agent, parallel, pipeline, () => {}, m => logs.push(m), workflow)
-  return { res, calls, efforts, models, logs, prompts, relays }
+  const fn = new Function('args', 'budget', 'agent', 'parallel', 'pipeline', 'phase', 'log', 'workflow', 'setTimeout', `return (async () => { ${src} })()`)
+  const { files, delay, busy, office, answers, ...args } = extra
+  const res = await fn({ runDir: '/tmp/run', problem: 'p', depth, ...args }, { total: null, spent: () => 0, remaining: () => Infinity }, agent, parallel, pipeline, () => {}, m => logs.push(m), workflow, (f, ms) => { logs.push(`WAIT ${ms}`); queueMicrotask(f) })
+  return { res, calls, efforts, models, logs, prompts, relays, schemas, results, beside }
 }

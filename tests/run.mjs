@@ -1,6 +1,7 @@
 // Regression suite for the crucible engine. Usage: node tests/run.mjs [enginePath] [--engine]
 // Exit code 0 = all pass. Expectations encode behaviour the user settled on; do not weaken them to make a change pass.
 import { run } from './mock.mjs'
+import { organisation } from './organisation.mjs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -466,6 +467,7 @@ for (const sc of ['own', 'fix', 'stop', 'reg']) { const a = await run(engine, sc
   const ch = await run(engine, 'chain')
   check('split: a plan in which no two parts can run side by side is reported', ch.res.plan.lint.some(l => /no two scopes can run at the same time/.test(l)), JSON.stringify(ch.res.plan.lint))
   check('split: a plan with parts side by side is not', !res.plan.lint.some(l => /no two scopes can run at the same time/.test(l)) && res.plan.whySplit === 'three components, each with its own tests') }
+await organisation(engine, check)
 // The Python parts run side by side: they do not share anything, and one after the other they were most of the suite's time.
 // `node tests/run.mjs --engine` leaves them out.
 if (!process.argv.includes('--engine')) {

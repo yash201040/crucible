@@ -189,7 +189,7 @@ const helperNote = (owner, tn) => (!HELP || !HELP.allow || tn === 'trivial') ? '
 // attempts. A plan that marks nothing (older plans, single-scope plans) treats every scope as critical.
 const CRIT_IDS = new Set()
 let CRIT_ON = false
-const isCrit = sc => !CRIT_ON || CRIT_IDS.has(sc.id)
+const isCrit = sc => !CRIT_ON || CRIT_IDS.has(sc.inside ? sc.inside.id : sc.id)
 // Level by level (v6): a level that marks nothing counts whole, and the parts of a team count only when the team does.
 // under: the team whose lead wrote the plan.
 function markCritical(p, under = '') {
@@ -234,15 +234,17 @@ const scopeCost = sc => expect(sc).n
 // the most one scope can add when it does not converge: a referee plus every attempt, each at full length
 const fanCost = sc => { const T = tierOf(sc); return T.fan ? 1 + (1 + fan2(T, sc)) * 2 * T.branchDepth : 0 }
 // what a scope needs to be worked and reviewed once (no retries)
-const baseCost = sc => { const T = tierOf(sc); return (T.contract && !sc.contract_path ? 1 : 0) + 2 * (T.fan ? SERIAL : 1) + T.panel + within(sc, x => ({ n: baseCost(x), pct: 0 })).n }
+const baseCost = sc => { if (sc.inside) return within(sc.inside, x => ({ n: baseCost(x), pct: 0 })).n; const T = tierOf(sc); return (T.contract && !sc.contract_path ? 1 : 0) + 2 * (T.fan ? SERIAL : 1) + T.panel + within(sc, x => ({ n: baseCost(x), pct: 0 })).n }
 // Budget kept back for scopes that are planned and not yet started: a critical one keeps what it needs to be worked
 // and reviewed once, another one a first round. Optional spending (attempts, repairs) must leave this room; on the
 // first v5.0 run it did not, and the assembly and the end-to-end proof, last in the order, never started.
 const NOT_STARTED = new Map()
+// a team that starts: what its parts need stays kept back, also while they are not planned yet (then as one entry, {inside: the team})
+const keepForParts = sc => { const ks = kidsOf(sc.id); if (ks.length) ks.forEach(x => NOT_STARTED.set(x.id, x)); else NOT_STARTED.set(`${sc.id}.?`, { id: `${sc.id}.?`, inside: sc }) }
 // One gate for everything a scope spends. Optional work (an attempt after the serial rounds, a repair) leaves room for
 // every scope not yet started; the base work of a scope that is not critical leaves room for the critical ones; the
 // base work of a critical scope is only held by the ceiling itself. Anything but the last is skipped alone.
-const gate = (sc, n, what, hold, optional) => canSpend(n, what, hold === undefined ? n : hold, !!optional || !isCrit(sc), optional ? reserveFor(sc.id, false) : (isCrit(sc) ? 0 : reserveFor(sc.id, true)))
+const gate = (sc, n, what, hold, optional, free) => canSpend(n, what, hold === undefined ? n : hold, !!optional || !isCrit(sc), optional ? reserveFor(sc.id, false) : (isCrit(sc) ? 0 : reserveFor(sc.id, true)), free)
 const reserveFor = (exceptId, critOnly) => Math.ceil([...NOT_STARTED.values()].filter(x => x.id !== exceptId && (!critOnly || isCrit(x))).reduce((n, x) => n + (isCrit(x) ? baseCost(x) : 2), 0))
 // allowance weight of a route's model (opus = 1; a non-Claude route costs money, not allowance)
 const wOf = rt => (!rt || rt.model === null ? 1 : rt.provider !== 'claude' ? 0 : (RT.weight[rt.model] !== undefined ? RT.weight[rt.model] : 1))
@@ -282,6 +284,11 @@ async function loadData(file) { if (typeof workflow !== 'function') throw new Er
 for (const f of A.replay || []) {
   try { for (const [k, v] of Object.entries((await loadData(f)) || {})) REPLAY.set(k, v) } catch (e) { log(`finished work in ${f} could not be read (${String((e && e.message) || e).slice(0, 120)}); those agents run again`) }
 }
+// A step an earlier launch already took is taken again whatever the budget says: it costs nothing, and leaving it out would
+// make the continued run worse than the one it continues.
+const DONE = new Set([...REPLAY.keys()].map(k => k.slice(0, k.lastIndexOf('|')))), DONE_IDS = new Set([...DONE].flatMap(l => l.split(':').slice(1)))
+const did = (...labels) => labels.some(l => DONE.has(l))
+const begun = sc => DONE_IDS.has(sc.id) || partsUnder(sc.id).some(id => DONE_IDS.has(id))
 if (REPLAY.size) log(`${REPLAY.size} finished agent(s) of earlier launches are at hand; none of them runs again unless its input changed`)
 // What this launch has used, in percent of a week: expected by role, and measured when the office mod reports it with an
 // agent's hand-in ({spent, n: agents it counts, week: percent of the week used}). The ceiling was shown as a share of the
@@ -315,7 +322,7 @@ const baseCall = async (prompt, o) => {
   SPAWNED++; if (HELD > 0) HELD--
   const id = `${rest.label}|${ckOf([prompt, rest.model || '', rest.effort || ''])}`
   let r = null, why = ''
-  if (REPLAY.has(id)) { METER.replayed++; r = REPLAY.get(id); if (r && r._office) { const { _office, ...own } = r; r = own } }
+  if (REPLAY.has(id)) { METER.replayed++; r = JSON.parse(JSON.stringify(REPLAY.get(id))); if (r && r._office) { const { _office, ...own } = r; r = own } }
   else {
     const exp = (PCT[role] || 0.1) * (rest.model && RT.weight[rest.model] !== undefined ? RT.weight[rest.model] : 1) * CALIB.factor
     METER.live++; METER.exp += exp
@@ -382,7 +389,9 @@ ${tag}>>>`, { label: rest.label, phase: rest.phase, schema: S({ ok: { type: 'boo
 // may the run start a step that needs n more agents? (synthesis and the reflector are always allowed)
 // soft: an optional step (an attempt, a repair, a scope that is not critical) that does not fit is skipped alone; the rest of the run goes on
 // reserve: agents this step must leave for scopes that have not started yet (reserveFor)
-function canSpend(n, what, hold = n, soft = false, reserve = 0) {
+// free: an earlier launch of this run took this step already (its agents are replayed)
+function canSpend(n, what, hold = n, soft = false, reserve = 0, free = false) {
+  if (free && !PAUSED) { HELD += hold; return true }
   if (WRAP) return false
   if (budget.total && budget.remaining() < 150000) { WRAP = true; WRAP_WHY = 'the token budget set for this turn is nearly spent' }
   else if (SPAWNED + HELD + n + reserve > CEIL) {
@@ -761,8 +770,8 @@ const DECOMPOSE_RULES = `How to design it (a scope is one unit of the work: a pa
 13. Mark what is critical: the scopes without which the result is unusable. For a build these are the skeleton, the end-to-end proof and whatever carries the user's main point or main risk; for a question, the scopes that decide the answer. Hardening, extra breadth, alternatives and optional extras are not critical. Critical scopes start first, the budget they need is kept for them, and they get every retry; the rest get what is left. If more than about half of the scopes are critical, you have not chosen.
 14. Files. A scope changes files outside the run directory only under the paths it registers in writes (absolute paths; a folder covers what is under it). Register what the scope must change and nothing more: code keeps two scopes with overlapping paths from running at the same time, so a path registered too broadly makes the plan serial, and a scope that registers nothing is told to change nothing. Give each file or folder to one scope; where two scopes must change the same file in turn, order them with depends_on. The scopes that register nothing and wait for no writing scope are the exploration (research, analysis, proofs of concept kept inside the run directory): code starts no writing scope until every one of them has reported, so that work on the files begins with the boundaries known. If you cannot yet say which files each part will change, do not guess: plan the exploration alone with horizon multi_layer, and the next plan, made from its results, registers the paths.
 15. The organisation. Together the units are the organisation that does this task, and its shape follows the task: one part; a few side by side; teams next to single parts; different shapes in different places. Do not copy a company or any other fixed set of roles. Ask how people who do this kind of work for a living would divide it, who among them would want to know what from whom, and what they would never let the same person do twice; then say in who, for each part, what its agent must know and how it works. Checkers, reviewers, a joiner for every team and the final synthesis are added to every unit by the engine: never plan a unit that only checks, manages or sums up others.${A.orgGuide ? ` Patterns from many fields, with what each is good for: ${A.orgGuide} (read it when the task is more than a few parts or its field is new to you).` : ''}
-16. shape: how a unit's result comes about, and so how several hands are put together. make: one thing that has to fit together (a program, a design, a proof, a text): one maker. find: a list where a missed item hurts (faults, sources, candidates, risks): two or three finders who differ in method, source or slice; every item is then judged by someone who did not find it. settle: one question on which evidence conflicts (is it true, does it work, which source is right): seats that collect evidence for and against; the strongest evidence decides, never the number of voices. estimate: a number or a forecast: independent estimates written down before anyone sees another's; then the median and the spread. trace: what caused something: one owner of the timeline. Give seats only to find, settle and estimate. Two seats must differ in what they do, not in how the task is worded to them.
-17. ${MAX_TIERS > 1 ? `Teams. A unit is a team (team true) when it is more than one agent can hold in one working session and falls into two to eight parts that each carry a claim. Its parts are scopes of their own that name it as parent. A joiner who made none of them puts them together, and the joined result is checked like any other. A team earns its joiner only when its parts need each other's context more than the rest of the plan does; otherwise put the parts side by side. When its parts depend on what other parts find, give the team its statement, success criterion and expected_parts and list no parts: its lead plans them when its turn comes, from what is known by then. Say in why what one maker with one checker would lose. Teams may sit ${MAX_TIERS} tiers deep at most in this run, counting their parts; two tiers do for almost everything, because something is lost at every hand-over.` : 'Teams. This run has one tier: no scope is a team, and every scope stands directly under the whole task.'}
+16. shape: how a unit's result comes about, and so how several hands are put together. make: one thing that has to fit together (a program, a design, a proof, a text): one maker. find: a list where a missed item hurts (faults, sources, candidates, risks): two or three finders who differ in method, source or slice; every item is then judged by someone who did not find it. settle: one question on which evidence conflicts (is it true, does it work, which source is right): seats that collect evidence for and against; the strongest evidence decides, never the number of voices. estimate: a number or a forecast: independent estimates written down before anyone sees another's; then the median and the spread. trace: what caused something: one owner of the timeline. Give seats only to find, settle and estimate, and only where a wrong or missing answer would matter: they add two or three agents, and a find part adds the checkers of its items (about seven more agents in all). A short list anyone could check at a glance is make. Two seats must differ in what they do, not in how the task is worded to them.
+17. ${MAX_TIERS > 1 ? `Teams. A unit is a team (team true) when it is more than one agent can hold in one working session and falls into two to eight parts that each carry a claim. Its parts are scopes of their own that name it as parent. A joiner who made none of them puts them together, and the joined result is checked like any other (about six agents on top of the parts). A team earns that only when its parts need each other's context more than the rest of the plan does; otherwise put the parts side by side. When its parts depend on what other parts find, give the team its statement, success criterion and expected_parts and list no parts: its lead plans them when its turn comes, from what is known by then. Say in why what one maker with one checker would lose. Teams may sit ${MAX_TIERS} tiers deep at most in this run, counting their parts; two tiers do for almost everything, because something is lost at every hand-over.` : 'Teams. This run has one tier: no scope is a team, and every scope stands directly under the whole task.'}
 18. What passes between units. A part gets the results of what it lists in depends_on, also across teams, and of nothing else: a need you do not list does not arrive. Where two units that run at the same time must agree on something, make one of them its owner and give them a line with talks_to; keep the lines few. Use apart where influence would spoil the result: two answers to one question that are meant to be independent, a reading that must not know what is expected.
 19. Change points. Name in rethink_after the parts whose results could change the rest of the plan. When they have reported, a fresh agent holds the results against the user's words and may drop, change, merge or add parts that have not started. Between exploring and changing files this happens by itself.
 20. Domain checks. For each part name in domain_checks what goes wrong in this kind of work and how it is caught${A.domainChecklist ? `; ${A.domainChecklist} has a section per field: name the section that applies instead of copying it` : ''}.`
@@ -792,7 +801,8 @@ const seatsOf = sc => (sc && !isTeam(sc) && SEATED[shapeOf(sc)] && tierName(sc) 
 const kidsOf = id => [...UNITS.values()].filter(x => parentOf(x) === id)
 const topOf = p => p.scopes.filter(x => !parentOf(x))
 const lineOf = sc => { const l = []; for (let x = UNITS.get(parentOf(sc)); x && !l.includes(x); x = UNITS.get(parentOf(x))) l.push(x); return l }   // its team, that team's team, ...
-const enroll = p => p.scopes.forEach(s => UNITS.set(s.id, s))
+const PLANNED_TEAMS = new Set()   // teams by plan; a unit that became a team while others ran is not in it, so what others are told about it does not hang on who was first
+const enroll = p => p.scopes.forEach(s => { UNITS.set(s.id, s); if (s.team) PLANNED_TEAMS.add(s.id) })
 // gives the units of a plan new ids everywhere a plan names them; ids of units outside the plan stay as they are
 function rename(p, to) {
   const own = new Set(p.scopes.map(s => s.id)), f = id => (own.has(id) ? to(id) : id)
@@ -805,7 +815,7 @@ function rename(p, to) {
   }
   if (p.success_items) p.success_items = p.success_items.map(it => ({ ...it, owner: f(it.owner) }))
   if (p.rethink_after) p.rethink_after = p.rethink_after.map(f)
-  if (p.shared_data) p.shared_data = p.shared_data.map(d => ({ ...d, used_by: (d.used_by || []).map(f) }))
+  if (p.shared_data) p.shared_data = p.shared_data.map(d => ({ ...d, id: to(d.id), used_by: (d.used_by || []).map(f) }))
 }
 // Puts the organisation of a plan in order. Whatever cannot work (a team that does not exist, a circle, a need across
 // teams nobody waits for, more tiers than the run allows, seats where one maker decides) becomes the nearest thing that
@@ -839,17 +849,36 @@ function organise(p, under = '') {
   }
   // needs
   const sib = (a, b) => parentOf(a) === parentOf(b)
+  const early = new Set([...(p.established || []), ...EST.map(r => r.scope)].map(e => e.id))
+  if (above.length) for (const next = above.slice(), seen = new Set(); next.length;) { const id = next.pop(); if (seen.has(id)) continue; seen.add(id); const u = UNITS.get(id); for (const d of u ? [...(u.depends_on || []), ...(u.after || [])] : []) { early.add(d); partsUnder(d).forEach(x => early.add(x)); next.push(d) } }
+  const sure = (s, d) => early.has(d) || (UNITS.has(d) && (parentOf(UNITS.get(d)) === parentOf(s) || (!p.midway && ran.has(d) && (!under || partsUnder(under).includes(d)))))
+  const nearest = (s, d) => { for (let x = d; x.includes('.');) { x = x.slice(0, x.lastIndexOf('.')); if (x !== s.id && !above.includes(x) && !ups(s).some(u => u.id === x) && (all.has(x) || sure(s, x))) return x } return '' }
   for (const s of list) {
+    s.depends_on = (s.depends_on || []).map(d => { const x = all.has(d) || sure(s, d) ? '' : nearest(s, d); if (x) say(`${s.id} needs ${d}, a part of ${x}: it waits for ${x}`); return x || d })
     const bad = (s.depends_on || []).filter(d => d === s.id || above.includes(d) || ups(s).some(x => x.id === d) || (all.has(d) && ups(all.get(d)).includes(s)))
     if (bad.length) say(`${s.id} cannot wait for ${bad.join(', ')} (itself, a team it is in, or a part of its own)`)
-    s.depends_on = [...new Set((s.depends_on || []).filter(d => !bad.includes(d)))]
+    // a need outside this plan holds only when that unit is sure to have ended by then: it stands beside this one, it was
+    // finished before this plan was made, or a team this one is in waits for it
+    const lost = (s.depends_on || []).filter(d => !bad.includes(d) && !all.has(d) && !sure(s, d))
+    if (lost.length) say(`${s.id} needs ${lost.join(', ')}, which ${lost.length > 1 ? 'are' : 'is'} not in this plan and nobody here waits for: it starts without`)
+    s.depends_on = [...new Set((s.depends_on || []).filter(d => !bad.includes(d) && !lost.includes(d)))]
   }
   const waits = (a, b, seen = new Set()) => a === b || (!seen.has(a) && (seen.add(a), a.depends_on.some(d => all.has(d) && waits(all.get(d), b, seen))))
+  // units side by side that wait for each other: the most important one starts without the other's result, the rest keep their order
+  const circle = (s, path = []) => { const i = path.indexOf(s); if (i >= 0) return path.slice(i); if (done.has(s)) return null; for (const d of s.depends_on) { const t = all.get(d); if (t && sib(s, t)) { const c = circle(t, path.concat(s)); if (c) return c } } done.add(s); return null }
+  let done
+  for (let c = 1; c;) {
+    done = new Set(); c = null
+    for (const s of list) if ((c = circle(s))) break
+    if (!c) break
+    const x = c.slice().sort((a, b) => (a.priority || 3) - (b.priority || 3) || list.indexOf(a) - list.indexOf(b))[0], y = c[(c.indexOf(x) + 1) % c.length]
+    x.depends_on = x.depends_on.filter(d => d !== y.id); say(`${c.map(u => u.id).join(', ')} wait for each other: ${x.id} starts without the result of ${y.id}. If each needs the other, they are one piece of work`)
+  }
   for (const s of list) for (const d of s.depends_on.slice()) {   // a need across teams: this side's team waits for the other side's; the result goes to the part
     const t = all.get(d); if (!t || sib(s, t)) continue
     const A2 = [s, ...ups(s)], B2 = [t, ...ups(t)], a = A2.find(x => B2.some(y => sib(x, y))), b = B2.find(y => sib(a, y))
     if (a.depends_on.includes(b.id)) continue
-    if (waits(b, a)) say(`${s.id} needs ${d}, but ${b.id} already waits for ${a.id}: ${s.id} starts without that result. Move one of the two, or put them in one team`)
+    if (waits(b, a)) { say(`${s.id} needs ${d}, but ${b.id} already waits for ${a.id}: ${s.id} starts without that result. Move one of the two, or put them in one team`); s.depends_on = s.depends_on.filter(x => x !== d) }
     else { a.depends_on.push(b.id); if (a !== s || b !== t) say(`${a.id} waits for ${b.id}, because ${s.id} needs ${d}`) }
   }
   // files: a team answers for what its parts change, and the parts a lead plans stay inside what the team registered
@@ -1030,7 +1059,7 @@ ${DECOMPOSE_RULES}
 
 Write ${pdir}/plan-v1.json and a readable ${pdir}/plan-v1.md, then return the plan.`,
     at(opt(team ? 'lead' : 'planner', nameOf(1), 'Decompose', PLAN), seat))
-  if (!plan || !(plan.scopes || []).length) { if (team) return null; throw new Error('planner returned nothing') }
+  if (!plan || !(plan.scopes || []).length) { if (team || k > 1) return null; throw new Error('planner returned nothing') }
   tidy(plan)
 
   // Plan review is skipped for single small plans and kept short for medium ones; a team's plan is reviewed when a wrong
@@ -1168,7 +1197,7 @@ const FETCHED = S({
   calls: { type: 'integer', description: 'number of external calls made' }, cost_usd: { type: 'number' }, gaps: strs('what could not be fetched and why'),
 })
 const DATA = {}
-async function fetchShared(plan, tag) {
+async function fetchShared(plan, tag, under = '') {
   const items = (plan.shared_data || []).filter(d => d && d.id && !DATA[d.id])
   if (!items.length) return
   phase('Fetch')
@@ -1186,13 +1215,14 @@ Write the data to ${RUN}/data/${d.id}/ in reusable form (raw responses plus a cl
     at(opt('fetcher', `fetch:${d.id}`, 'Fetch', FETCHED), { unit: 'top', kind: 'fetch' }))))
   got.forEach((g, i) => {
     const ok = g && (g.files || []).length
-    DATA[items[i].id] = { ...items[i], ...(ok ? g : { summary: 'FETCH FAILED: no data files were written; the scope that needs this fetches it itself, once', files: [], gaps: [g ? 'fetcher wrote no files' : 'fetcher returned nothing'] }) }
+    DATA[items[i].id] = { ...items[i], under, ...(ok ? g : { summary: 'FETCH FAILED: no data files were written; the scope that needs this fetches it itself, once', files: [], gaps: [g ? 'fetcher wrote no files' : 'fetcher returned nothing'] }) }
   })
 }
 function dataFor(scope) {
-  const ds = Object.values(DATA)
+  const own = new Set([scope.id, ...lineOf(scope).map(x => x.id)])
+  const ds = Object.values(DATA).filter(d => !d.under || own.has(d.under))   // what another team's lead had fetched is that team's
   if (!ds.length) return ''
-  const own = new Set([scope.id, ...lineOf(scope).map(x => x.id)]), uses = d => (d.used_by || []).some(id => own.has(id))   // what a team was given, its parts have
+  const uses = d => (d.used_by || []).some(id => own.has(id))   // what a team was given, its parts have
   const mine = ds.filter(uses), rest = ds.filter(d => !uses(d))
   const line = d => `- ${d.id}: ${cut(d.summary, 300)} → ${RUN}/data/${d.id}/ (README.md)${d.gaps && d.gaps.length ? ` [gaps: ${cut(d.gaps.join('; '), 160)}]` : ''}`
   return `SHARED DATA already fetched for this run (use it before making any external call of your own; fetch more only for what it lacks${rest.length ? '; other items are listed in case they help' : ''}):
@@ -1201,9 +1231,10 @@ ${mine.map(line).join('\n')}${rest.length ? '\n' + rest.map(line).join('\n') : '
 
 // ═══════════════════════════ who sees what, and who may write to whom ═══════════════════════════
 // Everyone in a run gets the same task and knows where its unit sits in it. Beyond that nothing is open by itself: a part
-// may write to the units beside it (about what they own), to its own team's joiner, to units the plan opened a line to,
-// and to the top about what the user wants. Units kept apart see and hear nothing of each other, and neither do two
+// may write to the units beside it (about what they own), to the joiners of the teams it is in, to units anywhere else the
+// plan opened a line to, and to the top about what the user wants. Units kept apart see and hear nothing of each other, and neither do two
 // seats of one part. The agent is told; where the office mod is loaded (hooks/) it also holds the agent to it.
+const CONTRACTED = new Set()   // units with an acceptance contract of their own
 const apartOf = sc => [...new Set([sc, ...lineOf(sc)].flatMap(x => x.apart || []))]
 const partsUnder = id => [...UNITS.values()].filter(x => lineOf(x).some(t => t.id === id)).map(x => x.id)
 const besides = (plan, sc) => { const shut = new Set(apartOf(sc)); return plan.scopes.filter(x => x.id !== sc.id && parentOf(x) === parentOf(sc) && !shut.has(x.id)) }
@@ -1212,16 +1243,16 @@ const NOTE = (to, from) => `${RUN}/board/to-${to}--from-${from}--<short-slug>.md
 const seatFor = (sc, kind, plan, closed = []) => ({ unit: sc.id, kind,
   closed: [...apartOf(sc).flatMap(id => [id, ...partsUnder(id)]).flatMap(id => [`${scopeDir(id)}/`, `${scopeDir(id)}.*`]), ...(kind === 'check' ? [`${scopeDir(sc.id)}/*claim.md`, `${scopeDir(sc.id)}/*worklog.md`] : []), ...closed],
   ...(kind !== 'make' ? { writes: [] } : Array.isArray(sc.writes) ? { writes: writesOf(sc) } : {}),
-  reach: kind === 'seat' || !plan ? [] : [...besides(plan, sc).map(x => x.id), ...(sc.talks_to || []).map(x => x.with), ...(parentOf(sc) ? [parentOf(sc)] : []), 'top'].filter((x, i, a) => a.indexOf(x) === i) })
+  reach: kind === 'seat' || !plan ? [] : [...besides(plan, sc).map(x => x.id), ...(sc.talks_to || []).map(x => x.with), ...lineOf(sc).map(x => x.id), 'top'].filter((x, i, a) => a.indexOf(x) === i) })
 // Who owns what, from the plan: the same text on a run and on its resume.
 function planMap(plan, sc) {
   const others = besides(plan, sc), line = lineOf(sc)
   const sits = line.length ? `WHERE THIS PART SITS. One organisation works on the whole task, and you are one part of it:
-${line.slice().reverse().map((t, i) => `${'  '.repeat(i)}- team ${t.id}: ${cut(t.title, 90)}. ${cut(t.statement, 260)}`).join('\n')}
+${line.slice().reverse().map((t, i) => `${'  '.repeat(i)}- team ${t.id}: ${cut(t.title, 90)}. ${cut(t.statement, 260)}${CONTRACTED.has(t.id) ? ` What its joined result will be judged by: ${scopeDir(t.id)}/contract.md.` : ''}`).join('\n')}
 ${'  '.repeat(line.length)}- this part. A joiner puts the parts of team ${line[0].id} together: hand over what it needs, with every limit and condition stated.` : ''
   if (!others.length) return sits
   return `${sits ? sits + '\n\n' : ''}PLAN MAP (the other scopes of ${line.length ? `team ${line[0].id}` : 'this plan'} and what each owns; ${CRIT_ON ? 'critical = the result is unusable without it; ' : ''}their files: ${RUN}/scopes/<id>/):
-${others.map(x => `- ${x.id}${CRIT_ON && isCrit(x) ? ' [critical]' : ''}${isTeam(x) ? ' [a team]' : ''}: ${cut(x.title, 90)}${(x.owns || []).length ? `. Owns: ${cut(x.owns.join('; '), 260)}` : ''}${writesOf(x).length ? `. May change: ${cut(reals(x.writes).join('; '), 220)}` : ''}`).join('\n')}`
+${others.map(x => `- ${x.id}${CRIT_ON && isCrit(x) ? ' [critical]' : ''}${PLANNED_TEAMS.has(x.id) ? ' [a team]' : ''}: ${cut(x.title, 90)}${(x.owns || []).length ? `. Owns: ${cut(x.owns.join('; '), 260)}` : ''}${writesOf(x).length ? `. May change: ${cut(reals(x.writes).join('; '), 220)}` : ''}`).join('\n')}`
 }
 // Scopes that run at the same time do not see each other's results (their prompts are fixed when they start, so that a
 // resume replays them). The board is how they talk while they run: files, read at run time. On the first v5.0 run the
@@ -1231,7 +1262,7 @@ const boardText = sc => { const id = sc.id, t = parentOf(sc), lines = sc.talks_t
 - Incoming: before you start and again before you submit, list the files named to-${id}--*.md. Each is a request or a fact from another scope about something you own or share; one may also be shown to you while you work. It is not an order: settle each on its evidence, make the change or say why not, and record which in a reply file named reply--<the request's file name>.
 - Outgoing: when you need a change in something another scope owns (see the plan map), do not work around it silently. Look in the folder first: if the same request is there, add a line with your scope id and your case. Otherwise write to-<owner id>--from-${id}--<short-slug>.md with what you need, why, the evidence, and what you did meanwhile. Report it in boundary_issues too. If the owner has already finished, say so in the request: the scope that assembles the result settles it.${lines.length ? `
 - You share something with units that run at the same time: ${lines.map(x => `${x.with}${real(x.why) ? ` (${cut(x.why, 160)})` : ''}`).join('; ')}. Settle it in the same folder before you build on it: the owner states how it is, the other adapts.` : ''}${t ? `
-- What falls between the parts of your team goes to its joiner: to-${t}--from-${id}--<short-slug>.md.` : ''}
+- What falls between the parts of your team goes to its joiner: to-${t}--from-${id}--<short-slug>.md.${lineOf(sc).length > 1 ? ` What goes beyond your team goes to the team above it: ${lineOf(sc).slice(1).map(x => `to-${x.id}--…`).join(', ')}.` : ''}` : ''}
 - A doubt about what the user wants from the whole goes to to-top--from-${id}--<short-slug>.md.${shut.length ? `
 - Kept apart from you on purpose, so that your result owes nothing to theirs: ${shut.join(', ')}. Do not open their files, look for their results or write to them.` : ''}
 - Where your work meets another scope's surface, read that scope's newest claim file if one exists (${RUN}/scopes/<its id>/round-*/claim.md) instead of guessing what it does.` }
@@ -1275,7 +1306,7 @@ async function attempt(scope, X, L, o) {
     const rd = roundDir(scope.id, r)
     const dual = r === o.first && !o.strategy && !!routeOf('critic2', tn)   // an optional second attacker (another model family) on a first submission
     const need = (dual ? 3 : 2) + (X.produce && !o.strategy && !X.r0 ? seatsOf(scope).length : 0)
-    if (!gate(scope, need, `round ${r} of ${scope.id}`, need, !!o.optional)) { outcome = 'budget'; break }
+    if (!gate(scope, need, `round ${r} of ${scope.id}`, need, !!o.optional, r === o.first && !o.strategy ? begun(scope) : did(`solver:${scope.id}:r${r}`, `join:${scope.id}:r${r}`))) { outcome = 'budget'; break }
     const prevDir = r > aFirst ? roundDir(scope.id, r - 1) : (o.prevDir || '')
     const hasFindings = Object.values(L.objections).some(x => !x.resolved)
     const known = o.strategy && o.strategy.id !== 'repair' && r === aFirst ? (o.known || []) : []
@@ -1313,7 +1344,7 @@ If you find that this scope cannot be done correctly in isolation (it is tightly
     if (s.status === 'exhausted' && r < MIN_ROUNDS_BEFORE_EXHAUST) s.status = 'progress'
     // a part that is more than one agent's work becomes a team: its lead starts from what this agent saw (v6)
     const big = (s.boundary_issues || []).find(b => b.kind === 'too_big')
-    if (big && s.status === 'blocked' && canGrow(scope, X, o) && canSpend(6, `a team for ${scope.id}`, 0, true, reserveFor(scope.id, false))) {
+    if (big && s.status === 'blocked' && canGrow(scope, X, o) && canSpend(6, `a team for ${scope.id}`, 0, true, reserveFor(scope.id, false), did(`lead:${scope.id}`))) {
       if (HELD > 0) HELD--; if (dual && HELD > 0) HELD--
       log(`${scope.id} r${r}: too big for one agent (${cut(big.detail, 160)}); it becomes a team`)
       edit(parentOf(scope), 'grew', scope.id, `handed back as too big for one agent: ${big.detail}`)
@@ -1465,7 +1496,7 @@ Your part is the scope above. The request is here so that you read your part the
   let contract = null
   const r0 = scope.resume_from_round || 0
   if (T.contract && !scope.contract_path) {
-    if (!gate(scope, 3, `scope ${scope.id}`, 1)) return { scope, outcome: 'budget', best: null, ledger: L, rounds: 0, contract: false }
+    if (!gate(scope, 3, `scope ${scope.id}`, 1, false, begun(scope))) return { scope, outcome: 'budget', best: null, ledger: L, rounds: 0, contract: false }
     contract = await call(`${COMMON}
 
 ROLE: CONTRACT WRITER. Before any solution exists, define how this scope's result will be judged. Testable criteria with hard thresholds; negative tests that a wrong or hacked result would pass naively; forbidden shortcuts. Make the criteria hard to satisfy by anything except a correct result for the pinned statement. The contract is the whole bar: later checks may not ask for more than it and the pinned statement require, so put everything that matters into it now.
@@ -1479,7 +1510,7 @@ ${brief}
 
 Write ${scopeDir(scope.id)}/contract.md and return the contract.`,
       at(opt('contract', `contract:${scope.id}`, 'Pairs', CONTRACT, tn, eff('solver', tn)), seatFor(scope, 'check', plan)))
-    if (contract) { contract.frozen_dir = String(contract.frozen_dir || '').trim().startsWith('/') ? String(contract.frozen_dir).trim() : ''; contract.acceptance_tests = contract.acceptance_tests || []; contract.negative_tests = reals(contract.negative_tests); contract.forbidden_shortcuts = reals(contract.forbidden_shortcuts); contract.open_classes = reals(contract.open_classes); contract.outside_control = reals(contract.outside_control) }
+    if (contract) { CONTRACTED.add(scope.id); contract.frozen_dir = String(contract.frozen_dir || '').trim().startsWith('/') ? String(contract.frozen_dir).trim() : ''; contract.acceptance_tests = contract.acceptance_tests || []; contract.negative_tests = reals(contract.negative_tests); contract.forbidden_shortcuts = reals(contract.forbidden_shortcuts); contract.open_classes = reals(contract.open_classes); contract.outside_control = reals(contract.outside_control) }
     if (contract) {
       // a net under the instruction above: a clause over an open set is read as "the listed instances", in code
       contract.open_ended = contract.acceptance_tests.filter(t => OPEN_SET.test(`${t.test} ${t.threshold}`)).map(t => t.id).concat(contract.negative_tests.filter(t => OPEN_SET.test(t)).map((t, i) => `negative test ${i + 1}`))
@@ -1507,7 +1538,7 @@ Forbidden shortcuts: ${contract.forbidden_shortcuts.join(' | ')}${contract.open_
   // A solver and an attacker that disagree, or an attacker whose bar keeps moving, do not converge by more rounds.
   // One referee on the strongest route runs each finding's check and rules; code applies the rulings. A finding stays
   // blocking unless the referee ruled otherwise, and a rejection counts only with an executed check.
-  if (outcome === 'open' && best && best.solver.status === 'claim' && openOf(best).length && !main.admitted && best.executed > 0 && !best.integ && canSpend(1, `the referee of ${scope.id}`, 1, true)) {
+  if (outcome === 'open' && best && best.solver.status === 'claim' && openOf(best).length && !main.admitted && best.executed > 0 && !best.integ && canSpend(1, `the referee of ${scope.id}`, 1, true, 0, did(`referee:${scope.id}`))) {
     const open = openOf(best)
     const rf = await call(`${COMMON}
 
@@ -1549,7 +1580,7 @@ Judge against the contract as written, not a stricter standard and not a looser 
     const BD = T.branchDepth, upTn = ORDER[Math.min(ORDER.indexOf(tn) + 1, ORDER.length - 1)]
     const known = openOf(best)
     const incDir = best ? best.dir : (L.rounds.length ? roundDir(scope.id, L.rounds[L.rounds.length - 1].round) : '')
-    const base = r0 + SERIAL + (X.grew ? 1 : 0)
+    const base = r0 + SERIAL + (X.grew ? 1 : 0), had = st => did(`solver:${scope.id}:r${base + STRATEGIES.indexOf(st) * BD + 1}`)
     const room = () => reserveFor(scope.id, false)   // what optional spending must leave for scopes not yet started
     const mk = st => {
       const Lb = newLedger(scope.id)
@@ -1577,7 +1608,7 @@ Judge against the contract as written, not a stricter standard and not a looser 
     const tryRepair = !(referee && referee.repairable === false)
     let funded = true
     if (tryRepair) {
-      funded = canSpend(2, `the repair attempt on ${scope.id}`, 0, true, room())
+      funded = canSpend(2, `the repair attempt on ${scope.id}`, 0, true, room(), had(STRATEGIES[0]))
       if (funded) {
         log(`${scope.id}: not converged after ${L.rounds.length} round(s) (${known.length} blocking finding(s) open${main.admitted ? '; the solver could not fix them' : ''}); one repair attempt at ${upTn} first`)
         const a = mk(STRATEGIES[0]); ran.push(a); await stage([a])
@@ -1586,10 +1617,10 @@ Judge against the contract as written, not a stricter standard and not a looser 
     // stage 2: different strategies side by side, as many as the scope's importance and the budget allow
     if (funded && !won() && !ran.some(a => a.out && a.out.outcome === 'budget')) {
       const list = STRATEGIES.slice(1, 1 + fan2(T, scope))
-      const fit = Math.max(0, Math.floor((CEIL - SPAWNED - HELD - room()) / 2))
+      const fit = Math.max(0, Math.floor((CEIL - SPAWNED - HELD - room()) / 2), ...list.map((st, i) => (had(st) ? i + 1 : 0)))
       const as = list.slice(0, fit).map(mk)
       if (as.length < list.length) log(`${scope.id}: ${list.length - as.length} of ${list.length} further attempt(s) not started: the budget left is kept for parts not yet started`)
-      if (as.length && canSpend(2 * as.length, `the further attempts on ${scope.id}`, 0, true, room())) {
+      if (as.length && canSpend(2 * as.length, `the further attempts on ${scope.id}`, 0, true, room(), list.some(had))) {
         log(`${scope.id}: ${tryRepair ? 'the repair attempt did not settle it' : 'the referee ruled that a repair cannot settle it'}; starting ${as.length} attempt(s) side by side at ${upTn} (${as.map(a => a.st.id).join(', ')})${isCrit(scope) ? '' : '; one only, the scope is not critical'}`)
         if (writesOf(scope).length) {
           log(`${scope.id}: it changes registered files, so the attempts run one at a time`)
@@ -1693,6 +1724,7 @@ async function teamWork(scope, X, r, rd) {
   let tplan = { ...plan, success_definition: scope.success_criterion, strategy: 'exhaustive', team: scope }
   if (!kidsOf(scope.id).length) {
     const lp = await decompose(k, `${X.brief}\n\n${X.contractText}${X.handedBack ? `\n\n${X.handedBack}` : ''}`, '', scope)
+    NOT_STARTED.delete(`${scope.id}.?`)
     if (!lp || lp.scopes.filter(x => parentOf(x) === scope.id).length < 2) {
       log(`${scope.id}: ${lp ? 'its lead finds one agent enough' : 'its lead returned nothing; one agent takes it'}`); scope.team = false; X.made = { by: 'one agent after all' }
       return undefined
@@ -1700,18 +1732,19 @@ async function teamWork(scope, X, r, rd) {
     enroll(lp); markCritical(lp, scope.id); edit(scope.id, 'lead', scope.id, `planned by its lead: ${lp.scopes.map(x => x.id).join(', ')}`)
     log(`${scope.id}: its lead plans ${lp.scopes.length} part(s) [${lp.scopes.map(s => `${s.id}:${tierName(s)}`).join(', ')}]`)
     tplan = { ...lp, problem_restatement: plan.problem_restatement, success_definition: scope.success_criterion, team: scope }
-    await fetchShared(lp, `${scope.id}: `)
+    await fetchShared(lp, `${scope.id}: `, scope.id)
   } else tplan.scopes = plan.scopes.filter(x => lineOf(x).includes(scope))
   const res = [], c = { k, tag: `${scope.id}: `, before: ATLAS_FOR.get(scope.id) || new Set(), team: scope }
-  await runUnits(kidsOf(scope.id), tplan, res, c)
+  // a fixed order, whoever finished first: the prompts below are then the same in a later launch
+  const sorted = () => res.sort(byPlace(x => x.scope.id))
+  await runUnits(kidsOf(scope.id), tplan, res, c); sorted()
   // one restructuring pass, only when the parts themselves say that the division was wrong
-  if (!WRAP && res.some(realSplit) && canSpend(4, `rearranging ${scope.id}`, 1, true, reserveFor(scope.id, false))) {
+  if (!WRAP && res.some(realSplit) && canSpend(4, `rearranging ${scope.id}`, 1, true, reserveFor(scope.id, false), did(`completeness:${scope.id}`))) {
     const g = await completeness(tplan, res, `completeness:${scope.id}`)
     const add = g.task_satisfied ? [] : adopt(g.new_scopes, tplan, c)
     add.forEach(x => edit(scope.id, (x.supersedes || []).length ? 'merge' : 'add', x.id, g.reasoning, x.supersedes))
-    if (add.length) await runUnits(add, tplan, res, c)
+    if (add.length) { await runUnits(add, tplan, res, c); sorted() }
   }
-  const pos = new Map(kidsOf(scope.id).map((x, i) => [x.id, i])); res.sort((a, b) => pos.get(a.scope.id) - pos.get(b.scope.id))   // the joiner's list does not depend on who finished first
   const live = res.filter(x => !x.supersededBy), never = kidsOf(scope.id).filter(x => !ran.has(x.id))
   // the budget ended inside the team: what is there stays as parts, and a later launch goes on where this one stopped
   if (WRAP && (never.length || live.some(x => x.final === 'not_started'))) { X.halted = true; X.made = { by: 'team', parts: live.map(x => ({ id: x.scope.id, final: x.final })), never: never.map(x => x.id) }; log(`${scope.id}: the run wrapped up before all parts of the team were done; they are not joined`); return null }
@@ -1767,7 +1800,7 @@ Keep your notes and raw material under ${rd}/seat-${n}/, and return the rows.`,
     log(`${scope.id}: search round ${q}: ${rows.length} item(s) so far, ${won} newly confirmed, ${rows.filter(bad).length} refuted, ${rows.filter(x => !x.same && !good(x) && !bad(x)).length} open`)
     // another round only while it pays: the first is followed by one that looks for what is missing, later ones need a yield
     if (q >= D.sweeps || WRAP || (q > 1 && won < Math.max(1, Math.ceil(0.05 * before)))) break
-    if (!canSpend(3, `another round of finders on ${scope.id}`, 1, true, reserveFor(scope.id, false))) break
+    if (!canSpend(3, `another round of finders on ${scope.id}`, 1, true, reserveFor(scope.id, false), did(`seat:${scope.id}:r${r}:${hands.length + 1}`))) break
     const gaps = hands.flatMap(h => h.gaps), miss = rows.filter(x => bad(x) || real(x.corrected)).slice(0, 8)
     const next = [{ who: 'someone who asks what a list like this always forgets', approach: `Find what the others would have missed: kinds of items that this field expects and the list below does not have${gaps.length ? `, and what they said they did not cover: ${cut(gaps.join('; '), 900)}` : ''}` }]
     if (won >= 3 && miss.length) next.push({ who: 'someone who reads the places where others went wrong', approach: `Start where items turned out wrong or badly worded, because the material is easily misread there: ${cut(miss.map(show).join(' | '), 900)}` })
@@ -1836,7 +1869,7 @@ Open the place yourself, and run or compute where that can settle it. Verdicts: 
       at(opt(role, label, 'Pairs', VERIFY, X.tn, floor), seat))
     return new Map(((g && g.verdicts) || []).filter(v => v && v.id).map(v => [String(v.id).trim(), v]))
   }
-  const room = 5 * Math.max(0, Math.floor(CEIL - SPAWNED - HELD - (isCrit(scope) ? 0 : reserveFor(scope.id, true))))
+  const room = 5 * Math.max(0, Math.floor(CEIL - SPAWNED - HELD - (isCrit(scope) ? 0 : reserveFor(scope.id, true))), [...DONE].filter(l => l.startsWith(`verify:${scope.id}:r${r}:${q}.`)).length)
   if (todo.length > room) { log(`${scope.id}: the budget left checks ${room} of ${todo.length} items; the others stay unconfirmed`); for (const x of todo.splice(room)) { x.verdict = 'unconfirmed'; x.basis = 'not judged: the budget of this run did not reach it' } }
   const batches = []; for (let i = 0; i < todo.length; i += 5) batches.push(todo.slice(i, i + 5))
   HELD += batches.length
@@ -1848,7 +1881,7 @@ Open the place yourself, and run or compute where that can settle it. Verdicts: 
   }))
   // an item lost to a misreading is lost for good: the most important ones refuted by reading alone are read once more
   const doubt = DEPTH === 'quick' ? [] : todo.filter(x => x.verdict === 'refuted_by_reading').slice(0, 6)
-  if (doubt.length && canSpend(1, `a second look at refuted items of ${scope.id}`, 1, true)) {
+  if (doubt.length && canSpend(1, `a second look at refuted items of ${scope.id}`, 1, true, 0, did(`look:${scope.id}:r${r}:${q}`))) {
     const v2 = await judge(doubt, `look:${scope.id}:r${r}:${q}`, 'look', 'One agent reported each item below and a second one, reading the same place, says it is wrong. Find out who is right.')
     for (const x of doubt) { const v = v2.get(x.id); if (v && good(v)) { x.verdict = v.verdict; x.basis = v.basis; x.disputed = true; if (real(v.corrected)) x.corrected = v.corrected } }
   }
@@ -1883,7 +1916,7 @@ async function debunk(pair) {
     .filter((x, i, a) => a.indexOf(x) === i).slice(0, T.panel)
   const dd = `${scopeDir(sc.id)}/debunk`
   // the review of a scope that is not critical leaves room for the critical scopes that have not started
-  if (!gate(sc, lenses.length, `the review of ${sc.id}`)) return { ...pair, final: 'unreviewed', votes: [] }
+  if (!gate(sc, lenses.length, `the review of ${sc.id}`, lenses.length, false, lenses.some((_, i) => did(`debunk:${sc.id}:${i + 1}`)))) return { ...pair, final: 'unreviewed', votes: [] }
   const votes = (await parallel(lenses.map((lens, i) => () => call(`${COMMON}
 
 ROLE: DEBUNKER. Your goal is to show that the core of the submission below is wrong, through one lens: ${lens}
@@ -1937,7 +1970,7 @@ Give each refutation exactly one verdict: AGREE (it is correct), DISAGREE_EVIDEN
   // only material flaws earn a repair; the rest are carried as caveats (each repair costs two more agents)
   const flaws = votes.flatMap(v => reals(v.material_flaws))
   const caveats = votes.flatMap(v => reals(v.fixable_flaws).filter(f => !reals(v.material_flaws).includes(f)))
-  if (!flaws.length || !gate(sc, 2, `the repair of ${sc.id}`, 2, true)) return { ...pair, final: flaws.length && final === 'verified' ? 'flawed' : final, votes, appeal, caveats: caveats.concat(flaws) }
+  if (!flaws.length || !gate(sc, 2, `the repair of ${sc.id}`, 2, true, did(`repair:${sc.id}`))) return { ...pair, final: flaws.length && final === 'verified' ? 'flawed' : final, votes, appeal, caveats: caveats.concat(flaws) }
 
   const rd = `${dd}/repair`
   const fix = await call(`${COMMON}
@@ -1999,13 +2032,13 @@ function openItems(r) {
   if (((r.ledger && r.ledger.assumed) || []).length) parts.push(`taken for granted (nobody could be asked): ${r.ledger.assumed.map(a => cut(a, 200)).join(' | ')}`)
   return parts.join('\n')
 }
-const failedNote = () => (FAILED.length ? `\nAGENTS THAT FAILED (their work is missing; caveat whatever depended on them, never fill the gap yourself): ${FAILED.map(f => `${f.label} (${f.why})`).join('; ')}` : '')
+const failedNote = () => (FAILED.length ? `\nAGENTS THAT FAILED (their work is missing; caveat whatever depended on them, never fill the gap yourself): ${FAILED.map(f => `${f.label} (${f.why})`).sort().join('; ')}` : '')
 const OPEN_FINALS = ['contested', 'flawed', 'unconverged', 'unreviewed', 'failed', 'blocked', 'not_started']
 function handoffText(scopesAll, resultsAll) {
   // what is open inside a team whose joined result held up is no longer open, and a team that never started stands for its parts
   const settled = s => lineOf(s).some(t => !ran.has(t.id) || resultsAll.some(r => r.scope.id === t.id && r.final === 'verified'))
   const open = resultsAll.filter(r => OPEN_FINALS.includes(r.final) && !r.supersededBy && !r.established && !settled(r.scope))
-  const skipped = scopesAll.filter(s => !ran.has(s.id) && !settled(s))
+  const skipped = scopesAll.filter(s => !ran.has(s.id) && !settled(s)).sort(byPlace(s => s.id))
   if (!WRAP && !open.length && !skipped.length) return ''
   return `HANDOFF (${WRAP ? `this run wrapped up early: ${WRAP_WHY}` : 'some work is still open'}): also return in handoff the content of ${RUN}/crucible-handoff.md, for a later continuation run (written for an agent; the user may read it too): the problem; what is established (claim and claim file per part); what is partial and exactly what is open (blocking findings with their checks, untried avenues, contradictions); parts never started${skipped.length ? ` (${skipped.map(x => `${x.id}: ${cut(x.title, 80)}`).join('; ')})` : ''}; for each open item the suggested next step and whether it is worth pursuing; for a build, the order in which to assemble the parts (which version of each, in which order) and every known mismatch between parts. The save step appends below your text a complete list, generated from the run's records, of every open blocking finding, every flaw left after a repair and every cross-scope issue: you need not copy them all, but your text must say which matter most and in what order to take them. The machine state goes to ${RUN}/checkpoint.json when the run is saved.
 In user_answer: answer from what is established, caveat what is open in plain words, and end with one plain line saying the open points can be picked up later with: /crucible --continue ${RUN}/crucible-handoff.md`
@@ -2042,7 +2075,7 @@ const edit = (at, op, id, why, from = []) => { EDITS.push({ at: at || 'top', op,
 const LOOKS = new Map()   // looks at the plan per level: each gets a label of its own
 // Takes new units (from the completeness critic or the look at the plan) into the plan: ids, order, critical marks, and
 // what they replace. Returns the ones that stand on this level and can be started.
-function adopt(news, plan, { k, team }) {
+function adopt(news, plan, { k, team }, rest) {
   const pre = team ? `${team.id}.` : k > 1 ? `L${k}-` : '', full = id => (String(id).startsWith(pre) ? id : pre + id)
   const add = { scopes: (news || []).filter(s => s && s.id && !ran.has(s.id) && !ran.has(full(s.id))).map(s => ({ ...s })) }
   if (!add.scopes.length) return []
@@ -2050,9 +2083,10 @@ function adopt(news, plan, { k, team }) {
   // a unit that was planned and never started may come back changed: the new version takes its place
   const again = new Set(add.scopes.map(s => s.id).filter(id => UNITS.has(id)))
   if (again.size) plan.scopes = plan.scopes.filter(s => !again.has(s.id))
-  const notes = organise(add, team ? team.id : '')
+  const notes = organise(rest ? { scopes: [...add.scopes, ...rest(again)], midway: true } : add, team ? team.id : '')
   if (notes.length) log(`new units put in order: ${notes.join('; ')}`)
   for (const sc of add.scopes) {
+    if (team && sc.supersedes) sc.supersedes = sc.supersedes.filter(id => partsUnder(team.id).includes(id))   // a team rearranges its own parts and no others
     // a unit added later is critical when it says so, or when it replaces a critical one
     if (sc.critical === true || (sc.supersedes || []).some(id => CRIT_IDS.has(id))) CRIT_IDS.add(sc.id)
     // it builds on what it replaces: finished results become its inputs, and it answers for their items
@@ -2085,8 +2119,9 @@ function changePoints(units, plan) {
 // second; only what waits may change, only on a signal, and only a few things at once. Code applies it.
 async function rethink(points, held, byId, plan, results, c) {
   const waiting = [...held].map(id => byId.get(id)), seen = points.map(id => results.find(r => r.scope.id === id)).filter(Boolean), where = c.team ? c.team.id : c.k > 1 ? `L${c.k}` : 'top'
-  if (!waiting.length || !seen.length || !canSpend(1, 'the look at the plan', 1, true)) return
-  const look = (LOOKS.get(where) || 0) + 1; LOOKS.set(where, look)
+  const look = (LOOKS.get(where) || 0) + 1, label = `rethink:${where}${look > 1 ? `:${look}` : ''}`
+  if (!waiting.length || !seen.length || !canSpend(1, 'the look at the plan', 1, true, 0, did(label))) return
+  LOOKS.set(where, look)
   const most = Math.max(3, Math.ceil(waiting.length / 3))
   const g = await call(`${COMMON}
 
@@ -2110,7 +2145,7 @@ Change something only on a signal you can point to in the results:
 - something the results show to be needed has no part: add one;
 - a waiting part needs a result it does not list: add it to its depends_on.
 No signal, no change: then plan_stands is true and the lists are empty, which is the normal outcome of a good plan. At most ${most} changes. A changed part keeps its id and is given in full as it should now read; a new part gets a fresh id. Register in writes what a part must change, as in the plan. Write your reading to ${RUN}/${c.team ? `scopes/${c.team.id}/team` : 'plan'}/rethink${c.k > 1 && !c.team ? `-L${c.k}` : ''}${look > 1 ? `-${look}` : ''}.md.`,
-    at(opt('rethink', `rethink:${where}${look > 1 ? `:${look}` : ''}`, 'Gaps', RETHINK), { unit: c.team ? c.team.id : 'top', kind: 'plan' }))
+    at(opt('rethink', label, 'Gaps', RETHINK), { unit: c.team ? c.team.id : 'top', kind: 'plan' }))
   const drops = ((g && g.drop) || []).filter(x => x && held.has(x.id)), parts = ((g && g.parts) || []).filter(x => x && x.id)
   if (!g || g.plan_stands || !(drops.length + parts.length)) { log(`${c.tag}the plan stands after the first results${g ? '' : ' (the look at it returned nothing)'}`); return }
   const gone = (id, by) => {   // a waiting part leaves the plan before it started; what it owed goes to its successor
@@ -2121,6 +2156,11 @@ No signal, no change: then plan_stands is true and the lists are empty, which is
   }
   let n = 0
   for (const x of drops.slice(0, most)) { gone(x.id, ''); edit(where, 'drop', x.id, x.why); n++ }
+  // everything this plan holds on the level: what waits may be changed; the rest is given as copies, so that nothing that
+  // runs or may already have run is touched and the outcome does not hang on how far it has come
+  const level = c.team ? c.team.id : '', open = new Set(held)
+  const rootOf = s => { for (let x = s, i = 0; x && i < 9; x = UNITS.get(parentOf(x)), i++) if (parentOf(x) === level) return x.id; return '' }
+  const rest = but => plan.scopes.filter(s => !but.has(s.id) && rootOf(s)).map(s => (open.has(rootOf(s)) ? s : JSON.parse(JSON.stringify(s))))
   const news = []
   for (const x of parts) {
     if (n >= most) { log(`${c.tag}more than ${most} changes were proposed; ${x.id} is left out`); continue }
@@ -2135,11 +2175,10 @@ No signal, no change: then plan_stands is true and the lists are empty, which is
     const crit = merged.some(id => CRIT_IDS.has(id))
     const pre = c.team ? `${c.team.id}.` : c.k > 1 ? `L${c.k}-` : '', id = String(x.id).startsWith(pre) ? x.id : pre + x.id
     merged.forEach(m => gone(m, id))
-    for (const s of adopt([{ ...x, critical: x.critical === true || crit }], plan, c)) byId.set(s.id, s)
+    for (const s of adopt([{ ...x, critical: x.critical === true || crit }], plan, c, rest)) { byId.set(s.id, s); open.add(s.id) }
     edit(where, merged.length ? 'merge' : 'add', id, g.reading, merged)
   }
-  const left = plan.scopes.filter(s => held.has(s.id) || (byId.has(s.id) && !ran.has(s.id)))
-  const notes = organise({ scopes: [...new Set([...left, ...left.flatMap(s => partsUnder(s.id).map(id => UNITS.get(id)))])] }, c.team ? c.team.id : '')
+  const notes = organise({ scopes: rest(new Set()), midway: true }, level)
   for (const s of byId.values()) if (!ran.has(s.id) && !NOT_STARTED.has(s.id) && !points.includes(s.id) && !c.started.has(s.id)) NOT_STARTED.set(s.id, s)
   log(`${c.tag}plan changed after the first results: ${EDITS.slice(-n).map(e => `${e.op} ${e.id}${e.from && e.from.length ? ` (from ${e.from.join(', ')})` : ''}`).join('; ')}. ${cut(g.reading, 240)}${notes.length ? ` Put in order: ${notes.join('; ')}` : ''}`)
 }
@@ -2169,14 +2208,14 @@ async function runUnits(units, plan, results, c) {
       // race: run alternatives in waves (best-priority first) so a won race stops early
       const waveSize = Math.max(2, Math.min(6, Math.ceil(layer.length / 2)))
       for (let w = 0; w < layer.length; w += waveSize) {
-        if (!canSpend(2, `${layer.length - w} more scope(s)`, 0)) break
         const wave = layer.slice(w, w + waveSize)
+        if (!canSpend(2, `${layer.length - w} more scope(s)`, 0, false, 0, wave.some(begun))) break
         wave.forEach(sc => ATLAS_FOR.set(sc.id, atlasIds(sc)))
         const out = await pipeline(wave, work, async pair => { const r = await debunk(pair); if (r) ATLAS.push(atlasEntry(r)); return r })
         out.forEach((x, i) => settle(wave[i], x))
-        const remaining = layer.length - (w + waveSize)
-        if (remaining > 0 && out.some(x => x && x.final === 'verified') && canSpend(1, 'the race check')) {
-          const g = await completeness(plan, results, c.team ? `race-check:${c.team.id}:${w}` : `${tag}race-check:${w}`)
+        const remaining = layer.length - (w + waveSize), label = c.team ? `race-check:${c.team.id}:${w}` : `${tag}race-check:${w}`
+        if (remaining > 0 && out.some(x => x && x.final === 'verified') && canSpend(1, 'the race check', 1, false, 0, did(label))) {
+          const g = await completeness(plan, results, label)
           if (g.task_satisfied) { log(`${tag}race won; skipping ${remaining} lower-priority scope(s) in this layer`); return true }
         }
       }
@@ -2194,13 +2233,15 @@ async function runUnits(units, plan, results, c) {
     if (!started.has(sc.id)) started.set(sc.id, (async () => {
       await Promise.all([...new Set([...(sc.depends_on || []), ...(sc.after || [])])].filter(d => byId.has(d) && depth.get(d) < depth.get(sc.id)).map(d => go(byId.get(d))))
       // a scope that is not critical starts only if the critical scopes still waiting keep what they need
-      const ok = gate(sc, 2, `scope ${sc.id}`, 0)
+      const ok = gate(sc, 2, `scope ${sc.id}`, 0, false, begun(sc))
       NOT_STARTED.delete(sc.id)
       if (!ok) return null   // not started: it goes to the handoff
+      if (isTeam(sc)) keepForParts(sc)
       ATLAS_FOR.set(sc.id, atlasIds(sc))
       let r = null
       try { r = await debunk(await work(sc)) } catch (e) { log(`${sc.id}: failed (${cut(String((e && e.message) || e), 160)}); continuing without it`) }
       if (r) ATLAS.push(atlasEntry(r))
+      ;[`${sc.id}.?`, ...partsUnder(sc.id)].forEach(id => NOT_STARTED.delete(id))   // whatever of it did not start will not start any more
       return settle(sc, r)
     })())
     return started.get(sc.id)
@@ -2214,7 +2255,7 @@ async function runUnits(units, plan, results, c) {
   else await Promise.all([run(units.filter(u => !held.has(u.id))), (async () => {
     await Promise.all(points.map(id => go(byId.get(id))))
     for (const id of [...held]) if (started.has(id)) held.delete(id)   // a change point needed it: it is under way and no longer open to change
-    if (!WRAP) { await rethink(points, held, byId, plan, results, c); order(); plot() }
+    if (!WRAP || DONE.size) { await rethink(points, held, byId, plan, results, c); order(); plot() }
     await run([...byId.values()].filter(u => !started.has(u.id)))
   })()])
   for (const x of byId.keys()) NOT_STARTED.delete(x)
@@ -2222,8 +2263,11 @@ async function runUnits(units, plan, results, c) {
 }
 
 const TOP_SEAT = { unit: 'top', kind: 'plan' }   // the seats that serve the whole: they read everything and change nothing outside the run directory
-const partResults = r => ALL.filter(x => lineOf(x.scope).some(t => t.id === r.scope.id))
-const tops = () => ALL.filter(r => !parentOf(r.scope))
+const partResults = r => inOrder().filter(x => lineOf(x.scope).some(t => t.id === r.scope.id))
+const place = () => { const pos = new Map([...UNITS.keys()].map((id, i) => [id, String(i).padStart(6, '0')])); return id => (UNITS.has(id) ? [...lineOf(UNITS.get(id)).map(t => t.id).reverse(), id].map(x => pos.get(x) || '').join('.') : '') }
+const byPlace = get => { const at0 = place(); return (a, b) => { const x = at0(get(a)), y = at0(get(b)); return x < y ? -1 : x > y ? 1 : 0 } }   // parts stand after their team, beside their siblings, in the order of the plan that made them
+const inOrder = () => ALL.slice().sort(byPlace(r => r.scope.id))   // every result, in the order of the plan and not of finishing: prompts built from it are the same in a later launch
+const tops = () => inOrder().filter(r => !parentOf(r.scope))
 const madeNote = r => { const m = r.made; return !m ? '' : m.by === 'team' ? `\nmade by a team: ${(m.parts || []).map(x => `${x.id} [${x.final}]`).join(', ')}${(m.never || []).length ? `; never started: ${m.never.join(', ')}` : ''}` : m.by === 'seats' ? `\nmade by ${m.seats} agents who did not see each other (${m.shape})` : '' }
 async function runLayer(k, plan, multi) {
   const tag = k === 1 ? '' : `L${k}:`
@@ -2249,7 +2293,7 @@ async function runLayer(k, plan, multi) {
     // a small plan whose scopes all verified needs no completeness critic
     if (plan.complexity_tier === 'S' && !splitProblems()) { satisfied = results.length > 0 && results.every(r => r.final === 'verified'); break }
     if (iter >= gapIters + restructureBonus) break
-    if (!canSpend(1 + 2 * TIERS.moderate.exp, 'the completeness check', 1)) break
+    if (!canSpend(1 + 2 * TIERS.moderate.exp, 'the completeness check', 1, false, 0, did(`${tag}completeness:${iter + 1}`))) break
     phase('Gaps')
     const g = await completeness(plan, results, `${tag}completeness:${iter + 1}`)
     if (g.task_satisfied) { satisfied = true; break }
@@ -2307,10 +2351,10 @@ Framework source: the folder printed by \`python3 ~/.claude/skills/crucible/scri
 Run directory: ${RUN} (plan/, scopes/*/round-*/, contract.md, debunk/, data/). Run \`python3 ~/.claude/skills/crucible/scripts/crucible_run.py metrics ${RUN}\` first: it writes ${RUN}/metrics.json (tokens, tool calls and time per agent, paid calls, cache hits) and prints the workflow journal path (every agent's return value).
 Outcomes in code:
 ${outcomes}
-Shared data fetched: ${Object.keys(DATA).join(', ') || 'none'}. Stopped early: ${stopped}. Layers: ${nLayers}.${EDITS.length ? `\nChanges to the organisation after the plan was approved: ${EDITS.map(e => `${e.op} ${e.id} (${e.at}${e.from.length ? `, from ${e.from.join(', ')}` : ''}): ${cut(e.why, 160)}`).join(' | ')}.` : ''}${DENIED.length ? `\nTools or paths the office mod refused an agent: ${DENIED.slice(0, 20).map(d => `${d.label}: ${cut(d.what, 120)}`).join(' | ')}.` : ''}
+Shared data fetched: ${Object.keys(DATA).sort().join(', ') || 'none'}. Stopped early: ${stopped}. Layers: ${nLayers}.${EDITS.length ? `\nChanges to the organisation after the plan was approved: ${EDITS.map(e => `${e.op} ${e.id} (${e.at}${e.from.length ? `, from ${e.from.join(', ')}` : ''}): ${cut(e.why, 160)}`).sort().join(' | ')}.` : ''}${DENIED.length ? `\nTools or paths the office mod refused an agent: ${DENIED.slice(0, 20).map(d => `${d.label}: ${cut(d.what, 120)}`).join(' | ')}.` : ''}
 
 It also writes ${RUN}/efficiency.json: wall time, how many agents ran at once (mean, peak, and the share of the run with two or fewer live), each scope's serial chain and waiting time, rounds and parallel attempts per scope, work that was discarded, and tokens, time and first-round acceptance per role and model. Read it: the framework is judged on three things besides correctness: agent calls spent in loops (cost), wall time lost to serial chains or idle slots (speed), and whether each role ran on a model that was too weak (rework, wrong results) or stronger than it needed (category cost or speed; name the role, the difficulty and the route).
-Routes used in this run (role/difficulty model@effort x agents): ${Object.entries(ROUTES_USED).map(([k, n]) => `${k} x${n}`).join('; ')}.
+Routes used in this run (role/difficulty model@effort x agents): ${Object.entries(ROUTES_USED).map(([k, n]) => `${k} x${n}`).sort().join('; ')}.
 Look for, e.g.: agents or rounds that added nothing; difficulty ratings clearly off; overlapping or wrongly split scopes; duplicated or stale paid calls; attackers missing what reviewers later found; refutations overturned on appeal; solvers caving to wrong findings or dismissing right ones; a referee clearing findings the review panel then confirmed, or attempts that all failed the same way; attempts whose work was discarded (how many agents worked on a version that was not kept); a contract threshold over an open set of cases, or a scope sent back for test strength alone; an item of the success definition with no owner, or one whose owner did not deliver it; requests in the board folder that nobody answered or that changed nothing; a team, or a set of seats, that brought nothing one maker with one checker would not have brought (compare what the parts found with what the joined result says); a limit, a condition or a finding that got lost where results were joined; two parts meant to be independent that shared a source; a look at the plan that let a part stand which later results show to be wrong, or that changed a good one; critical scopes that started late or not at all; a solver whose context grew past what one session holds (the scope was too large); a slow scope that held the run at one or two live agents; agents failing, returning nothing or fighting a schema; instructions ignored; results mislabelled. Each finding needs evidence you opened, a quantified impact, the root cause in the framework source and the smallest fix. Zero findings is a normal, good outcome; at most 5.
 Privacy: findings are stored for the framework's own review. Describe framework behaviour only; never include the problem's content, data, names or numbers. Write ${RUN}/evolve/reflection.md.`
 }
@@ -2362,8 +2406,9 @@ METER.mean = REST.pct / Math.max(1, REST.n)   // an average agent of this plan, 
 // costliest scope (trivial runs keep their small ceiling, tests/run.mjs). Finished agents of earlier launches count as
 // started but cost nothing, so they come on top.
 const FAN_ROOM = Math.max(0, ...plan.scopes.map(x => Math.ceil(fanCost(x))))
-CEIL = Math.round(+A.maxAgents) || REPLAY.size + (+A.maxPct > 0 ? SPAWNED - METER.replayed + Math.max(3, Math.floor((+A.maxPct - METER.exp) / METER.mean))
-  : Math.ceil(SPAWNED - METER.replayed + Math.max(ESTIMATE * D.headroom * (multi ? 1.5 : 1), ESTIMATE + FAN_ROOM)))
+const lead = SPAWNED - METER.replayed, withRoom = n => Math.ceil(lead + Math.max(n * D.headroom * (multi ? 1.5 : 1), n + FAN_ROOM))
+CEIL = Math.round(+A.maxAgents) || (+A.maxPct > 0 ? REPLAY.size + lead + Math.max(3, Math.floor((+A.maxPct - METER.exp) / METER.mean))
+  : REPLAY.size ? Math.max(withRoom(Math.ceil(planCost(plan).n)), REPLAY.size + withRoom(ESTIMATE)) : withRoom(ESTIMATE))
 const pctAt = n => METER.exp + Math.max(0, n - SPAWNED - (REPLAY.size - METER.replayed)) * METER.mean
 // a ceiling typed as a number of agents is a promise about agents; any other is a promise about the share of the week
 METER.share = +A.maxAgents ? null : +A.maxPct > 0 ? +A.maxPct : pctAt(CEIL)
@@ -2394,7 +2439,7 @@ for (let k = 1; ; k++) {
   LAYERS.push(lr)
   if (!multi || WRAP) break
   if (k >= MAX_LAYERS) { log(`layer cap ${MAX_LAYERS} reached; stopping`); break }
-  if (!canSpend(1 + 2 * TIERS.moderate.exp * 2, 'another layer', 1)) break
+  if (!canSpend(1 + 2 * TIERS.moderate.exp * 2, 'another layer', 1, false, 0, did(`strategist:L${k}`))) break
   phase('Layers')
   const st = await call(`${COMMON}
 
@@ -2413,13 +2458,14 @@ For next_layer, write a self-contained next_goal and a carry_forward with the se
     at(opt('strategist', `strategist:L${k}`, 'Layers', STRATEGY), TOP_SEAT))
   if (!st || st.decision !== 'next_layer') { log(`strategist: stop after layer ${k}${st ? ` (${cut(st.reasoning, 160)})` : ''}`); break }
   log(`strategist: layer ${k + 1}: ${cut(st.next_goal, 200)}`)
-  plan = await decompose(k + 1, st.next_goal, `THIS IS LAYER ${k + 1} OF A MULTI-LAYER RUN. Original problem: ${A.problem}
+  const next = await decompose(k + 1, st.next_goal, `THIS IS LAYER ${k + 1} OF A MULTI-LAYER RUN. Original problem: ${A.problem}
 Carry forward from earlier layers (settled; build on it, do not redo it):
 ${st.carry_forward}
 Earlier layer reports:
 ${LAYERS.map(x => `--- layer ${x.k} report ---\n${cut((x.synth && (x.synth.report || x.synth.answer)) || '(no report)', 6000)}`).join('\n')}
 ${renderAtlas(null, 'ATLAS of every trajectory so far')}`)
-  plan.horizon = 'multi_layer'
+  if (!next) { log(`layer ${k + 1} was not planned (its planner returned nothing); the run ends with what layer ${k} established`); break }
+  plan = next; plan.horizon = 'multi_layer'
   enroll(plan); markCritical(plan)
 }
 
@@ -2436,7 +2482,7 @@ Deliverable: ${LAYERS[0].plan.deliverable}
 Layer reports:
 ${LAYERS.map(x => `--- layer ${x.k} report ---\n${cut((x.synth && (x.synth.report || x.synth.answer)) || '(no report)', 6000)}`).join('\n')}
 All results:
-${ALL.filter(shownAtEnd).map(r => `- L${r.layer} ${r.scope.id}${parentOf(r.scope) ? ` (part of ${parentOf(r.scope)})` : ''} [${r.final}] ${cut(claimOf(r), 300)} (${claimPathOf(r) || scopeDir(r.scope.id)})`).join('\n')}
+${inOrder().filter(shownAtEnd).map(r => `- L${r.layer} ${r.scope.id}${parentOf(r.scope) ? ` (part of ${parentOf(r.scope)})` : ''} [${r.final}] ${cut(claimOf(r), 300)} (${claimPathOf(r) || scopeDir(r.scope.id)})`).join('\n')}
 Return in report the internal record (saved as ${RUN}/report.md; may use the status vocabulary): headline answer; the integrated deliverable; what each layer established and why the next was needed; a per-scope table (layer, status, difficulty, one-line claim, path); contradictions; what was ruled out; items needing human review. Then return the user's reply as user_answer (saved as ${RUN}/answer.md). ${RETURN_NOTE} Never present contested, flawed, unreviewed or unconverged results as settled.${failedNote()}
 ${handoffText([...UNITS.values()], ALL)}
 ${ANSWER_RULES}`,
@@ -2447,7 +2493,7 @@ ${ANSWER_RULES}`,
 // dated proposal. Nothing is changed here: proposals are weighed together in the periodic review.
 // It runs alongside the final synthesis, so it adds no waiting time. Small clean runs teach nothing: skipped.
 const smallClean = ALL.length <= 1 && ALL.every(r => r.final === 'verified' && !r.escalation) && !WRAP
-const reflectJob = (A.noReflect || smallClean) ? null : () => call(reflectorPrompt(ALL.map(r => `- ${r.scope.id}${parentOf(r.scope) ? ` (in team ${parentOf(r.scope)})` : ''} [${tierName(r.scope)}${isTeam(r.scope) ? ', team' : ''}${shapeOf(r.scope) !== 'make' ? `, ${shapeOf(r.scope)}` : ''}] final=${r.final} outcome=${r.outcome} rounds=${r.rounds} verdicts=${((r.ledger && r.ledger.rounds) || []).map(x => x.verdict + '/' + x.executed + 'exec').join('>')}${r.referee ? ` referee=${r.referee.upheld}upheld/${r.referee.cleared}cleared` : ''}${r.fanout ? ` parallel=${r.fanout.width}@${r.fanout.at}:${r.fanout.attempts.map(a => a.strategy + '=' + a.outcome).join(',')}->${r.fanout.winner || 'kept-earlier'}` : ''}${r.supersededBy ? ` superseded-by ${r.supersededBy}` : ''}${(r.votes || []).length ? ` debunk=${r.votes.map(v => v.core_verdict).join(',')}` : ''}${r.appeal ? ` appeal=${r.appeal.refutation_stands ? 'upheld' : 'overturned'}` : ''}${r.made ? ` made-by=${r.made.by}${r.made.items === undefined ? '' : `(${r.made.items} items, ${(r.made.unaccounted || []).length} unaccounted, ${(r.made.dropped || []).length} dropped)`}` : ''}`).join('\n'), WRAP ? WRAP_WHY : 'no', LAYERS.length), at(opt('reflector', 'reflector', 'Synthesis', REFLECTION), TOP_SEAT))
+const reflectJob = (A.noReflect || smallClean) ? null : () => call(reflectorPrompt(inOrder().map(r => `- ${r.scope.id}${parentOf(r.scope) ? ` (in team ${parentOf(r.scope)})` : ''} [${tierName(r.scope)}${isTeam(r.scope) ? ', team' : ''}${shapeOf(r.scope) !== 'make' ? `, ${shapeOf(r.scope)}` : ''}] final=${r.final} outcome=${r.outcome} rounds=${r.rounds} verdicts=${((r.ledger && r.ledger.rounds) || []).map(x => x.verdict + '/' + x.executed + 'exec').join('>')}${r.referee ? ` referee=${r.referee.upheld}upheld/${r.referee.cleared}cleared` : ''}${r.fanout ? ` parallel=${r.fanout.width}@${r.fanout.at}:${r.fanout.attempts.map(a => a.strategy + '=' + a.outcome).join(',')}->${r.fanout.winner || 'kept-earlier'}` : ''}${r.supersededBy ? ` superseded-by ${r.supersededBy}` : ''}${(r.votes || []).length ? ` debunk=${r.votes.map(v => v.core_verdict).join(',')}` : ''}${r.appeal ? ` appeal=${r.appeal.refutation_stands ? 'upheld' : 'overturned'}` : ''}${r.made ? ` made-by=${r.made.by}${r.made.items === undefined ? '' : `(${r.made.items} items, ${(r.made.unaccounted || []).length} unaccounted, ${(r.made.dropped || []).length} dropped)`}` : ''}`).join('\n'), WRAP ? WRAP_WHY : 'no', LAYERS.length), at(opt('reflector', 'reflector', 'Synthesis', REFLECTION), TOP_SEAT))
 if (synthJob || reflectJob) phase('Synthesis')
 const [synthOut, reflection] = await parallel([synthJob || (async () => LAYERS[LAYERS.length - 1].synth), reflectJob || (async () => null)])
 let synthesis = synthOut || LAYERS[LAYERS.length - 1].synth || { headline: '', answer: '', contradictions: [], confidence: 'low', human_review_items: ['synthesizer failed: read report files'], report_path: '' }
@@ -2472,7 +2518,7 @@ ${synthesis.user_answer}
 >>>
 
 THE RECORD: each part with the status it ended in, its claim and its files. Only "verified" is settled: it survived its checker and the review. Contested, flawed, unreviewed and unconverged results are best attempts with open points; not_started was never worked; exhausted is a rigorous dead end; blocked and superseded were replaced by another part; debunked and failed were discarded.
-${ALL.filter(shownAtEnd).map(r => `- ${r.scope.id}: ${r.scope.title}${parentOf(r.scope) ? ` (part of ${parentOf(r.scope)})` : ''} [${r.final}${r.supersededBy ? `, superseded by ${r.supersededBy}` : ''}] ${cut(claimOf(r), 500)} (files: ${claimPathOf(r) || scopeDir(r.scope.id)})${openItems(r) ? ' ' + cut(openItems(r), 700) : ''}`).join('\n')}
+${inOrder().filter(shownAtEnd).map(r => `- ${r.scope.id}: ${r.scope.title}${parentOf(r.scope) ? ` (part of ${parentOf(r.scope)})` : ''} [${r.final}${r.supersededBy ? `, superseded by ${r.supersededBy}` : ''}] ${cut(claimOf(r), 500)} (files: ${claimPathOf(r) || scopeDir(r.scope.id)})${openItems(r) ? ' ' + cut(openItems(r), 700) : ''}`).join('\n')}
 
 Look for, opening the files where a statement matters:
 - overstated: a statement firmer than its record. A result that is not verified presented as settled, a caveat or an open point left out, a figure that is not in the files of the version that was kept.

@@ -1,0 +1,117 @@
+// Random organisations against rules that must always hold (v6). Seeded, so a failure can be run again:
+//   node tests/fuzz.mjs [enginePath] [runs] [first seed]
+// Each run draws a plan (teams, needs across teams, files, blind seats, units kept apart) and agents that fail, hand work
+// back, find faults, change the plan and report things that make no sense. No model is called.
+import { run } from './mock.mjs'
+import path from 'path'
+import { fileURLToPath } from 'url'
+
+const rng = seed => { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 } }
+const hash = s => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0 } return h }
+const DIFF = ['trivial', 'easy', 'easy', 'moderate', 'moderate', 'hard', 'frontier']
+const PATHS = ['/repo/a', '/repo/a/x.js', '/repo/b', '/repo/c/', '/repo/c/d/**', '/repo/e.md']
+
+function drawUnit(r, id, ids, more = {}) {
+  const pick = xs => xs[Math.floor(r() * xs.length)], some = (xs, p) => xs.filter(() => r() < p)
+  return { id, title: `${id} title`, statement: `${id} statement`, in_scope: 'i', out_of_scope: 'o', success_criterion: 'c', verification_oracles: ['t'], domain_checks: ['d'], debunk_lenses: ['L1'], starting_angle: 'a',
+    depends_on: some(ids, 0.18), priority: 1 + Math.floor(r() * 5), difficulty: pick(DIFF), writes: r() < 0.4 ? some(PATHS, 0.3) : [], owns: [`${id} surface`],
+    ...(r() < 0.3 ? { critical: true } : {}), ...(r() < 0.25 ? { shape: pick(['make', 'find', 'settle', 'estimate', 'trace', 'nonsense']) } : {}), ...(r() < 0.12 ? { apart: some(ids, 0.2) } : {}),
+    ...(r() < 0.12 ? { talks_to: some(ids, 0.2).map(w => ({ with: w, why: 'y' })) } : {}), ...(r() < 0.2 ? { team: true, expected_parts: Math.floor(r() * 6) } : {}), ...more }
+}
+export function drawPlan(r, prefix = 'u', most = 9, tree = true) {
+  const n = 1 + Math.floor(r() * most), ids = Array.from({ length: n }, (_, i) => `${prefix}${i}`), all = ids.concat('ghost')
+  const scopes = ids.map(id => drawUnit(r, id, all, tree && r() < 0.35 ? { parent: all[Math.floor(r() * all.length)] } : {}))
+  return { problem_restatement: 'p', deliverable: 'd', complexity_tier: ['S', 'M', 'L'][Math.floor(r() * 3)], strategy: r() < 0.12 ? 'race' : 'exhaustive', strategy_rationale: 'r', horizon: r() < 0.1 ? 'multi_layer' : 'single_pass', success_definition: 's', why_split: 'w',
+    success_items: ids.map((id, i) => ({ id: `S${i}`, item: `item ${i}`, owner: id })), rethink_after: ids.filter(() => r() < 0.1), scopes, integration_notes: 'n', shared_data: r() < 0.2 ? [{ id: 'data', what: 'w', used_by: [ids[0]], source_hint: '' }] : [], assumptions: [], risks: [] }
+}
+// answers depend on the label and the seed only, so that a second launch gets the same ones
+function drawAnswers(seed, evil) {
+  const at = l => rng(hash(l) ^ seed)
+  const sub = (l, status, more = {}) => ({ status, claim: `${l} claim`, assertions: [`${l} fact`], provenance: 'x', evidence: [{ kind: 'executed', detail: 'd', where: 'w' }], acceptance: [], objection_responses: [], avenues: [{ avenue: `way ${l}`, outcome: 'worked', why: 'w' }], confidence: 0.5, ...more })
+  return [[/./, (p, l) => {
+    const r = at(l), k = l.replace(/^L\d+:/, '').split(':')[0]
+    if (r() < 0.04 * evil) return null
+    if (r() < 0.02 * evil) throw new Error('StructuredOutput failed 5 times')
+    if (k === 'planner') return drawPlan(r, 'n', 5)
+    if (k === 'lead') return r() < 0.15 ? drawPlan(r, 'one', 1, false) : drawPlan(r, 'k', 5)
+    if (k === 'solver' || k === 'join' || k === 'repair') {
+      const x = r()
+      if (x < 0.06) return sub(l, 'blocked', { boundary_issues: [{ kind: 'too_big', blocks_correctness: true, detail: 'too much' }] })
+      if (x < 0.1) return sub(l, 'blocked', { boundary_issues: [{ kind: 'goal_unclear', blocks_correctness: true, detail: 'two readings' }] })
+      if (x < 0.14) return sub(l, 'exhausted')
+      if (x < 0.17) return { status: 'progress', claim: '', assertions: [], evidence: [] }
+      return sub(l, 'claim', { assumptions: r() < 0.2 ? ['an assumption'] : [], files_changed: r() < 0.1 ? ['/repo/zzz'] : [], ...(k === 'join' ? { item_fates: [...p.matchAll(/^\s*(\S+#\d+|F\d+) /gm)].filter(() => r() < 0.8).map(m => ({ item: m[1], fate: r() < 0.8 ? 'used' : 'dropped', why: 'x' })) } : {}) })
+    }
+    if (k === 'critic' || k === 'critic2') { const bad = r() < 0.35
+      return { verdict: bad ? 'major_issues' : 'unrefuted', attack_surfaces: [], objections: bad ? [{ id: `o${Math.floor(r() * 4)}`, severity: 'major', blocks_acceptance: r() < 0.8, class: 'behaviour', where: 'w', issue: 'i', evidence: 'e', failing_check: 'f' }] : [], checks_run: [{ check: 'c', executed: true, kind: 'ran', result: 'r' }], integrity_ok: true, integrity_violation: '', exhaustion: { accept: r() < 0.7, untried_avenues: [] } } }
+    if (k === 'debunk') return { core_verdict: r() < 0.12 ? 'core_refuted' : 'core_holds', core_argument: 'a', fixable_flaws: [], material_flaws: r() < 0.2 ? ['a flaw'] : [], checks_run: [], confidence: 0.5 }
+    if (k === 'appeal') return { per_refutation: [{ n: 1, verdict: r() < 0.5 ? 'AGREE' : 'DISAGREE_EVIDENCE', basis: 'b' }], refutation_stands: false, reasoning: 'r' }
+    if (k === 'seat') return { rows: Array.from({ length: Math.floor(r() * 9) }, (_, i) => ({ text: `${l} item ${i}`, where: 'w', evidence: 'e', kind: 'cited', side: ['for', 'against', 'neither'][i % 3], origin: `o${i % 2}`, ...(r() < 0.6 ? { value: Math.floor(r() * 50), low: 0, high: 50 } : {}) })), summary: 's', not_covered: r() < 0.5 ? ['x'] : [] }
+    if (k === 'sort') { const ids = [...p.matchAll(/^(F\d+): /gm)].map(m => m[1]); return { same: r() < 0.6 && ids.length > 2 ? [{ keep: ids[0], drop: [ids[1], ids[0], 'F999'] }] : [], order: ids.filter(() => r() < 0.7).reverse() } }
+    if (k === 'verify' || k === 'look') return { verdicts: [...p.matchAll(/^(F\d+): /gm)].filter(() => r() < 0.9).map(m => ({ id: m[1], verdict: ['confirmed_by_running', 'confirmed_by_reading', 'refuted_by_reading', 'refuted_by_running', 'unconfirmed', 'could_not_read'][Math.floor(r() * 6)], where: r() < 0.9 ? 'w' : '', basis: 'b', corrected: r() < 0.2 ? 'better words' : '' })) }
+    if (k === 'rethink') { const ids = [...p.matchAll(/^ {2}"id": "([^"]+)"/gm)].map(m => m[1]), x = r()
+      return x < 0.4 ? { plan_stands: true, reading: 'r', drop: [], parts: [] } : { plan_stands: false, reading: 'r', drop: ids.filter(() => r() < 0.2).map(id => ({ id, why: 'w' })), parts: [...(ids.length > 1 && r() < 0.5 ? [drawUnit(r, 'merged', ids, { supersedes: ids.slice(0, 2) })] : []), ...(ids.length && r() < 0.5 ? [drawUnit(r, ids[ids.length - 1], ids)] : []), ...(r() < 0.3 ? [drawUnit(r, 'added', ids)] : [])] } }
+    if (/completeness|race-check/.test(k)) return r() < 0.5 ? { task_satisfied: true, reasoning: 'r', new_scopes: [] } : { task_satisfied: false, reasoning: 'r', new_scopes: [drawUnit(r, `gap${Math.floor(r() * 3)}`, [], { supersedes: r() < 0.5 ? ['u0'] : [], ...(r() < 0.2 ? { team: true } : {}) })] }
+    return undefined
+  }]]
+}
+// what must hold whatever the plan and whatever the agents did
+export const fuzzOne = async (engine, seed) => (await seedRun(engine, seed)).bad
+export async function seedRun(engine, seed) {
+  const r = rng(seed), bad = [], depth = ['quick', 'standard', 'standard', 'deep', 'max'][Math.floor(r() * 5)], evil = r() < 0.3 ? 0 : r() < 0.7 ? 1 : 4
+  const plan = drawPlan(r), tight = r() < 0.3 ? { maxAgents: 5 + Math.floor(r() * 40) } : r() < 0.2 ? { maxPct: 1 + r() * 8 } : {}
+  const delays = rng(seed ^ 0x5bd1e995), slow = new Map()
+  const extra = { plan, answers: drawAnswers(seed, evil), ...tight, ...(r() < 0.5 ? { noReflect: true } : {}), delay: l => { if (!slow.has(l)) slow.set(l, Math.floor(delays() * 4)); return slow.get(l) } }
+  let x, again
+  try { x = await run(engine, 'org', depth, JSON.parse(JSON.stringify({ ...extra, answers: undefined, delay: undefined })) && { ...extra, plan: JSON.parse(JSON.stringify(plan)) }) } catch (e) { return { bad: [`the engine threw: ${String(e.stack || e).slice(0, 400)}`] } }
+  const { res, calls, prompts, logs, beside } = x
+  const say = (ok, t) => { if (!ok) bad.push(t) }
+  say(!logs.some(l => /ERR/.test(l)), `an error inside a stage: ${logs.filter(l => /ERR|failed \((?!StructuredOutput)/.test(l)).slice(0, 2).join(' | ').slice(0, 300)}`)
+  say(!logs.some(l => /TypeError|ReferenceError|is not (a function|defined|iterable)|Cannot read/.test(l)), `a programming error was swallowed: ${logs.filter(l => /TypeError|ReferenceError|is not |Cannot read/.test(l))[0]}`)
+  for (const [l, p] of Object.entries(prompts)) { const m = /\[object Object\]|\bundefined\b|\bNaN\b/.exec(p.replace(/"undefined"/g, '')); if (m) { bad.push(`${l}: the prompt holds "${m[0]}": …${p.slice(Math.max(0, m.index - 80), m.index + 40).replace(/\n/g, ' ')}…`); break } }
+  if (!res.paused) {
+    const ids = res.results.map(y => y.id)
+    say(new Set(ids).size === ids.length, `a unit has two results: ${ids.filter((y, i) => ids.indexOf(y) !== i)}`)
+    const all = new Map(res.plan.scopes.map(s => [s.id, s]))
+    for (const s of res.plan.scopes) say(!s.parent || all.has(s.parent), `${s.id} belongs to a team that does not exist: ${s.parent}`)
+    // a unit starts only when what it needs on its level has ended; its team's contract comes first; the joiner comes last
+    const firstOf = id => calls.findIndex(c => { const q = c.split(':'); return q[1] === id && ['contract', 'solver', 'seat', 'lead', 'join'].includes(q[0]) })
+    const lastOf = id => calls.reduce((n, c, i) => (c.split(':')[1] === id ? i : n), -1)
+    for (const s of res.plan.scopes) for (const d of s.depends_on || []) { const t = all.get(d); if (!t || t.parent !== s.parent || firstOf(s.id) < 0 || firstOf(d) < 0) continue
+      const circle = (a, b, seen = new Set()) => a === b || (!seen.has(a) && (seen.add(a), ((all.get(a) || {}).depends_on || []).concat((all.get(a) || {}).after || []).some(y => all.has(y) && circle(y, b, seen))))
+      if (!circle(d, s.id) && !(t.after || []).length) say(lastOf(d) < firstOf(s.id), `${s.id} started before ${d}, which it needs, had ended (${lastOf(d)} > ${firstOf(s.id)})`) }
+    for (const s of res.plan.scopes.filter(y => y.team)) { const j = calls.findIndex(c => c.startsWith(`join:${s.id}:`)); if (j >= 0) for (const k of res.plan.scopes.filter(y => y.parent === s.id)) say(lastOf(k.id) < j, `team ${s.id} was joined before its part ${k.id} had ended`) }
+    // two units that may change the same files never work at the same time
+    const key = y => { const i = y.search(/[*?[{]/); return (i >= 0 ? y.slice(0, y.lastIndexOf('/', i) + 1) : y).replace(/\/+$/, '') }, hit = (a, b) => (a.writes || []).some(m => (b.writes || []).some(n => { const p = key(m), q = key(n); return p === q || p.startsWith(q + '/') || q.startsWith(p + '/') }))
+    const line = s => { const o = []; for (let y = all.get(s.parent); y && !o.includes(y); y = all.get(y.parent)) o.push(y); return o }
+    const maker = l => /^(solver|join|repair):/.test(l) && all.get(l.split(':')[1])
+    for (const [l, others] of Object.entries(beside)) { const a = maker(l); if (!a) continue
+      for (const m of others) { const b = maker(m); if (b && b !== a && !line(a).includes(b) && !line(b).includes(a) && hit(a, b)) { bad.push(`${l} and ${m} worked at the same time and both may change the same files`); break } } }
+    // units kept apart hear nothing of each other
+    for (const s of res.plan.scopes) for (const o of s.apart || []) { const p = prompts[`solver:${s.id}:r1`]; if (p && all.has(o)) say(!new RegExp(`- ${o.replace(/\./g, '\\.')}( \\[|:)`).test(p), `${s.id} is kept apart from ${o} and is told about it`) }
+    // the ceiling holds, but for the few agents that are always allowed (appeals, sorting, the end of the run)
+    if (tight.maxAgents) say(res.budget.agents <= Math.max(tight.maxAgents, 0) + 12, `${res.budget.agents} agents with a ceiling of ${tight.maxAgents}`)
+    say(!!res.synthesis, 'no synthesis')
+    // the same launch again, with what the first one finished: no agent runs twice, whatever finishes first this time
+    again = await run(engine, 'org', depth, { ...extra, plan: JSON.parse(JSON.stringify(plan)), delay: l => Math.floor(rng(hash(l) ^ 77)() * 3), files: { '/r.js': x.results }, replay: ['/r.js'] }).catch(e => ({ calls: [], threw: e }))
+    say(!again.threw, `a second launch threw: ${again.threw}`)
+    // (a first launch that left optional steps out for its budget is taken further by the second one, and what rests on them changes)
+    const short = logs.some(l => /^skipping |not started: the budget|the budget left checks/.test(l))
+    if (!again.threw && !short && !tight.maxAgents && !tight.maxPct && !res.stoppedForBudget && !again.res.stoppedForBudget) { const redo = again.calls.filter(c => Object.keys(x.results).some(y => y.startsWith(`${c}|`))); say(!redo.length, `a second launch ran ${redo.length} finished agent(s) again: ${redo.slice(0, 4).join(' ')}`) }
+  }
+  return { bad, x, again, depth, tight }
+}
+export async function fuzz(engine, runs, first = 1) {
+  const out = []
+  for (let i = 0; i < runs; i += 40) { const seeds = Array.from({ length: Math.min(40, runs - i) }, (_, k) => first + i + k)
+    for (const [s, b] of await Promise.all(seeds.map(async s => [s, await fuzzOne(engine, s)]))) if (b.length) out.push([s, b]) }
+  return out
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const here = path.dirname(fileURLToPath(import.meta.url)), a = process.argv.slice(2)
+  const engine = a.find(y => /\.js$/.test(y)) || path.join(here, '..', 'engine', 'crucible-engine.js'), [runs, first] = a.filter(y => /^\d+$/.test(y)).map(Number)
+  const out = await fuzz(engine, runs || 200, first || 1)
+  for (const [s, b] of out.slice(0, 40)) console.log(`seed ${s}: ${b.slice(0, 3).join('\n         ')}`)
+  console.log(`${out.length} of ${runs || 200} random runs broke a rule`)
+  process.exit(out.length ? 1 : 0)
+}

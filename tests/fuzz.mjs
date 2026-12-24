@@ -79,6 +79,9 @@ export async function seedRun(engine, seed) {
     const done = new Set(), text = p.slice(0, p.lastIndexOf('\nCRUCIBLE-SEAT'))
     // whoever checks a finished result is told that its maker's records are closed, or tries them first and is refused
     if (/^(L\d+:)?(critic2?|debunk|referee|appeal|repair-check):/.test(l) && !/not read[^\n]{0,60}claim\.md|claim\.md[^\n]{0,160}closed to you/i.test(text)) bad.push(`${l}: is not told that claim.md is closed to it`)
+    // whoever corrects a result is told the same of the reports on it; and what a part made is closed to nobody who works on that part
+    if (/^(L\d+:)?(repair:|solver:.*:r([2-9]|\d\d)$)/.test(l) && !/critique\.md[^\n]{0,80}closed to you/.test(text)) bad.push(`${l}: is not told that the reports on its work are closed to it`)
+    for (const f of ['insurance-claim.md', 'claim.md', 'worklog.md', 'critique.md']) { const by = (c.closed || []).find(rule => shuts(rule, `/tmp/run/scopes/${c.unit}/round-01/artifacts/${f}`)); if (by) bad.push(`${l}: an artifact called ${f} of its own part is closed to it (${by})`) }
     for (const m of text.matchAll(/\/tmp\/run\/[^\s"'`),;\]]+/g)) {
       const at = m[0].replace(/[.:]+$/, ''), told = /\b(?:write|save|put|record|keep notes in)\b[^.]*$/i.test(text.slice(Math.max(0, m.index - 90), m.index))
       if (done.has(at + told)) continue

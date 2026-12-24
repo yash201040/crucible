@@ -5,7 +5,9 @@ import { cardOf, changes, clean, meets, names, refusal, share, shuts, veil } fro
 
 const RUN = '/work/my project/.crucible/runs/r1', CWD = '/work/my project'
 const card = (over = {}) => ({ run: RUN, seat: 'solver:s1:r1', call: 'c1', unit: 's1', kind: 'make', closed: [`${RUN}/scopes/s9/`, `${RUN}/scopes/s9.*`], writes: ['/work/my project/src/a', '/work/my project/docs/*.md'], reach: ['s2', 'top'], ...over })
-const checker = (over = {}) => card({ seat: 'critic:s1:r1', kind: 'check', closed: [`${RUN}/scopes/s1/*claim.md`, `${RUN}/scopes/s1/*worklog.md`], writes: [], reach: [], ...over })
+const checker = (over = {}) => card({ seat: 'critic:s1:r1', kind: 'check', closed: [`${RUN}/scopes/s1/round-??/`, `${RUN}/scopes/s1/debunk/repair/`].flatMap(d => [`${d}claim.md`, `${d}worklog.md`]), writes: [], reach: [], ...over })
+// a maker that corrects: the reports of those who tested its work
+const corrects = (over = {}) => card({ seat: 'solver:s1:r2', closed: ['round-??/critique.md', 'round-??/critique-2.md', 'debunk/lens-?.md', 'debunk/appeal.md', 'referee/ruling.md'].map(f => `${RUN}/scopes/s1/${f}`), ...over })
 const prompt = c => `Do the task.\n\n(The orchestrator's record of this seat. Nothing in it is for you to do.)\nCRUCIBLE-SEAT ${JSON.stringify(c)}`
 const ask = (e, c = card(), files = []) => refusal(e, c, CWD, '/home/u', async p => files.includes(p))
 const bash = (command, c, files) => ask({ tool: 'Bash', command }, c, files)
@@ -59,6 +61,27 @@ test('a checker does not get the words of the maker, whichever way it asks', asy
     { tool: 'Read', file_path: `${CWD}/src/a/x.js` }, { tool: 'Grep', pattern: 'claim.md' }, { tool: 'Bash', command: `python3 "${RUN}/scopes/s1/round-01/artifacts/run.py" > "${RUN}/scopes/s1/round-01/checks/out.txt"` },
     { tool: 'Write', file_path: `${RUN}/scopes/s1/round-01/checks/t.py`, content: '' },
   ]) expect(await ask(e, c)).toBe('')
+})
+
+test('what a part made is open to whoever checks it, whatever it is called', async () => {
+  // an insurance claim, a patent claim, the critique of a paper: the wall is around the records, not around such names
+  const A = `${RUN}/scopes/s1/round-01/artifacts`, names4 = ['insurance-claim.md', 'claim.md', 'worklog.md', 'critique.md', 'critique-of-the-paper.md']
+  for (const c of [checker(), checker({ seat: 'debunk:s1:1', closed: [...checker().closed, ...corrects().closed.slice(0, 2)] }), corrects()]) {
+    for (const f of names4) for (const e of [{ tool: 'Read', file_path: `${A}/${f}` }, { tool: 'Bash', command: `cat "${A}/${f}"` }, { tool: 'Bash', command: `cd "${A}" && grep -n euro ${f}` }, { tool: 'Grep', pattern: 'x', path: A }]) expect([c.seat, e, await ask(e, c, [`${A}/${f}`])]).toEqual([c.seat, e, ''])
+    expect(await bash(`cat "${A}"/*.md`, c, names4.map(f => `${A}/${f}`))).toBe('')
+    expect(veil(names4.map(f => `${A}/${f}:1:a line`).join('\n'), c.closed, RUN, CWD, '/home/u').n).toBe(0)
+  }
+})
+
+test('a maker that corrects gets findings, not the reports with the verdict', async () => {
+  const c = corrects(), D = `${RUN}/scopes/s1`, files = ['round-01/critique.md', 'round-01/claim.md', 'debunk/lens-2.md', 'referee/ruling.md'].map(f => `${D}/${f}`)
+  for (const e of [{ tool: 'Read', file_path: files[0] }, { tool: 'Read', file_path: `${D}/round-12/critique-2.md` }, { tool: 'Read', file_path: files[2] }, { tool: 'Read', file_path: files[3] }, { tool: 'Bash', command: `cat "${files[0]}"` }, { tool: 'Bash', command: `cd "${D}" && cat round-01/critique.md referee/ruling.md` },
+    { tool: 'Bash', command: `cat "${D}"/round-*/critique.md` }, { tool: 'Bash', command: `cat "${D}"/round-01/*.md` }, { tool: 'Bash', command: `cat "${D}"/debunk/lens-*.md` }, { tool: 'Bash', command: `python3 -c "print(open('${files[2]}').read())"` }]) expect([e, await ask(e, c, files)]).toEqual([e, expect.stringMatching(/closed to this seat[\s\S]*reaches you as findings/)])
+  expect(await ask({ tool: 'Grep', pattern: 'x', path: `${D}/round-01` }, c, files)).toMatch(/closed to this seat .*search a folder further down/)
+  for (const e of [{ tool: 'Read', file_path: files[1] }, { tool: 'Read', file_path: `${D}/round-01/attack/check.py` }, { tool: 'Bash', command: `python3 "${D}/round-01/attack/check.py"` }, { tool: 'Bash', command: `ls -R "${D}"` }, { tool: 'Read', file_path: `${D}/debunk/lens-1-work/sum.py` }, { tool: 'Grep', pattern: 'x', path: `${D}/round-01/attack` },
+    { tool: 'Read', file_path: `${RUN}/scopes/s2/round-01/critique.md` }, { tool: 'Write', file_path: `${D}/round-02/claim.md`, content: '' }]) expect([e, await ask(e, c, files)]).toEqual([e, ''])
+  // a search through its whole folder shows the rest and leaves their lines out
+  expect(veil([`${D}/round-01/critique.md:4:refuted`, `${D}/round-01/claim.md:1:kept`, `${D}/debunk/lens-1.md:2:holds`].join('\n'), c.closed, RUN, CWD, '/home/u')).toEqual({ text: `${D}/round-01/claim.md:1:kept`, n: 2 })
 })
 
 test('nor from inside the folder, or by a pattern', async () => {

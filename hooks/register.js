@@ -4,8 +4,9 @@
 // allowance. This module can. It binds every agent the engine starts to its seat (the record in the last line of its
 // prompt) and then does five things that a prompt can only ask for:
 //   identity   who works for which unit, in <run>/org/register-*.jsonl; one seat is never filled twice at the same time
-//   walls      what a seat must not open stays closed (a checker: the maker's reasoning; a unit kept apart: the other's
-//              files; everyone: the run's launch files), and files change only where the part registered them
+//   walls      what a seat must not open stays closed (a checker: the maker's reasoning; a maker: the reports of those who
+//              tested its work; a unit kept apart: the other's files; everyone: the run's launch files), and files change
+//              only where the part registered them
 //   lines      a note goes only to a unit the plan lets it reach, and reaches an agent that is already working
 //   size       an agent is told how full its session is
 //   the meter  what the run has drawn from the week, reported to the engine with every hand-in, and ~/.crucible/meter.json
@@ -59,8 +60,9 @@ export const clean = (path, cwd, home0) => {
 }
 const under = (path, dir) => path === dir || path.startsWith(dir === '/' ? '/' : dir + '/')
 const literal = s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-// a closed path: "/" at the end closes everything under it, "*" stands for any characters
-export const shuts = (rule, path) => (rule.endsWith('/') ? under(path, clean(rule)) : new RegExp('^' + clean(rule).split('*').map(literal).join('.*') + '$').test(path))
+// a closed path: "/" at the end closes everything under it, "*" stands for any characters, "?" for one character of a name
+const rx = (rule, any, one) => rule.split('*').map(x => literal(x).replace(/\\\?/g, one)).join(any)
+export const shuts = (rule, path) => (rule.endsWith('/') ? under(path, clean(rule)) : new RegExp('^' + rx(clean(rule), '.*', '[^/]') + '$').test(path))
 // what a part registered: a file, a folder, or a pattern, which counts from the folder above it
 const covers = (rule, path, cwd, home0) => { const i = rule.search(/[*?[{]/); return under(path, clean(i < 0 ? rule : rule.slice(0, rule.lastIndexOf('/', i) + 1), cwd, home0)) }
 const unitDir = (run, path) => { const root = run + '/scopes/'; return path.startsWith(root) ? path.slice(root.length).split('/')[0] : '' }
@@ -76,12 +78,12 @@ const ways = (rule, run, cwd, home0, bare) => {
   return out.filter(w => bare || w.includes('/'))
 }
 // does a shell command name a closed path
-export const names = (rule, text, run, cwd, home0) => new RegExp(`(?:^|[\\s"'=:(<>])(?:\\./)?(?:${ways(rule, run, cwd, home0).map(w => w.split('*').map(literal).join('[^\\s"\'|;&]*')).join('|')})(?=[/\\s"'|;&):<>]|$)`).test(text)
+export const names = (rule, text, run, cwd, home0) => new RegExp(`(?:^|[\\s"'=:(<>])(?:\\./)?(?:${ways(rule, run, cwd, home0).map(w => rx(w, '[^\\s"\'|;&]*', '[^/\\s"\'|;&]*')).join('|')})(?=[/\\s"'|;&):<>]|$)`).test(text)
 // a search through the whole project also finds the files that are closed: their lines are taken out of what a command printed
 export const veil = (text, closed, run, cwd, home0, command) => {
   const inside = String(command || '').includes(run.slice(run.lastIndexOf('/') + 1))
-  if (!closed.some(c => text.includes(clean(c).slice(run.length + 1).split('*')[0].replace(/\/$/, '')))) return { text, n: 0 }
-  const shut = new RegExp(`^(?:Binary file )?(?:\\./)?(?:${closed.flatMap(c => ways(c, run, cwd, home0, inside).map(w => w.split('*').map(literal).join('[^:\\n]*') + (c.endsWith('/') ? '(?:/|$)' : '(?![\\w.-]*/)'))).join('|')})`)
+  if (!closed.some(c => text.includes(clean(c).slice(run.length + 1).split(/[*?]/)[0].replace(/\/$/, '')))) return { text, n: 0 }
+  const shut = new RegExp(`^(?:Binary file )?(?:\\./)?(?:${closed.flatMap(c => ways(c, run, cwd, home0, inside).map(w => rx(w, '[^:\\n]*', '[^/:\\n]') + (c.endsWith('/') ? '(?:/|$)' : '(?![\\w.-]*/)'))).join('|')})`)
   const lines = text.split('\n'), kept = lines.filter(l => !shut.test(l))
   return { text: kept.join('\n'), n: lines.length - kept.length }
 }
@@ -158,7 +160,7 @@ export const doings = (command, cwd, home0) => {
 }
 export const changes = (command, cwd, home0) => doings(command, cwd, home0).changed
 // can a pattern of a shell word (its * stays inside one folder and does not start a hidden name) and a closed path (its * is any
-// text, a "/" at its end everything below) mean the same file
+// text, its ? one character of a name, a "/" at its end everything below) mean the same file
 const fits = (part, c) => { try { return part.length < 2 || part[0] === '*' || new RegExp(`^${part.replace('[!', '[^')}$`).test(c) } catch (x) { return true } }
 export const meets = (glob, rule) => {
   const g = glob.match(/\[[^\]/]+\]|\*+|[\s\S]/g) || [], r = [...(rule.endsWith('/') ? rule + '*' : rule)], seen = new Set()
@@ -168,18 +170,20 @@ export const meets = (glob, rule) => {
     if (seen.has(at)) return false
     seen.add(at)
     if ((star && go(i + 1, k, start)) || (b === '*' && go(i, k + 1, start))) return true
-    if (a === undefined || b === undefined || (open ? b === '/' || (b === '.' && start) || (b !== '*' && !fits(a, b)) : b !== '*' && a !== b)) return false
+    if (a === undefined || b === undefined || (b === '?' ? a === '/' : open ? b === '/' || (b === '.' && start) || (b !== '*' && !fits(a, b)) : b !== '*' && a !== b)) return false
     return go(star ? i : i + 1, b === '*' ? k : k + 1, !open && a === '/')
   }
   return go(0, 0, true)
 }
+// the plain end of a closed path: its file name, or what stands behind the last *
+const lastOf = rule => rule.slice(Math.max(rule.lastIndexOf('*'), rule.lastIndexOf('/')) + 1)
 const spread = (g, n = 0) => { const m = n < 6 && /\{([^{}]*,[^{}]*)\}/.exec(g); return m ? m[1].split(',').flatMap(x => spread(g.slice(0, m.index) + x + g.slice(m.index + m[0].length), n + 1)) : [g.replace(/\{[^{}]*,[^{}]*\}/g, '*')] }
-// ... and is there such a file: asked where the folder is plain, taken for granted where it is a pattern too
+// ... and is there such a file: asked where folder and file name are plain, taken for granted where one of them is a pattern too
 async function reaches(rule, glob, exists) {
   for (const g of spread(glob)) {
     if (!meets(g, rule)) continue
-    const at = g.lastIndexOf('/'), dir = g.slice(0, at), last = rule.slice(rule.lastIndexOf('*') + 1)
-    if (!/[*?[]/.test(g) || /[*?[]/.test(dir) || rule.endsWith('/') || !last || await exists(rule.includes('*') ? `${dir}/${last}` : rule)) return true
+    const at = g.lastIndexOf('/'), dir = g.slice(0, at), last = lastOf(rule)
+    if (!/[*?[]/.test(g) || /[*?[]/.test(dir) || rule.endsWith('/') || !last || last.includes('?') || await exists(/[*?]/.test(rule) ? `${dir}/${last}` : rule)) return true
   }
   return false
 }
@@ -211,7 +215,8 @@ const hears = (card, x) => !signed(x.from, card.unit) && !parted(card, x.from) &
 // Why this call must not go through, or ''. exists: is there something at a path.
 export async function refusal(e, card, cwd, home0, exists) {
   const run = clean(card.run), closed = closedTo(card)
-  const why = rule => (rule.includes('/.launches') ? 'it is the run\'s own bookkeeping' : card.kind === 'check' ? 'a checker judges what was handed in, without the words of whoever made it' : 'this part and that one are kept apart, so that neither leans on the other')
+  const why = rule => (rule.includes('/.launches') ? 'it is the run\'s own bookkeeping' : card.kind === 'check' ? 'a checker judges what was handed in, without the words of whoever made it'
+    : unitDir(run, clean(rule)) === card.unit ? 'what was found reaches you as findings, each with its check, and not as a report' : 'this part and that one are kept apart, so that neither leans on the other')
   if (MESSAGES.includes(e.tool)) return 'agents of a run write to each other through its board folder, not by messages'
   if (STARTS.test(e.tool)) return 'agents of a run start no agents, threads or schedules of their own; work that is too big is handed back as too big'
   if (SPEAKS.test(e.tool)) return 'only the front desk speaks with the user: put it into what you hand in'
@@ -247,8 +252,8 @@ export async function refusal(e, card, cwd, home0, exists) {
   if (shut) return `${path} is closed to this seat: ${why(shut)}. Go on without it`
   if (e.tool === 'Grep' && under(path, run)) {
     for (const c of closed) {
-      const dir = clean(c.split('*')[0].replace(/[^/]*$/, '')), last = c.includes('*') ? c.slice(c.lastIndexOf('*') + 1) : ''
-      if ((under(dir, path) && dir !== path) || (dir === path && !c.endsWith('/')) || (last && under(path, dir) && await exists(`${path}/${last}`))) return `a search of ${path} would show files that are closed to this seat (${c}): search a folder further down, such as artifacts/`
+      const dir = clean(c.split(/[*?]/)[0].replace(/[^/]*$/, '')), last = /[*?]/.test(c) ? lastOf(c) : ''
+      if ((under(dir, path) && dir !== path) || (dir === path && !c.endsWith('/')) || (last && under(path, dir) && shuts(c, `${path}/${last}`) && await exists(`${path}/${last}`))) return `a search of ${path} would show files that are closed to this seat (${c}): search a folder further down, such as artifacts/`
     }
   }
   return WRITES.includes(e.tool) ? foreign(path, e.tool === 'Edit' ? 'edit' : 'write', card, cwd, home0, true) : ''

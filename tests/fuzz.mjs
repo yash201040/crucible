@@ -79,6 +79,8 @@ export async function seedRun(engine, seed) {
   for (const [l, p] of Object.entries(prompts)) {
     const c = cardOf(p)
     if (!c) { bad.push(`${l}: no seat card`); continue }
+    // what whoever wrote the acceptance checks came across is for the first check of a result, and for nobody else
+    if (/SEEN BEFORE any result/.test(p) && !/^(L\d+:)?critic:/.test(l)) bad.push(`${l}: is told what the writer of the checks came across`)
     const done = new Set(), text = p.slice(0, p.lastIndexOf('\nCRUCIBLE-SEAT'))
     // whoever checks a finished result is told that its maker's records are closed, or tries them first and is refused
     if (/^(L\d+:)?(critic2?|debunk|referee|appeal|repair-check):/.test(l) && !/not read[^\n]{0,60}claim\.md|claim\.md[^\n]{0,160}closed to you/i.test(text)) bad.push(`${l}: is not told that claim.md is closed to it`)
@@ -121,7 +123,8 @@ export async function seedRun(engine, seed) {
     for (const [l, others] of Object.entries(beside)) { const a = maker(l); if (!a) continue
       for (const m of others) { const b = maker(m); if (b && b !== a && !line(a).includes(b) && !line(b).includes(a) && hit(a, b)) { bad.push(`${l} and ${m} worked at the same time and both may change the same files`); break } } }
     // the files hold the version that is kept, or whoever reads of the part is told that they do not
-    for (const s of res.plan.scopes) { const back = Object.keys(x.results).filter(k => [`put-back:${s.id}`, `put-back:${s.id}:repair`].includes(k.split('|')[0])), told = Object.entries(prompts).filter(([l, p]) => /^(L\d+:)?(synthesizer|join)/.test(l) && p.includes(`/scopes/${s.id}/`) && p.split('\n').some(t => /hold the work of/.test(t) && t.includes(`/scopes/${s.id}/`)))
+    // (the last attempt to put them back decides; one whose agent died left no result)
+    for (const s of res.plan.scopes) { const last = calls.filter(c => [`put-back:${s.id}`, `put-back:${s.id}:repair`].includes(c)).pop(), back = Object.keys(x.results).filter(k => last && k.startsWith(`${last}|`)), told = Object.entries(prompts).filter(([l, p]) => /^(L\d+:)?(synthesizer|join)/.test(l) && p.includes(`/scopes/${s.id}/`) && p.split('\n').some(t => /hold the work of/.test(t) && t.includes(`/scopes/${s.id}/`)))
       if (back.length && back.every(k => x.results[k].restored)) say(!told.length, `${s.id}: its files were put back, and ${told.map(([l]) => l)} is told otherwise`) }
     // a small point a reviewer saw stays with the result, unless the check of a repair that was kept says by its number that it is gone
     for (const [key, v] of Object.entries(x.results)) { const m = /^(?:L\d+:)?debunk:(.+):\d+\|/.exec(key), y = m && res.results.find(q => q.id === m[1]); if (!y || y.final === 'debunked' || v.core_verdict === 'core_refuted') continue

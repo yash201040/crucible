@@ -29,6 +29,16 @@ export async function promises(engine, check) {
     check('withhold: every other part has the user\'s words as before', theirs.length >= 3 && theirs.every(l => /only stress/.test(x.prompts[l]) && !/kept from you on purpose/.test(x.prompts[l])), theirs.filter(l => !/only stress/.test(x.prompts[l]) || /kept from you on purpose/.test(x.prompts[l])).join(' '))
     check('withhold: the synthesis has them too', /only stress/.test(x.prompts.synthesizer)) }
 
+  // ── whoever writes the checks does not hand the maker the answer (live on 2026-12-25: four contracts of five held it, one of them all nine faults the maker was to find) ──
+  { const wrong = { ...holds, verdict: 'major_issues', objections: [{ id: 'o1', severity: 'major', blocks_acceptance: true, status: 'confirmed', where: 'w', class: 'behaviour', issue: 'wrong', evidence: 'e', failing_check: 'f' }] }
+    const x = await go(planOf([unit('a', { difficulty: 'moderate' }), unit('n', { shape: 'find', difficulty: 'moderate', seats: [{ who: 'a', approach: 'x' }, { who: 'b', approach: 'y' }], why: 'w' }), unit('t', { team: true, difficulty: 'moderate', why: 'w' }), unit('t1', { parent: 't' }), unit('t2', { parent: 't' })]),
+      [[/^critic:a:r1$/, () => wrong], [/^debunk:a/, () => ({ core_verdict: 'core_holds', core_argument: 'a', fixable_flaws: ['f'], material_flaws: ['f'], checks_run: [], confidence: 0.8 })]])
+    const told = Object.keys(x.prompts).filter(l => /SEEN BEFORE any result/.test(x.prompts[l])).sort().join(' ')
+    check('first look: what the writer of the checks came across is shown to the first check of that result, and to nobody else', told === 'critic:a:r1 critic:n:r1 critic:t:r1' && ['solver:a:r2', 'critic:a:r2', 'repair:a', 'seat:n:r1:1', 'join:n:r1', 'solver:t1:r1', 'join:t:r1'].every(l => x.calls.includes(l)), `${told} | ${x.calls.join(' ')}`)
+    check('first look: the writer is told that nothing the maker reads may give the answer away, and where it goes instead', ['contract:a', 'contract:n', 'contract:t'].every(l => /never which answer it is/.test(x.prompts[l]) && /goes into first_look and nowhere else/.test(x.prompts[l])) && !/known items it has to contain/.test(x.prompts['contract:n']))
+    const sole = await go(planOf([unit('a', { difficulty: 'moderate' })]), [[/^contract:/, () => ({ pinned_statement: 'p', acceptance_tests: [], negative_tests: [], forbidden_shortcuts: [], frozen_dir: '', frozen_sha256: '', first_look: ['none'] })]])
+    check('first look: with nothing to tell, the checker is told of no second view', !/second view/.test(sole.prompts['critic:a:r1']) && /artifacts\/answer\.md in the folder of the maker's round, about 500 words/.test(sole.prompts['contract:a']), sole.prompts['critic:a:r1'].slice(-1500)) }
+
   // ── a part that crucible's own code breaks on (live on 2026-12-24: every search part, on a value the host had copied) ──
   { const plan = planOf([unit('f', { shape: 'find', seats: [{ who: 'a', approach: 'x' }, { who: 'b', approach: 'y' }], why: 'w' }), unit('b'), unit('z', { depends_on: ['f', 'b'] })], { rethink_after: ['f'] })
     const x = await go(plan, [[/^seat:f/, () => ({ rows: 5, summary: 's', not_covered: [] })]])      // no list where the code expects one

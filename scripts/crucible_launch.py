@@ -852,6 +852,8 @@ def main(argv: list) -> int:
                 words.append(argv[i]); i += 1
         return new(" ".join(words), o.get("session"), o.get("cwd"))
     if len(argv) >= 2 and argv[0] == "launch":
+        if argv[1] in ("--help", "-h"):
+            print(__doc__); return 0
         return launch(Path(argv[1]), argv[2:])
     if len(argv) >= 2 and argv[0] == "plan":
         print(plan_text(Path(argv[1]))); return 0

@@ -105,6 +105,10 @@ class Arguments(Base):
         self.assertIn("is not an option", self.cr("new", "--help", ok=False))
         self.assertFalse((self.work / ".crucible").exists())
 
+    def test_whoever_asks_how_to_launch_is_told(self):      # seen live: the front desk asked in four runs of six, and was given an error
+        self.assertRegex(self.cr("launch", "--help"), r"--plan .*first launch[\s\S]*--pct N\|rest")
+        self.assertFalse((self.work / ".crucible").exists())
+
     def test_the_users_words_reach_the_engine_and_the_agents_unchanged(self):
         rd = self.new()
         out, a = self.launch(rd, "--plan", "--depth", "deep")

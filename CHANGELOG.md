@@ -103,7 +103,7 @@ Read first: the host's releases since the last look, its hooks and limits, some 
 - Do all gains of the S&P 500 come overnight, and could one live on that? 8 agents, 28 minutes, 0.15%: computed from daily prices since 1993, true for the long run and only partly for the last years, worse than holding at any real cost, and the fund that tried it was closed.
 - Do naked mole-rats never get cancer and never age? 13 agents, 50 minutes, 0.34%, still with the long list of checks: neither is true as said, with who showed what and what is still argued about. What sent the work back was real: a sentence quoted as a sign of ageing that its own source takes back in the next line, and a "second team" that shares its authors with the first.
 - Four front desks of six asked for `launch --help` and got an error. The command explains itself now.
-- Left as it is: a part that only writes a new file waits until every reading part has reported. `PROPOSALS.md` has the question.
+- Left as it is, by the owner's decision: a part that only writes a new file waits until every reading part has reported. It cost 4 of 18 minutes in one run, and no usage.
 
 **Code Mode, measured on 2.1.358.**
 - `claude -p` has it only when `--settings` carries the variable: the launcher and the helpers pass it. A session that carries the name of an app Claude Code does not know (T3 Code 0.1.17) is refused it, and so is everything started from there; the launcher drops the marks of the app it was started from.

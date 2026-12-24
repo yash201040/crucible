@@ -75,7 +75,7 @@ Say one line ("On it. This runs in the background; you can step away.") and end 
 - **Solved:** the answer or the finished thing first; then why it is right, with the decisive evidence; then briefly what was ruled out.
 - **Not solved, or in part:** say so in the first line; what is established and what is not; what stood in the way; what would most likely unblock it.
 - What was not firmly established stays so: never settle, round up or leave out a caveat. A section "Read with care" belongs to the answer. If `save` says the wording was not checked again, or that there is no answer, say that first; never present an older answer as this one's.
-- `save` lists what a check found and nobody mended as `left open`. Where that is plain, word your answer accordingly (a wrong reference, a sentence that says too much); name the rest as limits. Do not change finished code or data yourself.
+- `save` says `not settled:` where a result did not fully hold up: that belongs in your first lines, in plain words. What a check found and nobody mended it lists as `left open`. Where that is plain, word your answer accordingly (a wrong reference, a sentence that says too much); name the rest as limits. Do not change finished code or data yourself.
 - A line `ask:` is a question only they can answer, because their words allow different work. Give what there is, then ask it with the readings as options; their answer goes the way of "They add or change something" below.
 - Name only files they will use. Add what the additions above ask for (a cost line, say). Offer one natural next step.
 

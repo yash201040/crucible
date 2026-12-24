@@ -331,6 +331,46 @@ class Record(Base):
         self.assertRegex(said, r"claim\.md and heed the lines `left open`")
         clean = self.cr("save", self.result(rd, results=[{**part, "open": [], "caveats": []}], synthesis={"inline": True, "headline": "five"}), rd)
         self.assertNotIn("left open", clean)
+        self.assertRegex(clean, r"claim\.md \(SKILL\.md section 4\)\. Nobody but its author has read that file")
+
+    def test_the_reply_of_a_single_part_is_the_one_its_checkers_read(self):
+        rd = self.new()
+        d, rep = rd / "scopes" / "s1" / "round-01", rd / "scopes" / "s1" / "debunk" / "repair"
+        for at, text in ((d, "the first version"), (rep, "the mended version")):
+            (at / "artifacts").mkdir(parents=True); (at / "claim.md").write_text("the maker's record"); (at / "artifacts" / "answer.md").write_text(text)
+        part = {"id": "s1", "title": "S1", "final": "verified", "rounds": 1, "verdicts": ["unrefuted"], "claimPath": str(rep / "claim.md"), "dir": str(d.parent), "open": [], "caveats": []}
+        save = lambda **more: self.cr("save", self.result(rd, results=[{**part, **more}], synthesis={"inline": True, "headline": "five"}), rd)
+        said = save()
+        self.assertEqual((rd / "answer.md").read_text(), "the mended version\n")
+        self.assertIn(f"next: read {rd / 'answer.md'} and give it to the user (SKILL.md section 4)", said)
+        self.assertNotIn("not settled", said)
+        said = save(claimPath=str(d / "claim.md"), caveats=["only for lists"])                # the mended one was not kept
+        self.assertEqual((rd / "answer.md").read_text(), "the first version\n")
+        self.assertRegex(said, r"left open: only for lists\nnext: read \S.*answer\.md and give it to the user and heed the lines `left open`")
+
+    def test_a_run_of_one_team_is_answered_from_the_joined_result_and_not_from_a_part(self):
+        rd, rows = self.new(), []
+        for i, parent in (("p1", "t"), ("p2", "t"), ("t", None)):        # the order in which they finish
+            d = rd / "scopes" / i / "round-01"; (d / "artifacts").mkdir(parents=True); (d / "claim.md").write_text(i)
+            rows.append({"id": i, "parent": parent, "title": i, "final": "verified", "rounds": 1, "verdicts": ["unrefuted"], "claim": f"{i} says", "claimPath": str(d / "claim.md"), "dir": str(d.parent), "open": [], "caveats": [f"limit of {i}"]})
+        said = self.cr("save", self.result(rd, results=rows, synthesis={"inline": True}), rd)
+        self.assertRegex(said, r"left open: limit of t\nnext: [^\n]*scopes/t/round-01/claim\.md")
+        self.assertIn("**Answer:** t says", (rd / "report.md").read_text())
+        (rd / "scopes" / "t" / "round-01" / "artifacts" / "answer.md").write_text("the whole")
+        self.cr("save", self.result(rd, results=rows, synthesis={"inline": True}), rd)
+        self.assertEqual((rd / "answer.md").read_text(), "the whole\n")
+
+    def test_a_single_part_that_did_not_hold_up_is_not_handed_over_as_the_answer(self):
+        rd = self.new()
+        d = rd / "scopes" / "s1" / "round-01"; (d / "artifacts").mkdir(parents=True); (d / "claim.md").write_text("five"); (d / "artifacts" / "answer.md").write_text("It is five.")
+        part = {"id": "s1", "title": "S1", "rounds": 1, "verdicts": ["unrefuted"], "claimPath": str(d / "claim.md"), "dir": str(d.parent), "open": [], "caveats": [], "against": ["it is six, by the\ncount in table 2"]}
+        save = lambda final: self.cr("save", self.result(rd, results=[{**part, "final": final}], synthesis={"inline": True, "headline": "five"}), rd)
+        said = save("contested")
+        self.assertRegex(said, r"not settled: those who reviewed it did not agree[^\n]*\nleft open: a reviewer's case against it: it is six, by the count in table 2\nnext: read \S.*answer\.md")
+        for final in ("debunked", "failed", "blocked"):
+            said = save(final)
+            self.assertFalse((rd / "answer.md").exists(), final)
+            self.assertRegex(said, r"not settled: [^\n]*\nleft open: [^\n]*it is six[^\n]*\nnext: there is no result that holds\. Say first that it was not solved")
 
     def test_a_run_without_an_approval_is_read_from_what_its_planner_returned(self):
         rd = self.new()

@@ -783,7 +783,7 @@ const ANSWER_FIX = S({
 // the synthesizer and closer return report, answer and handoff; crucible_run.py save writes them.
 const RETURN_NOTE = 'Return report, user_answer and handoff as fields; do not write report.md, answer.md or crucible-handoff.md yourself: the save step writes them from your fields.'
 // What the user sees: a direct answer, as if one expert had solved the problem. The orchestration stays invisible.
-const ANSWER_RULES = `ANSWER RULES for user_answer and answer.md. The user wants the result, not the process: write as one expert answering them directly.
+const ANSWER_RULES = `ANSWER RULES for user_answer and answer.md. The user wants the result, not the process: write as one expert answering them directly, in the language they wrote in.
 - Solved: give the answer or deliverable first; then the approach and why it is the right one (the decisive evidence, in plain words: what was run, computed or checked, and what it showed); then the alternatives that were ruled out and why, briefly.
 - Not solved, or only partly: say so plainly in the first line; what is established and what is not; why it could not be solved (the obstacle, the dead ends and what they showed); what would most likely unblock it.
 - Express certainty in plain language tied to evidence ("checked by running X", "consistent with Y but not confirmed", "one review found a problem with Z, so treat it as unsettled"). Anything not firmly established is clearly caveated in words, never presented as settled.
@@ -1382,6 +1382,19 @@ const seatFor = (sc, kind, plan, closed = []) => ({ unit: sc.id, kind, ...(lineO
   reach: kind === 'seat' || !plan ? [] : [...besides(plan, sc).map(x => x.id), ...(sc.talks_to || []).map(x => x.with), ...linesOver(sc).map(x => x.with), ...lineOf(sc).map(x => x.id), 'top'].filter((x, i, a) => a.indexOf(x) === i) })
 // The wall in words, for the checkers of a finished result: without it each of them tries the maker's claim.md first (seen live).
 const RECORDS = sc => `claim.md and worklog.md in ${scopeDir(sc.id)}/ are the maker's own records and closed to you. What you judge is printed here, and its artifacts are open to you.`
+// What somebody else is to read or build on is part of the result, and so a file among the artifacts: every checker may open
+// those, and none the maker's claim.md. In a run of one part that holds for the reply to the user too. No synthesizer follows
+// there, so whoever makes the part writes it, and whoever checks the part checks it. Live on 2026-12-25 four agents had checked
+// the code of such a run, while half of what its user was to read stood only in claim.md, unread by all but its author.
+const SOLE = sc => !multi && !EST.length && !parentOf(sc) && !isMuted(sc) && topOf(plan).length === 1
+const FOR_OTHERS = 'claim.md and worklog.md are closed to them: what somebody else is to read or build on (findings, options, instructions, how to use it) is a file among the artifacts, never only a passage in claim.md.'
+const replyNote = (sc, rd) => (SOLE(sc) ? `
+
+THE REPLY TO THE USER. This unit is the whole task, so you also write what its user will read: ${rd}/artifacts/answer.md, complete in every round, so that it can be handed over as it stands. It is checked like everything else you hand in.
+${ANSWER_RULES}` : '')
+const replyCheck = (sc, rd) => (SOLE(sc) ? `
+THE REPLY TO THE USER is part of the submission: ${rd}/artifacts/answer.md, handed over as it stands. Hold it against the evidence and against what they asked for (in their words: ${RUN}/problem.md), as you do the claim: a statement firmer than its evidence; a limit, an assumption or an open point it leaves out; something they asked for that it neither answers nor says is open; an instruction that does not work. What would mislead them matters, wording does not.` : '')
+const OWN_RECORD = `A claim.md is its maker's own record, closed to everyone who checked the work. What was checked is the claim as printed here and the files in artifacts/ beside it: use claim.md to find your way, and never pass on as settled what stands only there.`
 // The other way round, for whoever corrects a result (seen live: about half of them opened the reports, verdict and all).
 const TESTED = `The reports of those who tested it (critique.md, debunk/lens-*.md, referee/ruling.md) are closed to you: what they found stands here, each point with its check, and the scripts they ran are open.`
 // Who owns what, from the plan: the same text on a run and on its resume.
@@ -1480,9 +1493,9 @@ ${prevDir && hasFindings ? `- First adjudicate the findings as a reviewer of a d
 - Nobody can answer a question while you work, so do not wait for one. If what is asked for can be read in ways that lead to different work and nothing you were given decides it, stop early: status "blocked" with a goal_unclear boundary issue that gives the readings and what each would lead to. For everything smaller take the most sensible assumption, list it under assumptions, and go on.${helperNote(`solver:${scope.id}:r${r}${o.strategy ? ':' + o.strategy.id : ''}`, sTn)}
 - A command that takes longer than about eight minutes (a training run, a large build, a long download): start it detached (nohup … &) from a small script under ${rd}/artifacts/ that writes a log and, at the end, a marker file with the exit code; note script, log and marker in the worklog at once. Do what does not depend on it, then look at the marker with pauses of up to eight minutes (sleep 480), reading only the end of the log. Hours are fine. Never start it a second time before you have looked whether it still runs.
 - Write ${rd}/claim.md (human-readable record: claims, evidence, check results) and ${rd}/worklog.md (reasoning, dead ends).
-- Checkers see only your structured return and your artifacts, so put everything a skeptic needs into them: a short claim, the assertions it rests on (atomic, plain, checkable), a high-level provenance (method, data, tools, sources), and evidence pointing at artifacts.
+- Checkers see only your structured return and your artifacts, so put everything a skeptic needs into them: a short claim, the assertions it rests on (atomic, plain, checkable), a high-level provenance (method, data, tools, sources), and evidence pointing at artifacts. ${FOR_OTHERS}
 Status: "claim" = complete answer you would defend; "progress" = mid-way; "exhausted" = every credible avenue tried and failed with concrete evidence${r < MIN_ROUNDS_BEFORE_EXHAUST ? ` (not allowed before round ${MIN_ROUNDS_BEFORE_EXHAUST}; use "progress")` : ''}. A rigorous negative result is valuable; giving up early is a failure, and every exhaustion claim is audited.
-If you find that this scope cannot be done correctly in isolation (it is tightly coupled to another scope, needs an input no scope produces, or the split itself is wrong), report it in boundary_issues with the evidence. If it blocks the work, use status "blocked" (allowed in any round): the run will restructure the scopes rather than have you force a result. Report coupling you notice even when it does not block you, with blocks_correctness false.`,
+If you find that this scope cannot be done correctly in isolation (it is tightly coupled to another scope, needs an input no scope produces, or the split itself is wrong), report it in boundary_issues with the evidence. If it blocks the work, use status "blocked" (allowed in any round): the run will restructure the scopes rather than have you force a result. Report coupling you notice even when it does not block you, with blocks_correctness false.${replyNote(scope, rd)}`,
       at(opt('solver', `solver:${scope.id}:r${r}`, 'Pairs', SOLVER, sTn, solverRoute), seatFor(scope, 'make', X.plan, r > 1 ? REPORTS_ON(scope.id) : [])))
     if (!s) { if (HELD > 0) HELD--; if (dual && HELD > 0) HELD--; outcome = 'solver_failed'; break }
     if (s.status === 'exhausted' && r < MIN_ROUNDS_BEFORE_EXHAUST) s.status = 'progress'
@@ -1536,7 +1549,7 @@ Declared status: ${s.status}${filesNote}${(s.boundary_issues || []).length ? `\n
 Verdicts on previously raised items: ${j(s.objection_responses)}${reals(s.contract_disputes).length ? `\nContract disputes raised: ${j(reals(s.contract_disputes))} (judge each: a valid dispute is not a defect of the submission)` : ''}
 Previously raised open items: ${j(prevOpen.map(x => ({ id: x.id, severity: x.severity, issue: x.issue, failing_check: x.failing_check })))}${critNoExec ? '\nThe previous attack ran no executable checks. You MUST execute checks this round.' : ''}${o.known && o.known.length && o.strategy && o.strategy.id !== 'repair' ? `\nAn earlier attempt at this scope failed in these ways. Check this submission for each first, and file one under the same id if it holds here too: ${j(o.known.map(k => ({ id: k.id, issue: k.issue, failing_check: k.failing_check })))}` : ''}${rereview ? `\nTHIS IS A RE-REVIEW of a repaired submission. Order of work: (1) run the failing check of each previously raised item against the new artifacts, and re-raise it under the same id (origin "previous") only if it still fails; (2) check what the repair changed for regressions (origin "regression"); (3) only then look elsewhere (origin "new"). The bar does not rise from one round to the next: a finding blocks only if the contract's success criterion is not met.` : ''}
 
-Judge the submission and the artifacts only. Do NOT read claim.md or worklog.md in ${scopeDir(scope.id)}/: they are records, not the submission. Never modify the submission's artifacts: copy what you need to ${rd}/attack/ and run your checks there, against the untouched originals.
+Judge the submission and the artifacts only. Do NOT read claim.md or worklog.md in ${scopeDir(scope.id)}/: they are records, not the submission. Never modify the submission's artifacts: copy what you need to ${rd}/attack/ and run your checks there, against the untouched originals.${replyCheck(scope, rd)}
 Classify every objection twice.
 class says what kind of problem it is: behaviour (the result does the wrong thing for a case the pinned statement covers), listed_check (an acceptance or negative test that the contract lists fails), test_strength (the result behaves correctly, but its tests or checks would not catch a defect you planted or a case you added), evidence (a claim, count, hash or proof item is wrong or missing), integrity, or out_of_part (the cause lies in another scope of the plan or in something this scope does not control; name the owner if the plan map shows one).
 blocks_acceptance is true only if, left as is, the success criterion is not met or the core claim is wrong or materially misleading. Two classes never send the work back, whatever their severity. First, test_strength beyond the cases the contract lists: a threshold over a class of cases (mutants, wrong implementations, inputs, ways around a check) is met when the instances the contract lists pass. One more instance that you constructed is a caveat, because a checker can always construct one more; if it shows that the behaviour itself is wrong, file it as behaviour, with the failing behaviour as the evidence. Second, out_of_part: this scope cannot fix it; it is passed to its owner.${X.board ? ` For an out_of_part finding also write ${RUN}/board/to-<owner id>--from-check-${scope.id}--<short-slug>.md (what is wrong, the evidence, the check).` : ''}
@@ -1656,6 +1669,7 @@ ROLE: CONTRACT WRITER. Before any solution exists, define how this scope's resul
 - Size the bar to the scope: criteria one solver can meet in one working session, with what matters most to the user first. Do not spend the bar on properties nobody asked for. Normally that is 5 to 12 acceptance tests and up to about ten negative tests or mutants; a contract that takes longer to write than the scope takes to solve is too heavy, and every extra clause is one more place for the work to be sent back.${CONTRACT_HINT(scope)}
 - Where a criterion can be executable, write it as a test or script under ${scopeDir(scope.id)}/contract/ (data fixtures too). These files are frozen: compute their fingerprint with \`${fpCmd(`${scopeDir(scope.id)}/contract`)}\` and return it as frozen_sha256, with the number of files as frozen_files (\`find "${scopeDir(scope.id)}/contract" -type f | wc -l\`). If you wrote no such files, return frozen_dir and frozen_sha256 as empty strings.
 - For each key behaviour include a mutation probe among the negative tests: perturb or revert the core of a correct result and the test must fail.
+- Test what is handed in: the claim with its evidence, the files changed, the artifacts. The maker's claim.md and worklog.md are closed to whoever checks, so no test may rest on them. Where a text is wanted (findings, a report, advice), the test names a file among the artifacts.${SOLE(scope) ? ` The reply to the user will be artifacts/answer.md in the folder of the maker's round.` : ''}
 
 ${brief}
 
@@ -1857,8 +1871,8 @@ Do:
 4. Where two pieces meet, open both sides and compare. A contradiction is settled by the stronger evidence or reported as open, never smoothed over. What is not verified stays marked as not verified wherever you use it.
 5. Put the joined result and its artifacts under ${rd}/artifacts/, run the acceptance checks and negative tests on it, and report them.${Array.isArray(scope.writes) ? ' List in files_changed every file outside the run directory that differs from how it was before this unit began, the parts\' changes included.' : ''}${writesOf(scope).length ? ` Save that whole change as ${rd}/files.patch too (git diff against the state before this unit began; without git, copies under ${rd}/files/).` : ''}
 6. Write ${rd}/claim.md (human-readable record: claims, evidence, check results, what it rests on) and ${rd}/worklog.md.
-Checkers see only your structured return and your artifacts: a short claim, the assertions it rests on (atomic, plain, checkable), a high-level provenance, and evidence that points at artifacts.
-Status: "claim" = what you joined meets the contract; "progress" = something it needs is missing or did not hold (say what in boundary_issues). Never present a gap as filled.`,
+Checkers see only your structured return and your artifacts: a short claim, the assertions it rests on (atomic, plain, checkable), a high-level provenance, and evidence that points at artifacts. ${FOR_OTHERS}
+Status: "claim" = what you joined meets the contract; "progress" = something it needs is missing or did not hold (say what in boundary_issues). Never present a gap as filled.${replyNote(scope, rd)}`,
     at(opt('join', `join:${scope.id}:r${r}`, 'Pairs', JOIN, X.tn, eff('solver', X.tn)), seatFor(scope, 'make', X.plan)))
   if (!s) return null
   const fate = new Map((s.item_fates || []).filter(x => x && x.item).map(x => [String(x.item).trim(), x]))
@@ -1912,7 +1926,7 @@ async function teamWork(scope, X, r, rd) {
   return join(scope, X, r, rd, {
     what: `The parts of a team are finished. Each was made by one agent and judged by others.`,
     list: `THE PARTS. ${STATUS_KEY}\n${live.map(x => `${line(x)}${items.filter(i => i.of === x.scope.id).map(i => `\n  ${i.id} ${i.text}`).join('')}`).join('\n')}${rest}${meant}`,
-    read: `Read each part's claim file and the artifacts its claim rests on, and the requests addressed to this unit (to-${scope.id}--*.md on the board): what is open there is yours to settle or to report.`,
+    read: `Read each part's claim file and the artifacts its claim rests on. ${OWN_RECORD} Read the requests addressed to this unit (to-${scope.id}--*.md on the board) too: what is open there is yours to settle or to report.`,
     items, made: { by: 'team', parts: live.map(x => ({ id: x.scope.id, final: x.final })), never: never.map(x => x.id) },
     brief: `HOW THIS RESULT CAME ABOUT: a team made it in parts, each judged by agents that did not make it, and a joiner put them together. ${STATUS_KEY}\n${live.map(x => `- ${x.scope.id} [${x.final}] ${cut(claimOf(x), 260)} (files: ${claimPathOf(x) || scopeDir(x.scope.id)})${openItems(x) ? `\n  open on it: ${cut(openItems(x), 900)}` : ''}`).join('\n')}${rest}`,
   })
@@ -2091,7 +2105,7 @@ Contract (if any): ${sc.contract_path || `${scopeDir(sc.id)}/contract.md`}${pair
 
 ${pair.inside ? `${pair.inside.checker}\n\n` : ''}${renderSubmission(b.solver, b.dir, i)}${elsewhereNote(pair.ledger)}
 
-Judge the submission and its artifacts only. Do not read claim.md, worklog.md or critique.md anywhere in ${scopeDir(sc.id)}/ (other scopes' files are fine).
+Judge the submission and its artifacts only. Do not read claim.md, worklog.md or critique.md anywhere in ${scopeDir(sc.id)}/ (other scopes' files are fine).${replyCheck(sc, b.dir)}
 
 ${renderAtlas(sc.id, 'OTHER SCOPES ALREADY EXPLORED in this run (check them before doing research of your own: dead ends and counter-evidence there may already bear on this claim)', ATLAS_FOR.get(sc.id))}
 
@@ -2155,7 +2169,7 @@ Flaws found:
 ${flaws.map(f => `- ${f}`).join('\n')}${small ? `
 Smaller points found at the same time. None of them changes what the user should conclude, so nobody is sent back for them; since the result is being corrected anyway, mend those that are right and quick to mend, and leave alone what would put something already checked at risk:
 ${small}` : ''}
-Original files: ${b.dir}/. ${TESTED} Write the repaired claim to ${rd}/claim.md and artifacts to ${rd}/artifacts/.${plan.scopes.length > 1 ? ` Where a note this scope left for others (${RUN}/board/to-*--from-${sc.id}--*.md) says what the repair makes wrong, correct the note.` : ''}${writesOf(sc).length ? ` List every changed file outside the run directory in files_changed and save the whole change of this scope to them as ${rd}/files.patch (git diff against the state before this scope's work, new files included; without git, copies under ${rd}/files/).` : ''}${helperNote(`repair:${sc.id}`, tn)}`,
+Original files: ${b.dir}/. ${TESTED} Write the repaired claim to ${rd}/claim.md and artifacts to ${rd}/artifacts/; every text among them that somebody else is to read goes there again, complete and corrected.${plan.scopes.length > 1 ? ` Where a note this scope left for others (${RUN}/board/to-*--from-${sc.id}--*.md) says what the repair makes wrong, correct the note.` : ''}${writesOf(sc).length ? ` List every changed file outside the run directory in files_changed and save the whole change of this scope to them as ${rd}/files.patch (git diff against the state before this scope's work, new files included; without git, copies under ${rd}/files/).` : ''}${helperNote(`repair:${sc.id}`, tn)}${replyNote(sc, rd)}`,
     at(opt('repair', `repair:${sc.id}`, 'Debunk', SOLVER, tn, floor), seatFor(sc, 'make', plan, REPORTS_ON(sc.id))))
   const fixed = fix && fix.status === 'claim' // a repair the solver itself calls unfinished is not checked or kept
   if (!fixed && HELD > 0) HELD--
@@ -2175,7 +2189,7 @@ Flaws: ${j(flaws)}${small ? `
 Smaller points the repair was given as well, to mend where it was quick and safe. None of them keeps the result back: return in points_left the numbers of those that are right and still there, and do not repeat them in remaining_flaws.
 ${small}` : ''}
 ${renderSubmission(fix, rd)}${elsewhereNote(pair.ledger)}
-${RECORDS(sc)}`,
+${RECORDS(sc)}${replyCheck(sc, rd)}`,
     at(opt('repair_check', `repair-check:${sc.id}`, 'Debunk', REPAIR_CHECK, tn, floor), seatFor(sc, 'check')))
   if (chk && !chk.core_still_holds) { log(`${sc.id}: the repair checker says the core claim no longer holds; one unappealed check does not eliminate a result the reviewers upheld: contested, original claim kept`); return { ...pair, final: 'contested', votes, appeal, caveats: caveats.concat(flaws, [`the repair checker found that the core claim may not hold${chk.note ? `: ${chk.note}` : ''}`]), repair: chk } }
   if (!chk || !chk.repaired) final = final === 'verified' ? 'flawed' : final
@@ -2235,13 +2249,15 @@ const unclear = r => ((r.ledger && r.ledger.boundary) || []).filter(b => b.kind 
 const claimOf = r => (r.repairedClaim || (r.best && r.best.solver && r.best.solver.claim) || (r.ledger && r.ledger.claim) || '')
 const summarize = r => `- ${r.scope.id} [${r.final}${r.supersededBy ? `, superseded by ${r.supersededBy}` : ''}] ${claimOf(r)}${r.final === 'blocked' || r.supersededBy ? ` (files: ${scopeDir(r.scope.id)}; split problems: ${cut(((r.ledger && r.ledger.boundary) || []).map(b => b.kind + ': ' + b.detail).join('; '), 300) || 'none recorded'})` : ''}`
 const claimPathOf = r => (r.claimPathOverride || (r.repairedClaim ? `${scopeDir(r.scope.id)}/debunk/repair/claim.md` : (r.best ? `${r.best.dir}/claim.md` : null)))
+const cameToNothing = r => ['failed', 'debunked', 'not_started', 'blocked'].includes(r.final)
+const caseAgainst = r => (['contested', 'debunked'].includes(r.final) ? (r.votes || []).filter(v => v.core_verdict !== 'core_holds').map(v => v.core_argument).filter(real) : [])
 // what is still open on a result: the last attack's findings (blocking ones in full, the rest counted) and review caveats
 function openItems(r) {
   const obs = Object.values((r.ledger && r.ledger.objections) || {}).filter(o => !o.resolved)
   const blk = r.final === 'verified' ? [] : obs.filter(blocking), other = obs.filter(o => !blk.includes(o) && o.severity !== 'minor'), rest = obs.length - blk.length - other.length
-  const against = r.final === 'contested' ? (r.votes || []).filter(v => v.core_verdict !== 'core_holds') : []
+  const against = caseAgainst(r)
   const parts = [r.broke ? `why it failed: crucible's own code broke on it (${r.broke}), which says nothing about the task; what its agents wrote so far is in its folder, unjudged` : '', diskNote(r), ...unclear(r).map(b => `FOR THE USER TO DECIDE (the request can be read in more than one way): ${cut(b.detail, 500)}`)].filter(Boolean)
-  if (against.length) parts.push(`why it is contested: ${against.map(v => cut(v.core_argument, 300)).join(' | ')}`)
+  if (against.length) parts.push(`why it ${r.final === 'debunked' ? 'was refuted' : 'is contested'}: ${against.map(x => cut(x, 300)).join(' | ')}`)
   if (blk.length) parts.push(`blocking findings still open: ${blk.map(o => `${o.id}: ${cut(o.issue, 160)} (check: ${cut(o.failing_check, 100)})`).join(' | ')}`)
   if (other.length) parts.push(`real, but not a reason to send it back: ${other.map(o => `${o.id}${o.class === 'out_of_part' ? ` (the cause is outside this part${real(o.owner) ? `, in ${o.owner}` : ''})` : ''}: ${cut(o.issue, 200)}`).join(' | ')}`)
   if (rest > 0 || (r.caveats || []).length) parts.push(`caveats: ${rest} minor finding(s) in the last critique${(r.caveats || []).length ? `; review caveats: ${(r.caveats || []).map(c => cut(c, 200)).join(' | ')}` : ''}`)
@@ -2492,7 +2508,7 @@ async function runUnits(units, plan, results, c) {
   // a finished result gave way to a unit that builds on it; where that one came to nothing, the result stands as it did
   for (const r of ALL) if (byId.has(r.supersededBy)) {
     const heir = ALL.find(y => y.scope.id === r.supersededBy)
-    if (heir && !['failed', 'debunked', 'not_started', 'blocked'].includes(heir.final)) continue
+    if (heir && !cameToNothing(heir)) continue
     log(`${tag}${r.supersededBy} did not come to a usable result: ${r.scope.id} stands as it was`); HEIR.delete(r.scope.id); delete r.supersededBy
   }
   return false
@@ -2542,10 +2558,11 @@ async function runLayer(k, plan, multi) {
   let synth, synthJob = null
   // a team stands for its parts; where it did not hold, they are shown beside it: they are then the firmest thing there is
   const shown = (k === 1 ? EST.concat(results) : results).flatMap(r => (isTeam(r.scope) && r.final !== 'verified' ? [r, ...partResults(r).filter(x => !x.supersededBy)] : [r]))
-  // (unless something of the plan was left out: then the user is told so, and that takes someone who writes it)
-  if (!multi && results.length === 1 && !EST.length && !WRAP && !neverStarted(topOf(plan)).length && !droppedNote() && !NOT_DONE) {
-    const r = results[0]
-    synth = { inline: true, headline: claimOf(r), answer: claimOf(r), contradictions: [], confidence: r.final === 'verified' ? 'high' : r.final === 'exhausted' ? 'medium' : 'low', human_review_items: [...unclear(r).map(b => `the request can be read in more than one way: ${b.detail}`), ...(r.final === 'verified' ? [] : [`scope ${r.scope.id} ended ${r.final}; read ${claimPathOf(r) || scopeDir(r.scope.id)}`])], report_path: reportPath }
+  // (unless something of the plan was left out, or a team's joined result came to nothing and its parts are what there is: that
+  // takes someone who writes it)
+  if (!multi && results.length === 1 && !EST.length && !(shown.length > 1 && cameToNothing(results[0])) && !WRAP && !neverStarted(topOf(plan)).length && !droppedNote() && !NOT_DONE) {
+    const r = results[0], says = cameToNothing(r) ? `not solved. What was claimed and did not hold, or could not be done (${r.final}): ${claimOf(r)}` : claimOf(r)
+    synth = { inline: true, headline: says, answer: says, contradictions: [], confidence: r.final === 'verified' ? 'high' : r.final === 'exhausted' ? 'medium' : 'low', human_review_items: [...unclear(r).map(b => `the request can be read in more than one way: ${b.detail}`), ...(r.final === 'verified' ? [] : [`scope ${r.scope.id} ended ${r.final}; read ${claimPathOf(r) || scopeDir(r.scope.id)}`])], report_path: reportPath }
     log('single scope: no synthesizer; the save step writes report.md from the result')
   } else {
     synthJob = () => call(`${COMMON}
@@ -2565,7 +2582,7 @@ files: ${claimPathOf(r) || scopeDir(r.scope.id)}${r.fanout && r.best ? `\nkept v
 ${renderAtlas(null, 'ATLAS of every trajectory')}
 
 Do:
-1. Read the claim.md files of verified / contested / flawed / unconverged scopes (and review files where useful). Check results against each other: contradictions, inconsistent assumptions, double counting. Where two scopes meet (one writes what the other reads: a record, a field, a path, a naming rule), open both sides and compare them; a mismatch there is a contradiction even if neither scope reported it.${plan.scopes.length > 1 ? ` Read ${RUN}/board/ if it exists: every request without a reply file is an open cross-scope item, and a note named to-top--*.md is a doubt about what the user wants: settle it against the request above or say in the answer how you read it.` : ''}
+1. Read the claim.md files and the artifacts of verified / contested / flawed / unconverged scopes (and review files where useful). ${OWN_RECORD} Check results against each other: contradictions, inconsistent assumptions, double counting. Where two scopes meet (one writes what the other reads: a record, a field, a path, a naming rule), open both sides and compare them; a mismatch there is a contradiction even if neither scope reported it.${plan.scopes.length > 1 ? ` Read ${RUN}/board/ if it exists: every request without a reply file is an open cross-scope item, and a note named to-top--*.md is a doubt about what the user wants: settle it against the request above or say in the answer how you read it.` : ''}
    A figure or result belongs to the version that produced it. Quote it from the kept version's files; if you use one from another attempt, say that it comes from an attempt that was not kept.${(plan.success_items || []).length ? '\n   Fill success_items: for each item, did the scope that owns it deliver it (met / partly / not_met / not_started), judged on that scope\'s status and files. The user is told plainly which items are not met.' : ''}
 2. Return in report the internal record for later review (saved as ${reportPath}; may use the status vocabulary): headline answer; the integrated deliverable; a per-scope table (status, difficulty, one-line claim, path); contradictions; what was ruled out and why (negative results matter); items needing human review; how to reproduce the key evidence.
 3. Return the user's reply as user_answer (saved as ${multi ? `${RUN}/layers/L${k}/answer.md` : `${RUN}/answer.md`}).
@@ -2607,7 +2624,7 @@ if (A.close) {
 
 ROLE: CLOSER. This run was stopped before it finished (the user chose to stop it to save their usage limits). Close it gracefully from what is already finished. Do not start new research or re-run the work: read and integrate.
 PROBLEM: ${A.problem}
-Read ${ck} first: plan_file (the path of the plan the stopped session ran: read that file for what each scope was to establish and what it took as established) and, for every scope, its stage (not_started / contract_only / in_rounds / in_review / reviewed), rounds, best claim file, the last attack's open findings (blocking or not), review results and contract path. Then read the best claim files it points to (and the last critique where a finding matters).
+Read ${ck} first: plan_file (the path of the plan the stopped session ran: read that file for what each scope was to establish and what it took as established) and, for every scope, its stage (not_started / contract_only / in_rounds / in_review / reviewed), rounds, best claim file, the last attack's open findings (blocking or not), review results and contract path. Then read the best claim files it points to (and the last critique where a finding matters). ${OWN_RECORD}
 Weigh each scope by how far it got: reviewed results with no core refutation are the firmest; a result whose last attack had no blocking findings is solid but less checked; a result with blocking findings still open is a best attempt only, caveated with those findings; scopes that never started are open.
 A scope with a parent is part of a team: when the team itself has no reviewed result yet, its finished parts are what there is.
 1. Return in report the internal record (saved as ${RUN}/report.md; may use the status vocabulary): what each scope established, how far it got, contradictions, what is open.
@@ -2737,7 +2754,7 @@ Layer reports:
 ${layerReports()}
 All results:
 ${inOrder().filter(shownAtEnd).map(r => `- L${r.layer} ${r.scope.id}${parentOf(r.scope) ? ` (part of ${parentOf(r.scope)})` : ''} [${r.final}${r.supersededBy ? `, superseded by ${r.supersededBy}: report that one, not this` : ''}] ${cut(claimOf(r), 500)} (files: ${claimPathOf(r) || scopeDir(r.scope.id)})${openItems(r) ? `\n  ${cut(openItems(r), 900)}` : ''}`).join('\n')}
-Status legend: verified = survived its checker and the review; contested, flawed, unreviewed, unconverged = a best attempt with open points; exhausted = a rigorous dead end; not_started = never worked; blocked, debunked, failed = not usable.
+Status legend: verified = survived its checker and the review; contested, flawed, unreviewed, unconverged = a best attempt with open points; exhausted = a rigorous dead end; not_started = never worked; blocked, debunked, failed = not usable. ${OWN_RECORD}
 Return in report the internal record (saved as ${RUN}/report.md; may use the status vocabulary): headline answer; the integrated deliverable; what each layer established and why the next was needed; a per-scope table (layer, status, difficulty, one-line claim, path); contradictions; what was ruled out; items needing human review. Then return the user's reply as user_answer (saved as ${RUN}/answer.md). ${RETURN_NOTE} Never present contested, flawed, unreviewed or unconverged results as settled.${failedNote()}${droppedNote()}${stageNote()}
 ${handoffText([...UNITS.values()], ALL)}
 ${ANSWER_RULES}`,
@@ -2777,7 +2794,7 @@ THE RECORD: each part with the status it ended in, its claim and its files. Only
 ${inOrder().filter(shownAtEnd).map(r => `- ${r.scope.id}: ${r.scope.title}${parentOf(r.scope) ? ` (part of ${parentOf(r.scope)})` : ''} [${r.final}${r.supersededBy ? `, superseded by ${r.supersededBy}` : ''}] ${cut(claimOf(r), 500)} (files: ${claimPathOf(r) || scopeDir(r.scope.id)})${openItems(r) ? ' ' + cut(openItems(r), 700) : ''}`).join('\n')}
 
 Look for, opening the files where a statement matters:
-- overstated: a statement firmer than its record. A result that is not verified presented as settled, a caveat or an open point left out, a figure that is not in the files of the version that was kept.
+- overstated: a statement firmer than its record. A result that is not verified presented as settled, a caveat or an open point left out, a figure that is not in the files of the version that was kept, or something presented as settled that stands only in a part's claim.md: that is its maker's own record, closed to everyone who checked the part.
 - unanswered: something the user asked for, in their words above, that the reply neither delivers nor says is open.
 - lost: a finding of a part that changes what the user should conclude or do, and is not in the reply.
 - wrong: a statement that contradicts the files it rests on, or the reply contradicting itself.
@@ -2818,6 +2835,9 @@ ${ANSWER_RULES}`,
 const [reflection] = await reflecting
 const scopesAll = [...UNITS.values()]   // every unit of every tier and layer, without those dropped before they started
 const usedPct = METER.spent === null ? METER.exp : Math.max(METER.spent, METER.exp * METER.factor)   // measured when the office mod is loaded, else expected
+// Without a synthesizer the front desk works from these texts itself, and one that was cut off sent it searching the logs for the
+// rest (live on 2026-12-25). In a larger run they are a list to look things up in.
+const room = n => (synthesis.inline ? n * 6 : n)
 return {
   runDir: RUN,
   engineVersion: ENGINE_VERSION,
@@ -2862,8 +2882,9 @@ return {
     // everything still open, in full, for the generated part of the handoff (crucible_run.py save)
     critical: CRIT_ON ? isCrit(r.scope) : null,
     kept: r.best ? keptOf(r) : null,
-    open: Object.values((r.ledger && r.ledger.objections) || {}).filter(o => !o.resolved).map(o => ({ id: o.id, severity: o.severity, class: o.class || null, blocking: r.final !== 'verified' && blocking(o), issue: cut(o.issue, 600), check: cut(o.failing_check, 300), where: cut(o.where, 160) })),
-    caveats: (r.caveats || []).map(c => cut(c, 400)),
+    open: Object.values((r.ledger && r.ledger.objections) || {}).filter(o => !o.resolved).map(o => ({ id: o.id, severity: o.severity, class: o.class || null, blocking: r.final !== 'verified' && blocking(o), issue: cut(o.issue, room(600)), check: cut(o.failing_check, 300), where: cut(o.where, 160) })),
+    caveats: (r.caveats || []).map(c => cut(c, room(400))),
+    against: caseAgainst(r).map(c => cut(c, room(400))),   // why reviewers hold that it is wrong, or could not tell
     repairLeft: r.repair ? { repaired: !!r.repair.repaired, material: (r.repair.remaining_material || []).map(c => cut(c, 400)), all: reals(r.repair.remaining_flaws).map(c => cut(c, 400)), points: r.repair.points || null } : null,   // points: [small points the repair was given, still there]
     claim: claimOf(r).slice(0, 800),
     claimPath: claimPathOf(r),

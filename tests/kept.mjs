@@ -196,4 +196,26 @@ export async function nothingLost(engine, check) {
     check('stages: the last synthesizer gets the whole report with its line breaks, the open points and what was superseded', /LIMIT AT THE END/.test(f) && f.includes('REPORT\n| a | b |') && /fails on Sundays/.test(f) && /THE REFUTATION/.test(f) && /a \[verified, superseded by a2/.test(f))
     const single = await go(planOf([unit('a'), unit('b')], { horizon: 'multi_layer' }), [stop, synth, [/^completeness/, met]])
     check('stages: a run that ended well after one stage is not synthesised twice', !single.calls.includes('final-synthesizer') && single.res.synthesis.user_answer.startsWith('LAYER ANSWER'), single.calls.slice(-4).join(' ')) }
+
+  // ── what the user reads of a run with one part (failed on the engine as it was on 24 December) ──
+  { const S = { complexity_tier: 'S' }, at = (x, l, d) => (x.prompts[l] || '').includes(`/tmp/run/scopes/${d}/artifacts/answer.md`)
+    const flaw = [/^debunk:a:1/, () => ({ ...reviewed, material_flaws: ['THE PRICE IS OLD'] })], mended = [/^repair-check:/, () => ({ repaired: true, core_still_holds: true, remaining_flaws: [], remaining_material: [], note: '' })]
+    const one = await go(planOf([unit('a', { difficulty: 'moderate' })], S), [flaw, mended])
+    check('one part: whoever makes it or mends it writes the reply to the user', at(one, 'solver:a:r1', 'a/round-01') && at(one, 'repair:a', 'a/debunk/repair') && ['solver:a:r1', 'repair:a'].every(l => /write as one expert answering them directly/.test(one.prompts[l])))
+    check('one part: everyone who checks it reads that reply, in the version they check', at(one, 'critic:a:r1', 'a/round-01') && at(one, 'debunk:a:1', 'a/round-01') && at(one, 'debunk:a:2', 'a/round-01') && at(one, 'repair-check:a', 'a/debunk/repair') && ['critic:a:r1', 'debunk:a:2', 'repair-check:a'].every(l => /THE REPLY TO THE USER is part of the submission/.test(one.prompts[l])))
+    check('one part: its contract rests on nothing that is closed to whoever checks', /no test may rest on them/.test(one.prompts['contract:a']) && /The reply to the user will be artifacts\/answer\.md/.test(one.prompts['contract:a']))
+    const two = await go(planOf([unit('a', { difficulty: 'moderate' }), unit('b')]), [flaw, mended, [/^completeness/, met]])
+    check('several parts: none of them writes to the user', !Object.values(two.prompts).some(p => /artifacts\/answer\.md/.test(p)))
+    check('several parts: what others need is no mere passage in a record nobody checks, and whoever writes the answer or checks it knows that record for what it is', ['solver:a:r1', 'solver:b:r1'].every(l => /never only a passage in claim\.md/.test(two.prompts[l])) && ['synthesizer', 'answer-check'].every(l => /maker's own record, closed to everyone who checked/.test(two.prompts[l])))
+    const parts = [unit('t', { team: true, difficulty: 'moderate', why: 'w' }), unit('p1', { parent: 't' }), unit('p2', { parent: 't' })]
+    const team = await go(planOf(parts, S))
+    check('one team: its joiner writes the reply, not its parts', at(team, 'join:t:r1', 't/round-01') && at(team, 'critic:t:r1', 't/round-01') && !/answer\.md/.test(team.prompts['solver:p1:r1'] + team.prompts['critic:p1:r1']) && /maker's own record/.test(team.prompts['join:t:r1']))
+    const lost = await go(planOf(parts, S), [[/^critic:t:/, () => fatal(obj('F1'))], [/^solver:p1:/, () => claim('P1 FOUND THE LEAK')]])
+    check('one team whose joined result came to nothing: its finished parts still reach an answer', of(lost, 't').final === 'failed' && !lost.res.synthesis.inline && /### p1: [^\n]*\[verified\][^\n]*\nclaim: P1 FOUND THE LEAK/.test(lost.prompts.synthesizer || ''), `${of(lost, 't').final} ${lost.calls.slice(-3)}`)
+    const [no, stands] = refuted('IT FAILS FOR TWO NUMBERS'), hard = planOf([unit('a', { difficulty: 'hard' })], S), yes = { per_refutation: [{ n: 1, verdict: 'AGREE', basis: 'b' }], refutation_stands: true, reasoning: 'r' }
+    const split = of(await go(hard, [[/^debunk:a:2/, () => no]]), 'a'), gone = await go(hard, [[/^debunk:a/, () => no], [/^appeal/, () => yes]]), g = of(gone, 'a')
+    check('one part: why a reviewer holds that it is wrong is in the result, whichever way it ended', split.final === 'contested' && (split.against || []).join() === 'IT FAILS FOR TWO NUMBERS' && g.final === 'debunked' && (g.against || []).length === 3, `${split.final} ${split.against} ${g.final} ${g.against}`)
+    check('one part: a claim that was refuted is not the headline', /^not solved\b/.test(gone.res.synthesis.headline))
+    const long = `${'a long point '.repeat(120)}AND ITS END`, cutOff = async plan => of(await go(plan, [[/^debunk:a:1/, () => ({ ...reviewed, fixable_flaws: [long] })], [/^completeness/, met]]), 'a').caveats[0]
+    check('one part: the front desk, which has no synthesizer before it, gets every open point whole', (await cutOff(planOf([unit('a')], S))).endsWith('AND ITS END') && (await cutOff(planOf([unit('a', { team: true, difficulty: 'moderate', why: 'w' }), unit('p1', { parent: 'a' }), unit('p2', { parent: 'a' })], S))).endsWith('AND ITS END') && (await cutOff(planOf([unit('a'), unit('b')]))).length < 450) }
 }

@@ -317,6 +317,23 @@ def open_items_appendix(run_dir: Path, result: dict) -> str:
     return "\n\n---\n\n## Complete list of open items (generated from the run's records)\n\nThe text above is the judgment; this list is the full record behind it.\n\n" + "\n".join(lines) + "\n"
 
 
+def the_one(result: dict) -> dict:
+    """The result a run without a synthesizer hands over: its one part, or its one team and not a part of it (those finished
+    before their team, so they come first in the list)."""
+    rs = result.get("results") or []
+    return next((r for r in rs if not r.get("parent")), rs[0] if rs else {})
+
+
+def own_reply(result: dict):
+    """The reply of a run with a single part. No synthesizer follows there: whoever made the part wrote it, among the artifacts
+    of the version that was kept, and those who checked the part checked it. None where nothing holds, or none was written."""
+    r = the_one(result)
+    if not (result.get("synthesis") or {}).get("inline") or r.get("final") in NOTHING_HOLDS or not r.get("claimPath"):
+        return None
+    f = Path(r["claimPath"]).parent / "artifacts" / "answer.md"
+    return f.read_text(errors="replace") if f.is_file() else None
+
+
 def write_outputs(run_dir: Path, result: dict) -> list:
     """v4.3+: the synthesizer and closer return report, user_answer and handoff (the harness refuses subagent writes
     of these files); write them here. Earlier sessions' versions are kept next to them under a dated name."""
@@ -328,7 +345,7 @@ def write_outputs(run_dir: Path, result: dict) -> list:
             handoff = str(handoff).strip() + open_items_appendix(run_dir, result)
         except Exception as e:  # bookkeeping must never block giving the user their answer
             print(f"the generated list of open items was not appended: {e}")
-    outs = [(run_dir / "report.md", syn.get("report")), (run_dir / "answer.md", syn.get("user_answer")), (run_dir / "crucible-handoff.md", handoff)]
+    outs = [(run_dir / "report.md", syn.get("report")), (run_dir / "answer.md", syn.get("user_answer") or own_reply(result)), (run_dir / "crucible-handoff.md", handoff)]
     if len(result.get("layers") or []) > 1:
         outs += [(run_dir / "layers" / f"L{lay['layer']}" / "report.md", lay.get("reportText")) for lay in result["layers"]]
     if _v43(result):  # layer reports an earlier session left that this one does not rewrite
@@ -376,7 +393,7 @@ def write_inline_report(run_dir: Path, result: dict):
         return None
     note = ("_Single-scope run: no synthesizer agent; written from the run result._" if syn.get("inline")
             else "_Fallback: the synthesizer did not write report.md; this summary is built from the run result. There is no integrated answer: read the claim files of every part before relying on any of it._")
-    head = (syn.get("headline") or result["results"][0].get("claim", "")) if syn.get("inline") else (syn.get("headline") or "(no integrated answer: the synthesizer failed)")
+    head = (syn.get("headline") or the_one(result).get("claim", "")) if syn.get("inline") else (syn.get("headline") or "(no integrated answer: the synthesizer failed)")
     lines = ["# crucible report", "", note, "",
              f"**Answer:** {head}", "",
              f"Confidence: {syn.get('confidence', '-')}", "",
@@ -1500,19 +1517,34 @@ def save(output_file: Path, run_dir: Path, transcript_arg=None, run_id_arg=None,
             print(f"paid data calls in this run: {pc.get('calls', 0)}, ${pc.get('cost_usd', 0):.4f}, {pc.get('failed', 0)} failed")
     for q in result.get("askUser") or []:
         print("ask: " + " ".join(str(q).split()))
-    ans, syn, r0 = run_dir / "answer.md", result.get("synthesis") or {}, (result.get("results") or [{}])[0]
+    ans, syn, r0 = run_dir / "answer.md", result.get("synthesis") or {}, the_one(result)
+    left = _left_open(r0) if syn.get("inline") else []      # no synthesizer went through what is open: the front desk does
+    if syn.get("inline") and r0.get("final") in NOT_SETTLED:
+        print(f"not settled: {NOT_SETTLED[r0['final']]}")
+    for x in left:
+        print(f"left open: {x}")
+    heed = " and heed the lines `left open`" if left else ""
     if ans.exists():
-        print(f"next: read {ans} and give it to the user (SKILL.md section 4)")
-    elif syn.get("inline") and r0.get("claimPath") and Path(r0["claimPath"]).exists():
-        left = _left_open(r0)
-        for x in left:
-            print(f"left open: {x}")
-        print(f"next: no answer.md, this run had a single part: write the answer from its claim file {r0['claimPath']}" + (" and heed the lines `left open`" if left else "") + " (SKILL.md section 4)")
-    elif syn.get("inline"):  # the part failed before any round, or its claim file was never written (engine :817)
-        print(f"next: no answer.md, and the single part (ended {r0.get('final')}) left no claim file: it was not solved; answer from {run_dir / 'report.md'} and {r0.get('dir')} (SKILL.md section 4)")
+        print(f"next: read {ans} and give it to the user{heed} (SKILL.md section 4)")
+    elif syn.get("inline") and r0.get("final") not in NOTHING_HOLDS and r0.get("claimPath") and Path(r0["claimPath"]).exists():
+        print(f"next: no answer.md, this run had a single part: write the answer from its claim file {r0['claimPath']}{heed} (SKILL.md section 4). Nobody but its author has read that file: what you take from it must stand in the artifacts beside it too")
+    elif syn.get("inline"):     # nothing holds, or the part failed before it had written anything
+        print(f"next: there is no result that holds. Say first that it was not solved, then what was learned: from the lines above, {run_dir / 'report.md'} and {r0.get('dir')} (SKILL.md section 4)")
     else:  # the synthesizer or closer failed or returned nothing
         print(f"next: this session returned no answer (answer.md was not written): say so first, then answer from {run_dir / ('report.md' if result.get('results') else 'checkpoint.json')} and the claim files it lists (SKILL.md section 4)")
     return 0
+
+
+# How a result ended, for whoever writes the answer of a run with a single part. (The synthesizer of a larger one has the same key.)
+NOT_SETTLED = {"contested": "those who reviewed it did not agree that it holds, and that was not resolved",
+               "flawed": "it holds at the core, but a flaw that matters is still in it",
+               "unreviewed": "one agent checked it; the review by others did not take place",
+               "unconverged": "findings that matter were still open when the work stopped: a best attempt, not a result",
+               "exhausted": "every credible way was tried and failed: a dead end, with its evidence",
+               "debunked": "it was refuted, and a second look confirmed the refutation",
+               "failed": "it did not hold when it was checked, or nobody could finish it",
+               "blocked": "it could not be done as it was asked or divided"}
+NOTHING_HOLDS = ("debunked", "failed", "blocked")
 
 
 def _left_open(r: dict) -> list:
@@ -1520,7 +1552,7 @@ def _left_open(r: dict) -> list:
     is given it; a run with a single part has none."""
     line = lambda t: re.sub(r"\s+", " ", str(t)).strip()
     found = [line(o.get("issue")) + (f" [{line(o['where'])}]" if o.get("where") else "") for o in r.get("open") or [] if o.get("issue")]
-    return [*found, *[line(c) for c in r.get("caveats") or [] if line(c)]]
+    return [*[f"a reviewer's case against it: {line(a)}" for a in r.get("against") or [] if line(a)], *found, *[line(c) for c in r.get("caveats") or [] if line(c)]]
 
 
 def _week_use(run_dir: Path, result: dict, metrics: dict):

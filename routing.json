@@ -151,7 +151,7 @@
   },
   "economy": {
    "profile": "economy",
-   "about": "Lowest draw on the allowance: Haiku solves trivial and easy parts, Sonnet checks them. Not yet tried on a real run; Haiku at high effort passed every calibration probe but was slower than Sonnet at medium.",
+   "about": "Lowest draw on the allowance: Haiku makes trivial and easy parts, but none that puts the results of others together; Sonnet checks them. In one small live run (24 Dec 2026) Haiku's first version held on 4 of 6 parts, and the makers drew 9% of the run against 52% for checks and reviews, so it saves less than it sounds.",
    "rank": {
     "haiku": 1,
     "sonnet": 2,

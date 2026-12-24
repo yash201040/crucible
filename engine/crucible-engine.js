@@ -1382,7 +1382,7 @@ function mergeCritics(a, b) {
 // The strategies of the further attempts on a scope that did not converge (the first runs alone, see runPair). Each attempt is a fresh solver with a
 // fresh attacker; they differ so that they do not fail the same way (identical retries mostly repeat the failure).
 const STRATEGIES = [
-  { id: 'repair', text: o => `THIS IS A FURTHER ATTEMPT at a scope that did not converge in its first rounds; it runs alone, and other attempts start only if it does not settle the scope. Yours: REPAIR. The best earlier submission is in ${o.incDir || 'the earlier round folders'}. Settle exactly the findings listed below with the smallest change that makes each failing check pass; if the earlier work was unfinished, finish it. Do not rework parts that no finding touches: every rewrite is new ground to get wrong. If you are not confident a fix is right, answer that finding "unresolved" with the reason rather than forcing a change.` },
+  { id: 'repair', text: o => `THIS IS A FURTHER ATTEMPT at a scope that did not converge in its first rounds; it runs alone, and other attempts start only if it does not settle the scope. Yours: REPAIR. The best earlier submission is in ${o.incDir || 'the earlier round folders'}. Settle exactly the findings listed below with the smallest change that makes each failing check pass, first those that block acceptance; settle one that does not block only where the fix is small and certain. If the earlier work was unfinished, finish it. Do not rework parts that no finding touches: every rewrite is new ground to get wrong. If you are not confident a fix is right, answer that finding "unresolved" with the reason rather than forcing a change.` },
   { id: 'fresh', text: o => `THIS IS ONE OF SEVERAL ATTEMPTS that run side by side at a scope that did not converge (patching the earlier submission did not settle it, or was ruled out). The first of them to survive its checker is taken. Yours: FRESH START. An earlier attempt${o.incDir ? ` (${o.incDir})` : ''} did not get there; do not patch it and do not follow its method. Take a different avenue from those listed as tried, build the result from scratch and verify it independently.` },
   { id: 'check-first', text: o => `THIS IS ONE OF SEVERAL ATTEMPTS that run side by side at a scope that did not converge (patching the earlier submission did not settle it, or was ruled out). The first of them to survive its checker is taken. Yours: CHECK FIRST. Before solving anything, turn every acceptance test, every negative test and every known failure listed below into a runnable check under your artifacts folder (checks/). Run them against the earlier attempt${o.incDir ? ` (${o.incDir})` : ''} to see exactly what fails and why. Then build the result step by step, re-running the checks, until every one passes.` },
   { id: 'fresh-2', text: o => `THIS IS ONE OF SEVERAL ATTEMPTS that run side by side at a scope that did not converge (patching the earlier submission did not settle it, or was ruled out). The first of them to survive its checker is taken. Yours: SECOND FRESH START. Another attempt is already starting over from the most obvious alternative avenue; take the next most promising one that nobody has tried, build the result from scratch and verify it independently.` },
@@ -1395,8 +1395,9 @@ const STRATEGIES = [
 async function attempt(scope, X, L, o) {
   const { tn, brief, contractText, contract } = X
   const sTn = o.solverTn || tn
-  // what a joiner put together is not handed to a weaker model for its corrections (X.joined: the joiner's route)
-  let solverRoute = atLeast(eff('solver', sTn), X.joined), last = o.last
+  // what a joiner put together is not handed to a weaker model for its corrections (X.joined: the joiner's route), and a
+  // part that builds on two or more others is made by no weaker model than a moderate part: things get lost in the merging
+  let solverRoute = atLeast(atLeast(eff('solver', sTn), X.joined), (scope.depends_on || []).length > 1 ? eff('solver', 'moderate') : null), last = o.last
   // aFirst..aLast: the rounds of the whole attempt, when a caller drives it one round at a time (o.first === o.last) and hands back o.carry
   const aFirst = o.aFirst || o.first, aLast = o.aLast || o.last, cy = o.carry || {}
   const nRounds = aLast - aFirst + 1
@@ -1692,7 +1693,7 @@ Judge against the contract as written, not a stricter standard and not a looser 
     const mk = st => {
       const Lb = newLedger(scope.id)
       Lb.avenues = L.avenues.map(a => ({ ...a })); Lb.untried = L.untried.slice(); Lb.untriedFrom = L.untriedFrom
-      if (st.id === 'repair') { for (const x of known) Lb.objections[x.id] = { ...x, resolved: false }; Lb.claim = L.claim }
+      if (st.id === 'repair') { for (const x of (best ? best.objections : []).filter(x => !x.resolved)) Lb.objections[x.id] = { ...x, resolved: false }; Lb.claim = L.claim }
       return { st, slot: STRATEGIES.indexOf(st), L: Lb, out: null }
     }
     // Round numbers keep each strategy's own slot (base + slot * BD + j), so labels and round folders do not depend on

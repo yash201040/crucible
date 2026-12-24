@@ -1,6 +1,7 @@
 // What the user is told before a run holds while it runs: the price of the stages to come, the ceiling they typed, the end
 // of the week they gave it, how long it takes. And a part that is not to know what they guess does not learn it.
 // Called from run.mjs; no model is called. Every check here failed on the engine as it was before the third review.
+import fs from 'fs'
 import { run } from './mock.mjs'
 import { unit, planOf } from './organisation.mjs'
 
@@ -39,6 +40,19 @@ export async function promises(engine, check) {
     const wrong = { ...holds, verdict: 'major_issues', objections: [{ id: 'o1', severity: 'major', blocks_acceptance: true, status: 'confirmed', where: 'w', class: 'behaviour', issue: 'wrong', evidence: 'e', failing_check: 'f' }] }
     const m = (await go(plan, [[/^critic:[nb]:r1$/, () => wrong]])).models
     check('models: a joined result is corrected, and checked, by no weaker model than the joiner\'s; a plain part keeps its own', m['join:n:r1'] === 'opus' && m['solver:n:r2'] === 'opus' && m['critic:n:r2'] === 'opus' && m['solver:b:r1'] === 'sonnet' && m['solver:b:r2'] === 'sonnet', ['join:n:r1', 'solver:n:r2', 'critic:n:r2', 'solver:b:r1', 'solver:b:r2'].map(l => `${l} ${m[l]}`).join(', ')) }
+
+  // ── the attempt that repairs knows everything that was found, as any later round does (live on 2026-12-24: it was shown only what blocked) ──
+  { const both = { ...holds, verdict: 'major_issues', objections: [{ id: 'o1', severity: 'major', blocks_acceptance: true, status: 'confirmed', where: 'w', class: 'behaviour', issue: 'the total is wrong', evidence: 'e', failing_check: 'f' },
+      { id: 'o2', severity: 'major', blocks_acceptance: false, status: 'confirmed', where: 'w', class: 'behaviour', issue: 'the unit of the second table is missing', evidence: 'e', failing_check: 'f' }] }
+    const x = await go(planOf([unit('b', { difficulty: 'moderate' }), unit('c')]), [[/^critic:b:r[12]$/, () => both], [/^referee:b/, () => ({ rulings: [{ id: 'o1', ruling: 'upheld', check_executed: true, reason: 'r' }], repairable: true })]])
+    const p = x.prompts['solver:b:r3'] || ''
+    check('repair: the attempt that repairs is shown every finding that stands, and which of them decide', /Yours: REPAIR/.test(p) && /o1 \(priority P1/.test(p) && /o2 \(priority P2, does not block acceptance\)[^\n]*\n[^\n]*the unit of the second table is missing/.test(p) && /only where the fix is small and certain/.test(p), (/FINDINGS about[\s\S]{0,600}/.exec(p) || [x.calls.join(' ')])[0]) }
+
+  // ── a part that puts others' results together is not made by the smallest model (live on 2026-12-24: three rounds on the user's file) ──
+  { const { economy, balanced } = JSON.parse(fs.readFileSync(new URL('../routing.json', import.meta.url), 'utf8')).profiles
+    const plan = planOf([unit('a'), unit('b'), unit('one', { depends_on: ['a'] }), unit('file', { depends_on: ['a', 'b'], writes: ['/repo/plan.md'] })])
+    const m = (await go(plan, [], 'standard', { routing: economy })).models, n = (await go(plan, [], 'standard', { routing: balanced })).models
+    check('models: whoever puts the results of other parts together is no weaker than the maker of a moderate part', m['solver:a:r1'] === 'haiku' && m['solver:one:r1'] === 'haiku' && m['solver:file:r1'] === 'sonnet' && n['solver:file:r1'] === 'sonnet' && n['solver:a:r1'] === 'sonnet', JSON.stringify([m['solver:a:r1'], m['solver:one:r1'], m['solver:file:r1'], n['solver:file:r1']])) }
 
   // ── work in stages: the price names what is still to be planned ──
   { const one = planOf([unit('look', { shape: 'find', difficulty: 'moderate', why: 'w' }), unit('try')], { horizon: 'multi_layer' })

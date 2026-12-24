@@ -77,6 +77,8 @@ export async function seedRun(engine, seed) {
     const c = cardOf(p)
     if (!c) { bad.push(`${l}: no seat card`); continue }
     const done = new Set(), text = p.slice(0, p.lastIndexOf('\nCRUCIBLE-SEAT'))
+    // whoever checks a finished result is told that its maker's records are closed, or tries them first and is refused
+    if (/^(L\d+:)?(critic2?|debunk|referee|appeal|repair-check):/.test(l) && !/not read[^\n]{0,60}claim\.md|claim\.md[^\n]{0,160}closed to you/i.test(text)) bad.push(`${l}: is not told that claim.md is closed to it`)
     for (const m of text.matchAll(/\/tmp\/run\/[^\s"'`),;\]]+/g)) {
       const at = m[0].replace(/[.:]+$/, ''), told = /\b(?:write|save|put|record|keep notes in)\b[^.]*$/i.test(text.slice(Math.max(0, m.index - 90), m.index))
       if (done.has(at + told)) continue

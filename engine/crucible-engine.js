@@ -1341,6 +1341,8 @@ const seatFor = (sc, kind, plan, closed = []) => ({ unit: sc.id, kind,
   closed: [...new Set([...apartOf(sc).flatMap(id => [id, ...partsUnder(id)]).flatMap(id => [`${scopeDir(id)}/`, `${scopeDir(id)}.*`]), ...apartOf(sc).flatMap(id => teamsOver(sc, id)).map(id => `${scopeDir(id)}/`)]), ...(kind === 'check' ? [`${scopeDir(sc.id)}/*claim.md`, `${scopeDir(sc.id)}/*worklog.md`] : []), ...closed],
   ...(kind !== 'make' ? { writes: [] } : Array.isArray(sc.writes) ? { writes: writesOf(sc) } : {}),
   reach: kind === 'seat' || !plan ? [] : [...besides(plan, sc).map(x => x.id), ...(sc.talks_to || []).map(x => x.with), ...lineOf(sc).map(x => x.id), 'top'].filter((x, i, a) => a.indexOf(x) === i) })
+// The wall in words, for the checkers of a finished result: without it each of them tries the maker's claim.md first (seen live).
+const RECORDS = sc => `claim.md and worklog.md in ${scopeDir(sc.id)}/ are the maker's own records and closed to you. What you judge is printed here, and its artifacts are open to you.`
 // Who owns what, from the plan: the same text on a run and on its resume.
 function planMap(plan, sc) {
   const others = besides(plan, sc), line = lineOf(sc)
@@ -1652,6 +1654,7 @@ ${brief}
 ${contractText}
 
 ${X.inside ? `${X.inside.checker}\n\n` : ''}${renderSubmission(best.solver, best.dir)}
+${RECORDS(scope)}
 The submitter's answers to earlier findings: ${j(best.solver.objection_responses || [])}
 
 OPEN BLOCKING FINDINGS:
@@ -2055,7 +2058,7 @@ Attack the CORE claim through your lens, running checks yourself against untouch
 ROLE: APPEAL REVIEWER. Reviewers refuted the core claim below. Before it is eliminated, check each refutation against the original sources and artifacts. Refutations can themselves be wrong (mis-extracted formulas, misread statements, a bug in the reviewer's own check).
 Pinned statement: ${sc.statement}
 CLAIM: ${b.solver.claim}
-Files: ${b.dir}/artifacts/, reviews in ${dd}/.
+Files: ${b.dir}/artifacts/, reviews in ${dd}/. ${RECORDS(sc)}
 ${renderAtlas(sc.id, '', ATLAS_FOR.get(sc.id))}
 REFUTATIONS:
 ${refuted.map((v, i) => `${i + 1}. ${v.core_argument}`).join('\n')}
@@ -2103,7 +2106,8 @@ A repaired claim that says less than that one, or says it more weakly, is a mate
 
 List in remaining_flaws every flaw still present: those below that are not fixed, and any the repair introduced. Copy into remaining_material only those that would change what the user should conclude or do; the others are kept as caveats. repaired is true when every flaw below that matters in that sense is fixed.
 Flaws: ${j(flaws)}
-${renderSubmission(fix, rd)}`,
+${renderSubmission(fix, rd)}
+${RECORDS(sc)}`,
     at(opt('repair_check', `repair-check:${sc.id}`, 'Debunk', REPAIR_CHECK, tn, floor), seatFor(sc, 'check')))
   if (chk && !chk.core_still_holds) { log(`${sc.id}: the repair checker says the core claim no longer holds; one unappealed check does not eliminate a result the reviewers upheld: contested, original claim kept`); return { ...pair, final: 'contested', votes, appeal, caveats: caveats.concat(flaws, [`the repair checker found that the core claim may not hold${chk.note ? `: ${chk.note}` : ''}`]), repair: chk } }
   if (!chk || !chk.repaired) final = final === 'verified' ? 'flawed' : final

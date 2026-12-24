@@ -246,7 +246,9 @@ export async function refusal(e, card, cwd, home0, exists) {
       // a git command that changes the working tree as a whole: fine in a copy of one's own, else it changes every other part's files
       let copy = isTemp(path, cwd) && !under(path, run)
       if (under(path, run)) for (let d = path; !copy && d !== run; d = d.slice(0, d.lastIndexOf('/'))) copy = own || await exists(`${d}/.git`)
-      const tree = under(path, run) && !copy ? clean(cwd) : path
+      let tree = under(path, run) && !copy ? clean(cwd) : path
+      // from whatever folder of a project it is run, such a command changes all of it; only clean stays below where it runs
+      if (!copy && how !== 'clean') for (let d = tree; d; d = d.slice(0, d.lastIndexOf('/'))) if (await exists(`${d}/.git`)) { tree = d; break }
       if (!copy && foreign(tree, how, card, cwd, home0)) return `git ${how} changes the whole working tree at ${tree}, which other agents of this run read or change. Work in a copy of your own: git clone -q --shared ${tree} ${card.run}/scopes/${card.unit}/tree`
     }
     return ''

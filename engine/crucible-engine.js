@@ -735,6 +735,7 @@ const REPAIR_CHECK = S({
   core_still_holds: { type: 'boolean' },
   remaining_flaws: strs('every flaw still present: those given to you that are not fixed, and any the repair introduced'),
   remaining_material: strs('the subset of remaining_flaws that would change what the user should conclude or do; empty if none (the rest are kept as caveats)'),
+  points_left: { type: 'array', items: { type: 'integer' }, description: 'only when smaller points were listed: the numbers of those that are right and still there; empty when none is' },
   note: str(),
 }, ['repaired', 'core_still_holds', 'remaining_flaws', 'note'])
 const GAPS = S({
@@ -1052,9 +1053,19 @@ function writeOrder(scopes, running = new Set()) {
   }
   return notes
 }
-const filesText = sc => !Array.isArray(sc.writes) ? '' : writesOf(sc).length
-  ? `\nFiles this scope may change outside the run directory (registered; no other scope changes them while this one runs): ${reals(sc.writes).join('; ')}. Its solver changes nothing else outside the run directory: a change needed elsewhere is a request to the scope that registered that path (see the plan map) or a boundary issue, never an edit. Others work in the same folder: run nothing that rewrites more than these paths (switching branches, stash, reset --hard, clean, a formatter or generator over the whole project), and commit only if the scope says so, and then only these paths. The registered paths hold what earlier rounds and attempts at this scope left in them.`
-  : `\nThis scope changes nothing outside the run directory (it registered no paths): everything it produces stays under its own round folders. If the work turns out to need a change to a file elsewhere, that is a boundary issue to report, not an edit to make.`
+// Units that may be changing files of the same project while this one works: beside it, or beside a team it is in, with paths
+// of their own and in no order to it. Named by a planner on 2026-12-24: four repairs side by side in one working tree, and
+// each runs the whole suite over the half-finished work of the others. Taken from the plan as the unit is shown it, once, when
+// it starts, so that a resume writes the same text.
+function nearOf(sc, plan) {
+  const xs = new Map(plan.scopes.filter(x => parentOf(x) === parentOf(sc)).map(x => [x.id, x]))
+  const waits = (a, b, seen = new Set()) => a === b || (!seen.has(a) && (seen.add(a), [...((xs.get(a) || {}).depends_on || []), ...((xs.get(a) || {}).after || [])].some(d => xs.has(d) && waits(d, b, seen))))
+  return [...new Set([...(plan.near || []), ...[...xs.values()].filter(x => x.id !== sc.id && writesOf(x).length && !waits(sc.id, x.id) && !waits(x.id, sc.id)).map(x => x.id)])]
+}
+const nearText = (sc, near) => (near && near.length ? ` While this part is worked on, ${cut(near.join(', '), 200)} may be changing files of their own in the same project: what you see of those can be half finished, and a change or a failure that comes from them is not this part's.${writesOf(sc).length ? ` A run that covers more than this part's files (the whole suite, a build) shows how this part stands only in a copy of the project that holds its change and none of theirs.` : ''}` : '')
+const filesText = (sc, near) => !Array.isArray(sc.writes) ? '' : writesOf(sc).length
+  ? `\nFiles this scope may change outside the run directory (registered; no other scope changes them while this one runs): ${reals(sc.writes).join('; ')}. Its solver changes nothing else outside the run directory: a change needed elsewhere is a request to the scope that registered that path (see the plan map) or a boundary issue, never an edit. Others work in the same folder: run nothing that rewrites more than these paths (switching branches, stash, reset --hard, clean, a formatter or generator over the whole project), and commit only if the scope says so, and then only these paths.${nearText(sc, near)} The registered paths hold what earlier rounds and attempts at this scope left in them.`
+  : `\nThis scope changes nothing outside the run directory (it registered no paths): everything it produces stays under its own round folders. If the work turns out to need a change to a file elsewhere, that is a boundary issue to report, not an edit to make.${nearText(sc, near)}`
 
 // Records what a submission says it changed outside the run directory, holds it against the registered paths, and notes
 // whose work the files hold now: after further attempts or a failed repair that need not be the version that is kept.
@@ -1620,11 +1631,11 @@ async function runPair(scope, plan, upstream, atlasText, k) {
   const L = newLedger(scope.id)
   const inIt = new Set([scope.id, ...partsUnder(scope.id)])   // a team is held to what its parts are held to
   const mine = owned(plan.success_items).filter(it => it && inIt.has(it.owner))
-  const mute = isMuted(scope), pmap = mute ? '' : planMap(plan, scope)
+  const mute = isMuted(scope), pmap = mute ? '' : planMap(plan, scope), near = L.near = nearOf(scope, plan)
   const brief = `SCOPE ${scope.id}: ${scope.title}  [difficulty: ${tn}]
 Statement (pinned reading): ${scope.statement}
 In scope: ${scope.in_scope}
-Out of scope (sibling scopes cover these): ${scope.out_of_scope}${(scope.owns || []).length ? `\nThis scope owns (it alone settles these and answers for them): ${scope.owns.join('; ')}` : ''}${filesText(scope)}${mine.length ? `\nItems of the user's success definition this scope is held to: ${mine.map(it => `${it.id}: ${it.item}${real(it.quote) && !mute ? ` (the user's words: "${cut(it.quote, 300)}")` : ''}`).join(' | ')}` : ''}
+Out of scope (sibling scopes cover these): ${scope.out_of_scope}${(scope.owns || []).length ? `\nThis scope owns (it alone settles these and answers for them): ${scope.owns.join('; ')}` : ''}${filesText(scope, near)}${mine.length ? `\nItems of the user's success definition this scope is held to: ${mine.map(it => `${it.id}: ${it.item}${real(it.quote) && !mute ? ` (the user's words: "${cut(it.quote, 300)}")` : ''}`).join(' | ')}` : ''}
 Success criterion: ${scope.success_criterion}
 Verification oracles: ${(scope.verification_oracles || []).join('; ')}
 Domain checks: ${(scope.domain_checks || []).join('; ')}
@@ -1865,7 +1876,8 @@ Status: "claim" = what you joined meets the contract; "progress" = something it 
 // joined submission; undefined when the lead finds one agent enough; null when nothing came of it.
 async function teamWork(scope, X, r, rd) {
   const { plan, k } = X
-  let tplan = { ...plan, success_definition: scope.success_criterion, strategy: 'exhaustive', team: scope }
+  const near = nearOf(scope, plan)      // whoever changes files beside the team does so beside its parts
+  let tplan = { ...plan, success_definition: scope.success_criterion, strategy: 'exhaustive', team: scope, near }
   if (!kidsOf(scope.id).length) {
     const lp = await decompose(k, `${X.brief}\n\n${X.contractText}${X.handedBack ? `\n\n${X.handedBack}` : ''}`, '', scope)
     NOT_STARTED.delete(`${scope.id}.?`)
@@ -1875,7 +1887,7 @@ async function teamWork(scope, X, r, rd) {
     }
     enroll(lp); markCritical(lp, scope.id); edit(scope.id, 'lead', scope.id, `planned by its lead: ${lp.scopes.map(x => x.id).join(', ')}`)
     log(`${scope.id}: its lead plans ${lp.scopes.length} part(s) [${lp.scopes.map(s => `${s.id}:${tierName(s)}`).join(', ')}]`)
-    tplan = { ...lp, problem_restatement: plan.problem_restatement, success_definition: scope.success_criterion, team: scope }
+    tplan = { ...lp, problem_restatement: plan.problem_restatement, success_definition: scope.success_criterion, team: scope, near }
     await fetchShared(lp, `${scope.id}: `, scope.id)
   } else tplan.scopes = plan.scopes.filter(x => UNITS.has(x.id) && lineOf(x).includes(scope)).map(x => UNITS.get(x.id))   // the units themselves: the plan a team is shown may be a snapshot
   const res = [], c = { k, tag: `${scope.id}: `, before: ATLAS_FOR.get(scope.id) || new Set(), team: scope }
@@ -2075,7 +2087,7 @@ Scope: ${sc.title}
 Pinned statement: ${sc.statement}
 Success criterion: ${sc.success_criterion}
 Domain checks: ${(sc.domain_checks || []).join('; ')}${((sp) => (sp.length ? `\nFurther attack angles planned for this scope that have no reviewer of their own (secondary; use them where your lens allows): ${sp.join('; ')}` : ''))(DEFAULT_LENSES.slice(0, 2).concat(sc.debunk_lenses || [], A.extraLenses || []).filter((x, k, a) => a.indexOf(x) === k && !lenses.includes(x)))}
-Contract (if any): ${sc.contract_path || `${scopeDir(sc.id)}/contract.md`}
+Contract (if any): ${sc.contract_path || `${scopeDir(sc.id)}/contract.md`}${pair.ledger.near && pair.ledger.near.length ? `\nFiles:${nearText(sc, pair.ledger.near)}` : ''}
 
 ${pair.inside ? `${pair.inside.checker}\n\n` : ''}${renderSubmission(b.solver, b.dir, i)}${elsewhereNote(pair.ledger)}
 
@@ -2122,18 +2134,27 @@ Give each refutation exactly one verdict: AGREE (it is correct), DISAGREE_EVIDEN
   // the appeal had just rejected.
   const unheld = appeal ? named.filter((f, i) => !(appeal.flaws_standing || []).includes(i + 1)) : []
   const flaws = votes.flatMap(v => reals(v.material_flaws).filter(f => !refuted.includes(v) || !unheld.includes(f)))
-  const caveats = votes.flatMap(v => reals(v.fixable_flaws).filter(f => !reals(v.material_flaws).includes(f))).concat(unheld.map(f => `one reviewer says so, a second one did not confirm it: ${f}`))
+  // Small points earn no repair of their own, but one that runs anyway mends them in the same go: live on 2026-12-24 a page went
+  // to its reader with two slips that three agents had named before the repair ran, because the repair was never told, and in
+  // every part repaired that day such points stayed. Not those of a reviewer whose refutation fell: they rest on its reading.
+  const extras = v => reals(v.fixable_flaws).filter(f => !reals(v.material_flaws).includes(f))
+  const minor = Object.values(pair.ledger.objections || {}).filter(o => !o.resolved && o.class !== 'out_of_part')
+  const points = votes.filter(v => !refuted.includes(v)).flatMap(extras), aside = votes.filter(v => refuted.includes(v)).flatMap(extras).concat(unheld.map(f => `one reviewer says so, a second one did not confirm it: ${f}`))
+  const small = minor.map(o => `${cut(o.issue, 600)}${real(o.where) ? ` (${cut(o.where, 200)})` : ''}${real(o.failing_check) ? ` Check: ${cut(o.failing_check, 300)}` : ''}`).concat(points).map((x, i) => `${i + 1}. ${x}`).join('\n')
+  const caveats = points.concat(aside)
   if (!flaws.length || !gate(sc, 2, `the repair of ${sc.id}`, 2, true, did(`repair:${sc.id}`))) return { ...pair, final: flaws.length && final === 'verified' ? 'flawed' : final, votes, appeal, caveats: caveats.concat(flaws) }
 
   const rd = `${dd}/repair`
   const fix = await call(`${COMMON}
 
 ROLE: SOLVER (repair). Your result for scope "${sc.title}" held at the core, but checks found fixable flaws. Judge each on evidence (run its check), fix the real ones properly, and say which you rejected and why. Do not change the core claim unless a fix forces it (then say so).
-Pinned statement of the scope: ${sc.statement}${filesText(sc)}
+Pinned statement of the scope: ${sc.statement}${filesText(sc, pair.ledger.near)}
 Success criterion: ${sc.success_criterion}
 Claim: ${b.solver.claim}
 Flaws found:
-${flaws.map(f => `- ${f}`).join('\n')}
+${flaws.map(f => `- ${f}`).join('\n')}${small ? `
+Smaller points found at the same time. None of them changes what the user should conclude, so nobody is sent back for them; since the result is being corrected anyway, mend those that are right and quick to mend, and leave alone what would put something already checked at risk:
+${small}` : ''}
 Original files: ${b.dir}/. ${TESTED} Write the repaired claim to ${rd}/claim.md and artifacts to ${rd}/artifacts/.${plan.scopes.length > 1 ? ` Where a note this scope left for others (${RUN}/board/to-*--from-${sc.id}--*.md) says what the repair makes wrong, correct the note.` : ''}${writesOf(sc).length ? ` List every changed file outside the run directory in files_changed and save the whole change of this scope to them as ${rd}/files.patch (git diff against the state before this scope's work, new files included; without git, copies under ${rd}/files/).` : ''}${helperNote(`repair:${sc.id}`, tn)}`,
     at(opt('repair', `repair:${sc.id}`, 'Debunk', SOLVER, tn, floor), seatFor(sc, 'make', plan, REPORTS_ON(sc.id))))
   const fixed = fix && fix.status === 'claim' // a repair the solver itself calls unfinished is not checked or kept
@@ -2147,10 +2168,12 @@ Pinned statement: ${sc.statement}
 Success criterion: ${sc.success_criterion}
 Contract (if any): ${sc.contract_path || `${scopeDir(sc.id)}/contract.md`}
 The core claim before the repair: ${b.solver.claim}
-A repaired claim that says less than that one, or says it more weakly, is a material flaw unless a flaw below forced it.${filesText(sc)}${Array.isArray(sc.writes) ? `\nFiles the repair reports as changed: ${changed.join('; ') || 'none'} (is the list complete?)` : ''}
+A repaired claim that says less than that one, or says it more weakly, is a material flaw unless a flaw below forced it.${filesText(sc, pair.ledger.near)}${Array.isArray(sc.writes) ? `\nFiles the repair reports as changed: ${changed.join('; ') || 'none'} (is the list complete?)` : ''}
 
 List in remaining_flaws every flaw still present: those below that are not fixed, and any the repair introduced. Copy into remaining_material only those that would change what the user should conclude or do; the others are kept as caveats. repaired is true when every flaw below that matters in that sense is fixed.
-Flaws: ${j(flaws)}
+Flaws: ${j(flaws)}${small ? `
+Smaller points the repair was given as well, to mend where it was quick and safe. None of them keeps the result back: return in points_left the numbers of those that are right and still there, and do not repeat them in remaining_flaws.
+${small}` : ''}
 ${renderSubmission(fix, rd)}${elsewhereNote(pair.ledger)}
 ${RECORDS(sc)}`,
     at(opt('repair_check', `repair-check:${sc.id}`, 'Debunk', REPAIR_CHECK, tn, floor), seatFor(sc, 'check')))
@@ -2163,7 +2186,11 @@ ${RECORDS(sc)}`,
   const leftMat = (chk && Array.isArray(chk.remaining_material) ? reals(chk.remaining_material) : left).concat(breach.length ? [`the repair changed files outside the paths this scope registered: ${breach.join('; ')}`] : [])
   if (chk && chk.repaired && pair.ledger.onDisk === b.dir) pair.ledger.onDisk = rd   // it changed no file: they are as it wants them
   if (chk && chk.repaired) pair.ledger.assumed = [...new Set([...(pair.ledger.assumed || []), ...reals(fix.assumptions)])]
-  return { ...pair, final: leftMat.length && final === 'verified' ? 'flawed' : final, votes, appeal, caveats: caveats.concat(leftMat.concat(left).filter((f, i, all) => all.indexOf(f) === i && !caveats.includes(f))), repair: chk ? { ...chk, remaining_material: leftMat } : chk, repairedClaim: fix && chk && chk.repaired ? fix.claim : null, fixed: fix && chk && chk.repaired ? fix : null }
+  // what became of the small points, by number; where the check does not say, or the repair is not kept, all of them stand
+  const stands = i => !chk || !chk.repaired || !Array.isArray(chk.points_left) || chk.points_left.includes(i + 1)
+  minor.forEach((o, i) => { if (!stands(i)) o.resolved = true })
+  const rest = points.filter((_, i) => stands(minor.length + i)).concat(aside)
+  return { ...pair, final: leftMat.length && final === 'verified' ? 'flawed' : final, votes, appeal, caveats: rest.concat(leftMat.concat(left).filter((f, i, all) => all.indexOf(f) === i && !rest.includes(f))), repair: chk ? { ...chk, remaining_material: leftMat, points: [minor.length + points.length, [...minor, ...points].filter((_, i) => stands(i)).length] } : chk, repairedClaim: fix && chk && chk.repaired ? fix.claim : null, fixed: fix && chk && chk.repaired ? fix : null }
 }
 
 // The user's files must hold the version that is kept. After attempts that were not, or a repair its checker rejected, they
@@ -2837,7 +2864,7 @@ return {
     kept: r.best ? keptOf(r) : null,
     open: Object.values((r.ledger && r.ledger.objections) || {}).filter(o => !o.resolved).map(o => ({ id: o.id, severity: o.severity, class: o.class || null, blocking: r.final !== 'verified' && blocking(o), issue: cut(o.issue, 600), check: cut(o.failing_check, 300), where: cut(o.where, 160) })),
     caveats: (r.caveats || []).map(c => cut(c, 400)),
-    repairLeft: r.repair ? { repaired: !!r.repair.repaired, material: (r.repair.remaining_material || []).map(c => cut(c, 400)), all: reals(r.repair.remaining_flaws).map(c => cut(c, 400)) } : null,
+    repairLeft: r.repair ? { repaired: !!r.repair.repaired, material: (r.repair.remaining_material || []).map(c => cut(c, 400)), all: reals(r.repair.remaining_flaws).map(c => cut(c, 400)), points: r.repair.points || null } : null,   // points: [small points the repair was given, still there]
     claim: claimOf(r).slice(0, 800),
     claimPath: claimPathOf(r),
     dir: scopeDir(r.scope.id),

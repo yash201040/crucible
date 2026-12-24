@@ -163,6 +163,11 @@ test('a command that changes the whole working tree is refused, except in a copy
   expect(await bash('git checkout main', card({ writes: [CWD] }))).toBe('')       // the part registered the whole tree
   expect(await bash('git checkout main', card({ writes: undefined }))).toBe('')
   expect(await bash('git status && git diff && git log --oneline && git stash list', checker())).toBe('')
+  // from inside the folder a part registered, too: git changes the project from any folder in it, and only clean stays below
+  const git = [`${CWD}/.git`], own = card({ writes: [`${CWD}/src/a`] })
+  for (const c of ['git stash', 'git checkout main', 'git reset --hard']) expect(await bash(`cd src/a && ${c}`, own, git)).toMatch(/changes the whole working tree at \/work\/my project, /)
+  for (const c of ['cd src/a && git clean -fd', 'cd src/a && git checkout -- x.js']) expect([c, await bash(c, own, git)]).toEqual([c, ''])
+  expect(await bash('cd src && git stash', card({ writes: [CWD] }), git)).toBe('')
 })
 
 test('a folder of the run belongs to its unit, and its records to code', async () => {

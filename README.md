@@ -16,7 +16,7 @@ A run starts many agent sessions on your subscription or API account. You see it
 | Ten parts, a third of them hard, at `deep` | about 130 | 26% |
 | Four teams of five, half of it hard, at `deep` | about 310 | 70% |
 
-These are the engine's own estimates, from what 775 agents of earlier runs used, by role and by how hard their part was. Every run is measured, and the next estimate learns from it. The two large runs so far (280 and 302 agents) come to about 64% and 88% of such a week.
+These are the engine's own estimates, from what 775 agents of earlier runs used, by role and by how hard their part was. Every run is measured, and the next estimate learns from it. They are for work with a lot to go through. A task with only a few pages or files costs far less, however tricky it is, and is shown at its own price. The two large runs so far (280 and 302 agents) come to about 64% and 88% of such a week.
 
 What keeps this in hand:
 - **You approve the approach first**, with its price and a rough time, and can change it, ask for less or cancel. A changed plan is priced again. Where the work goes in stages, the price holds the later ones as far as they can be foreseen.
@@ -34,9 +34,9 @@ They work unattended and can run commands and write files in the folder you star
 
 Version 6.0, December 2026.
 
-- **Tested without a model:** about 490 checks of the engine with scripted agents, 400 random organisations per run of the suite that must break none of its rules, 130 tests of the scripts and 25 of the office. Two reviewers who had not seen the work found 39 faults before the release; each has a test now.
-- **Tested live, in small:** each mechanism of Claude Code that v6 rests on (`knowledge/claude-code/experiments/`).
-- **Not yet proven:** the last large real run was made on v5.0. Teams, seats, the office and the forecast of the week have not been through one. The first runs will show faults the tests do not know.
+- **Tested without a model:** about 570 checks of the engine with scripted agents, 400 random organisations per run of the suite that must break none of its rules, 145 tests of the scripts and 30 of the office. Three reviewers who had not seen the work found 48 faults before the release; each has a test now.
+- **Tested live, in small:** eight tasks with a known answer or one that can be checked line by line, among them a broken tool, papers and posts that contradict each other, an insurance claim from a folder of bills, a business question whose obvious advice is wrong, a health question, and a booklet made by teams inside a team whose writers may not read each other's papers. They took 4 to 71 agents, 5 to 84 minutes and less than 1% of a week each, and every answer was right. They also showed faults that the tests had not; `CHANGELOG.md` lists them, and the tests know them now.
+- **Not yet proven:** a large run. The last ones (280 and 302 agents) were made on v4 and v5.0. The first on v6 will show faults that small ones do not.
 - **Codex:** written from the documented flags of its CLI and tested against a stand-in. It has not run against the real Codex yet. Expect to fix a detail, and please report it.
 
 ## Install
@@ -76,7 +76,7 @@ Then ask for crucible by name ("use crucible to …"). Each agent is one `codex 
 | `--go` | Without the approval step |
 | `--budget 5%`, `--budget 40`, `--budget rest` | A ceiling as a share of a week, in agents, or whatever is left of the week |
 | `--depth quick\|standard\|deep\|max` | How thorough; chosen for you if you say nothing |
-| `--profile balanced\|thorough\|economy\|session\|mixed` | Which models fill the roles: `balanced`, and `thorough` at `deep` and `max`, if you say nothing |
+| `--profile balanced\|thorough\|economy\|session\|mixed` | Which models fill the roles: `balanced`, and `thorough` at `deep` and `max`, if you say nothing. `economy` saves less than it sounds: it makes the makers cheap, and in a live test the checkers were more than half of the bill |
 | `/crucible --stop` | Wrap up now with the best answer the finished work supports |
 | `/crucible --continue <handoff or folder>` | Go on with a stopped or wrapped-up run |
 | `/crucible --review [<run> ...]` | Improve the framework from its own runs |
@@ -104,16 +104,16 @@ You can also just say it: "how far is it", "stop", "one more thing: …", "use w
 
 **The shape changes while it runs.** The lead of a team plans it when its turn comes, from what is known by then. A part that turns out to be several agents' work becomes a team, and a team that turns out to be one agent's work becomes a part. Parts that cannot be separated are merged. After the results that were named as decisive, one look at the plan may change what has not started. Afterwards one agent asks what is missing.
 
-**How a part is settled.** An agent that will not do the work writes the list of checks first. A maker works, and a checker tries its result without seeing the reasoning or who made it. Only a wrong behaviour or a failed check on the list sends it back, twice at most. Then a referee rules, one repair is tried, and only if that fails do further attempts start. What survives is attacked once more by reviewers with different questions. Whoever writes the final answer has it held against the record and your words by someone else.
+**How a part is settled.** An agent that will not do the work writes the list of checks first. A maker works, and a checker tries its result without seeing the reasoning or who made it. Only a wrong behaviour or a failed check on the list sends it back, twice at most. Then a referee rules, one repair is tried, and only if that fails do further attempts start. What survives is attacked once more by reviewers with different questions. If that leads to a repair, the repair mends the smaller points as well, and someone else checks it. Whoever writes the final answer has it held against the record and your words by someone else.
 
-**Who knows what.** A part gets the results it needs, your words, and nothing about what others expect. It can leave a note for the parts next to it, for the teams above it, and along the lines the plan opened; the engine and the office deliver it, and the receiver answers it on its evidence. Everything else is closed: a checker does not see the maker's reasoning, and units that were set apart see nothing of each other. Where your own words would steer a part (your guess, the answer you hope for), the plan can keep them from it. Two parts that would change the same file never run at the same time.
+**Who knows what.** A part gets the results it needs, your words, and nothing about what others expect. It can leave a note for the parts next to it, for the teams above it, and along the lines the plan opened; the engine and the office deliver it, and the receiver answers it on its evidence. Everything else is closed: a checker does not see the maker's reasoning, a maker gets what was found and not the report with the verdict, and units that were set apart see nothing of each other. Where your own words would steer a part (your guess, the answer you hope for), the plan can keep them from it. Two parts that would change the same file never run at the same time, and parts that change different files of one project side by side know of each other: what they see there may be half finished.
 
 ## The office
 
 A workflow script starts agents, but cannot see what they do. The office (`hooks/register.js`, a hooks module of the plugin) can. For the agents of a run, and for nobody else in your session, it
 - keeps the register: who works for which part, and what came of it;
 - refuses to open what is closed to that seat, and to change a file its part has not registered;
-- delivers notes between parts to agents that are already working;
+- delivers notes to agents that are already working: a note to a team reaches everyone at work in it, an answer whoever asked;
 - tells an agent when its session gets long, before the host cuts it short;
 - measures what the run draws of your week, so that the ceiling is held by what was used and not by what was expected.
 

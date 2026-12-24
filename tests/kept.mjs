@@ -58,6 +58,24 @@ export async function nothingLost(engine, check) {
     check('repair: its checker knows the statement, the criterion, the claim before and the files', ['THE STATEMENT', 'CRITERION', 'ORIGINAL CLAIM', '/repo/OTHER/c.js', 'contract.md'].every(t => p.includes(t)))
     check('repair: a change outside the registered paths is found by code and keeps the result from being verified', a.final === 'flawed' && a.writeBreaches.includes('/repo/OTHER/c.js') && a.filesChanged.length === 2 && a.assumptions.includes('xml is not needed') && a.caveats.some(c => /outside the paths/.test(c))) }
 
+  // ── small points are mended by a repair that runs anyway, and none is lost ──
+  { const point = (id, issue, more = {}) => obj(id, { severity: 'minor', blocks_acceptance: false, where: 'page.html:106', issue, failing_check: `grep ${id} page.html`, ...more })
+    const plan = planOf([unit('a', { difficulty: 'moderate' }), unit('b')])
+    const found = [[/^critic:a/, () => ({ ...holds, verdict: 'minor_issues', objections: [point('o1', 'the word only is wrong'), point('o2', 'an assumption is not named'), point('o3', 'a file of b is missing', { class: 'out_of_part', owner: 'b' })] })],
+      [/^debunk:a:1/, () => ({ ...reviewed, fixable_flaws: ['the total is wrong', 'a date is missing', 'a unit is missing'], material_flaws: ['the total is wrong'] })],
+      [/^debunk:a:2/, () => ({ ...reviewed, core_verdict: 'core_refuted', core_argument: 'arg', fixable_flaws: ['the heading should say 268'], material_flaws: ['268, not 21'] })],
+      [/^appeal:a/, () => ({ per_refutation: [{ n: 1, verdict: 'DISAGREE_EVIDENCE', basis: 'b' }], refutation_stands: false, flaws_standing: [], reasoning: 'r' })]]
+    const check1 = more => [/^repair-check:a/, () => ({ repaired: true, core_still_holds: true, remaining_flaws: [], remaining_material: [], note: '', ...more })]
+    const x = await go(plan, [...found, check1({ points_left: [2, 4] })]), a = of(x, 'a'), told = x.prompts['repair:a'], asked = x.prompts['repair-check:a'], has = (y, t) => y.caveats.some(c => c.includes(t))
+    const list = ['1. the word only is wrong (page.html:106) Check: grep o1 page.html', '2. an assumption is not named', '3. a date is missing', '4. a unit is missing']
+    check('small points: a repair that runs anyway is given them, and its checker the same list', list.every(t => told.includes(t) && asked.includes(t)) && /points_left/.test(asked), (told.match(/Smaller points[\s\S]{0,900}/) || ['no list'])[0])
+    check('small points: not what lies with another part, nor the reading of a reviewer whose refutation fell', !/a file of b is missing/.test(told.split('Smaller points')[1]) && !/268/.test(told))
+    check('small points: what the check finds mended is gone, the rest stays with the result', a.final === 'contested' && a.open.map(o => o.id).join() === 'o2,o3' && !has(a, 'a date is missing') && has(a, 'a unit is missing') && has(a, 'the heading should say 268') && has(a, 'did not confirm it: 268, not 21') && a.repairLeft.points.join() === '4,2', JSON.stringify([a.final, a.open.map(o => o.id), a.caveats, a.repairLeft]))
+    const kept = async more => of(await go(plan, [...found, check1(more)]), 'a'), all = y => y.open.length === 3 && has(y, 'a date is missing') && has(y, 'a unit is missing')
+    check('small points: all of them stand when the check says nothing of them, or the repair is not kept', all(await kept({})) && all(await kept({ repaired: false, points_left: [] })) && all(await kept({ core_still_holds: false, points_left: [] })))
+    const none = await go(plan, [found[0], [/^debunk:a/, () => ({ ...reviewed, fixable_flaws: ['a date is missing'] })]])
+    check('small points: they start no repair by themselves', !none.calls.some(c => /^repair/.test(c)) && of(none, 'a').final === 'verified' && of(none, 'a').open.length === 3 && has(of(none, 'a'), 'a date is missing')) }
+
   // ── the files hold a version that is not the one kept ──
   { const rounds = [/^solver:w:r(\d+)/, (p, l) => claim(`version of round ${l.split(':r')[1]}`, { files_changed: ['/repo/src/a.js'] })]
     const plan = planOf([unit('w', { writes: ['/repo/src'], difficulty: 'moderate' }), unit('after', { depends_on: ['w'] })])

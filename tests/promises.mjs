@@ -126,6 +126,17 @@ export async function promises(engine, check) {
     const store = Object.fromEntries(Object.entries(over.results)), x = await go(plan, [], 'standard', { wrapUp: 'the week is over', files: { 'replay.js': {} }, replay: ['replay.js'] })
     check('finish now: a launch told to wrap up starts no part and still gives an answer and a handoff', Object.keys(store).length > 0 && !x.calls.some(c => /^(solver|contract|critic):/.test(c)) && x.res.budget.wrapped && /the week is over/.test(x.res.budget.why), JSON.stringify([x.calls, x.res.budget.why])) }
 
+  // ── side by side in one project (named by a planner on 2026-12-24: four repairs at once, each running the whole suite over the others' half-finished files) ──
+  { const at = (id, path, more = {}) => unit(id, { difficulty: 'moderate', writes: [path], ...more })
+    const plan = planOf([unit('look', { writes: [] }), at('api', '/repo/api'), at('ui', '/repo/ui'), at('docs', '/repo/docs', { depends_on: ['api', 'ui'] }), at('t', '/repo/db', { team: true, why: 'w' }), at('t1', '/repo/db/a', { parent: 't' }), at('t2', '/repo/db/b', { parent: 't' }), at('t3', '/repo/db/c', { parent: 't', depends_on: ['t1'] })])
+    const x = await go(plan, [[/^debunk:api/, () => ({ core_verdict: 'core_holds', core_argument: 'a', fixable_flaws: ['f'], material_flaws: ['f'], checks_run: [], confidence: 0.8 })]])
+    const told = (l, y = x) => (/While this part is worked on, (.*?) may be changing files of their own in the same project: what you see of those can be half finished/.exec(y.prompts[l] || '') || ['', '-'])[1]
+    const who = { 'solver:api:r1': 'ui, t', 'critic:api:r1': 'ui, t', 'debunk:api:1': 'ui, t', 'repair:api': 'ui, t', 'repair-check:api': 'ui, t', 'solver:ui:r1': 'api, t', 'solver:docs:r1': 't', 'solver:t1:r1': 'api, ui, docs, t2', 'solver:t3:r1': 'api, ui, docs, t2', 'join:t:r1': 'api, ui, docs', 'solver:look:r1': '-', 'critic:look:r1': '-' }
+    check('side by side: whoever makes, joins, checks or repairs a part knows which others may be changing files meanwhile, inside its team and outside', Object.entries(who).every(([l, w]) => x.prompts[l] && told(l) === w), Object.entries(who).filter(([l, w]) => told(l) !== w).map(([l, w]) => `${l}: ${told(l)} instead of ${w}`).join(' | '))
+    check('side by side: a part that changes files is told how to see its own change alone', /only in a copy of the project that holds its change and none of theirs/.test(x.prompts['solver:api:r1']) && /only in a copy of the project/.test(x.prompts['debunk:api:1']))
+    const alone = await go(planOf([at('one', '/repo')])), row = await go(planOf([at('a', '/repo/a'), at('b', '/repo/b', { depends_on: ['a'] }), at('c', '/repo/c'), at('d', '/repo/b/x')]))
+    check('side by side: a part that is alone with the files hears nothing of it, and nobody is named who works before or after', !Object.values(alone.prompts).some(p => /While this part is worked on/.test(p)) && JSON.stringify(['a', 'b', 'c', 'd'].map(i => told(`solver:${i}:r1`, row))) === JSON.stringify(['c', 'c', 'a, b, d', 'c']), JSON.stringify(['a', 'b', 'c', 'd'].map(i => told(`solver:${i}:r1`, row)))) }
+
   // ── what agents are told ──
   { const x = await go(planOf([unit('a', { difficulty: 'moderate' }), unit('t', { team: true, difficulty: 'moderate', why: 'w' })]), [], 'standard', { hostNote: 'the command foo is refused' })
     const y = await run(engine, 'multi', 'standard')

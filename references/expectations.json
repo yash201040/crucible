@@ -204,6 +204,18 @@
    "why": "a guard: hierarchy must pay for itself in better parts, not eat the budget",
    "status": "open",
    "checked": []
+  },
+  {
+   "id": "v6.0-small-points-mended",
+   "since": "v6.0",
+   "change": "a repair that runs anyway is given the smaller points of the checker and the reviewers too, and its checker says by number which are still there",
+   "metric": "repairs.points_mended_share",
+   "baseline": 0,
+   "op": ">=",
+   "target": 0.5,
+   "why": "in the live runs of 24 December 2026 every repaired part kept such points: three to sixteen went out with each finished part, some named by three agents",
+   "status": "open",
+   "checked": []
   }
  ]
 }

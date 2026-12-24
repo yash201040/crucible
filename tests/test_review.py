@@ -227,7 +227,7 @@ class Organisation(unittest.TestCase):
             "plan": {"scopes": [{"id": x} for x in ("t", "a", "b")], "whySplit": "two bodies of knowledge"}, "meter": {"expected": 0.2, "measured": 0.3, "factor": 1.25, "share": 5, "weekUsed": 25},
             "org": {"units": 3, "teams": 1, "tiers": 2, "blindSeats": 2, "maxTiers": 3, "fixes": ["x"], "denied": [{"label": "critic:a:r1", "what": "Read"}],
                     "edits": [{"at": "t", "op": "merge", "id": "c", "why": "one piece of work", "from": ["d"]}, {"at": "top", "op": "add", "id": "e", "why": "missing"}]},
-            "results": [P("t", team=True, made={"by": "team", "parts": [], "items": 4, "unaccounted": ["a.2"], "dropped": []}), P("a", parent="t"), P("s", made={"by": "one agent after all"}),
+            "results": [P("t", team=True, made={"by": "team", "parts": [], "items": 4, "unaccounted": ["a.2"], "dropped": []}), P("a", parent="t", repairLeft={"repaired": True, "material": [], "all": [], "points": [5, 1]}), P("s", made={"by": "one agent after all"}, repairLeft={"repaired": False, "material": ["m"], "all": ["m"], "points": [3, 3]}),
                         P("b", parent="t", shape="find", made={"by": "seats", "shape": "find", "seats": 2, "back": 2, "rows": 7, "items": 5, "refuted": 2, "unaccounted": [], "dropped": ["R3"]})], "synthesis": {}}))
         (rd / "run-meta.json").write_text(json.dumps({"transcriptDir": str(td), "savedAt": "2026-12-25T11:00:00"}))
         reg = [{"did": "start", "seat": "solver:a:r1"}, {"did": "start", "seat": "critic:a:r1"}, {"did": "note", "from": "a", "to": "b"}, {"did": "end", "seat": "solver:a:r1", "how": "answer"},
@@ -244,6 +244,11 @@ class Organisation(unittest.TestCase):
         o = self.d["org"]
         self.assertEqual((o["joins"], o["items_joined"], o["items_unaccounted"], o["items_dropped"], o["found_by_seats"], o["refuted_by_others"]), (2, 9, 1, 1, 7, 2))
         self.assertEqual(rv.metric(self.d, "org.items_unaccounted"), 1)
+
+    def test_small_points_a_repair_mended_are_counted(self):
+        self.assertEqual(self.d["repairs"], {"parts": 2, "points_given": 8, "points_left": 4})
+        self.assertEqual(rv.metric(self.d, "repairs.points_mended_share"), 0.5)
+        self.assertIsNone(rv.metric({}, "repairs.points_mended_share"))
 
     def test_joiners_and_seats_count_as_makers(self):
         parts = {p["part"]: p for p in rv.cr.build_metrics(self.rd, {"transcriptDir": self.d["transcript_dir"]}, write=False)["efficiency"]["parts"]}

@@ -334,6 +334,8 @@ def run_digest(run_dir: Path, row: dict | None = None) -> dict:
         "findings": fin, "empty_handbacks": empty, "open_clauses": open_bar,
         "between_parts": {"issues_raised": raised, "by_pair": dict(sorted(pairs.items(), key=lambda kv: -kv[1])[:15]), "requests": len(asks), "requests_unanswered": [a for a in asks if a not in replies]},
         "org": org_digest(res), "office": office_digest(run_dir),
+        # the repairs after a review: the small points they were given beside the flaws that matter, and how many are still there (v6)
+        "repairs": (lambda xs: {"parts": len(xs), "points_given": sum(p[0] for p in xs if p), "points_left": sum(p[1] for p in xs if p)})([(x.get("repairLeft") or {}).get("points") for x in results if x.get("repairLeft")]),
         # percent of a week: what the run was expected to draw (by role and model), what the office measured, what its tokens come to
         "week": ({**(eff.get("week") or {}), "expected": mt.get("expected"), "measured": mt.get("measured"), "factor": mt.get("factor"), "ceiling_share": mt.get("share"), "week_used_at_end": mt.get("weekUsed"),
                   "drawn_over_expected": round((mt.get("measured") or (eff.get("week") or {}).get("drawn") or 0) / mt["expected"], 2) if mt.get("expected") else None} if eff.get("week") or mt else None),
@@ -382,7 +384,8 @@ def digest_md(d: dict) -> str:
          f"- output spent after first rounds: {(d.get('loops') or {}).get('loop_share_of_output')}; parts over two rounds: {(d.get('loops') or {}).get('parts_over_two_rounds')}",
          f"- parts whose serial rounds did not shrink the blocking findings: {(d.get('loops') or {}).get('parts_with_rounds_not_shrinking') or 'none'}",
          f"- parts whose acceptance list has a clause over an open set (clauses): {(d.get('loops') or {}).get('parts_with_open_clauses') or 'none'}",
-         (f"- further attempts: {a.get('parts')} part(s), {a.get('agents')} agents of which {a.get('agents_kept')} on the kept attempt; agent time on discarded attempts {a.get('discarded_share_of_busy')} of the run; repair alone was enough in {a.get('repair_alone_enough')}; no attempt won in {a.get('no_winner')}; by strategy {json.dumps(a.get('by_strategy'))}" if a else "- further attempts: none"), "",
+         (f"- further attempts: {a.get('parts')} part(s), {a.get('agents')} agents of which {a.get('agents_kept')} on the kept attempt; agent time on discarded attempts {a.get('discarded_share_of_busy')} of the run; repair alone was enough in {a.get('repair_alone_enough')}; no attempt won in {a.get('no_winner')}; by strategy {json.dumps(a.get('by_strategy'))}" if a else "- further attempts: none"),
+         (lambda x: f"- repairs after a review: {x.get('parts') or 0} part(s); smaller points handed to them {x.get('points_given') or 0}, still there {x.get('points_left') or 0}")(d.get("repairs") or {}), "",
          "## Findings",
          f"- {f.get('total')} findings from attackers, {f.get('blocking')} blocking; by kind {json.dumps(f.get('by_class'))}" + ("" if f.get("classified") else " (this run predates finding kinds: read a sample to sort them)"),
          f"- by severity {json.dumps(f.get('by_severity'))}", "",
@@ -419,6 +422,7 @@ METRICS = {
     "attempts.discarded_share_of_busy": lambda d: (d.get("attempts") or {}).get("discarded_share_of_busy"),
     "attempts.no_winner_share": lambda d: _share((d.get("attempts") or {}).get("no_winner", 0), (d.get("attempts") or {}).get("parts")),
     "attempts.repair_alone_share": lambda d: _share((d.get("attempts") or {}).get("repair_alone_enough", 0), (d.get("attempts") or {}).get("parts")),
+    "repairs.points_mended_share": lambda d: _share((d.get("repairs") or {}).get("points_given", 0) - (d.get("repairs") or {}).get("points_left", 0), (d.get("repairs") or {}).get("points_given")),
     "budget.used_over_estimate": lambda d: (d.get("budget") or {}).get("used_over_estimate"),
     "budget.critical_not_started": lambda d: len((d.get("budget") or {}).get("critical_not_started") or []) if d.get("budget") else None,
     "budget.not_started": lambda d: len((d.get("budget") or {}).get("not_started") or []) if d.get("budget") else None,

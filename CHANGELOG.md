@@ -14,27 +14,30 @@ Read first: the host's releases since the last look, its hooks and limits, some 
 - Seats: two or three agents on one part who do not see each other, each with a method, source or slice of its own, for finding, settling and estimating only. What they find is tried in batches by others. Finders go on for three rounds at most, and only while they still find something.
 - After the results a plan names as decisive, one look at the plan may change what has not started. Code applies it and limits it.
 - Every plan, a lead's too, is put in order by code (ids, levels, files that overlap, units apart that would meet), checked by code, and read by a second agent who asks what one maker with one checker would have lost.
+- `withhold`: where the user's own words would steer a part (their guess, the answer they hope for), nobody who makes or checks it is given them; its statement stands in for them.
+- A command that takes hours is started apart from the agent, which looks at it from time to time, instead of an agent that is cut off while it waits.
 - An agent that cannot tell what the user wants stops early and says which readings there are; the front desk asks. For anything smaller it works on a stated assumption, and the answer names it.
 
 **The office (new, `hooks/register.js`)**
 - A hooks module: the framework folder is now a plugin as well. It knows every agent of a run by its seat, refuses what is closed to it and files its part has not registered, passes on notes to agents that are working, tells an agent when its session gets long, and measures what the run draws of the week. For everybody else in a session it does nothing. The engine works without it.
 
 **Budget in percent of a week**
-- The estimate goes by role, model, surface and date (usage counts half until 3 January 2027), and is corrected by what earlier runs drew. The ceiling counts what was measured. `--budget rest` gives a run what is left of the week. A run wraps up in time before the host's limit of 1,000 agents.
+- The estimate goes by role, model, surface and date (usage counts half until 3 January 2027), and is corrected by what earlier runs drew. The ceiling counts what was measured, helpers included. `--budget rest` gives a run what is left of the week, and the run ends with that week. Stages still to be planned are priced from the planner's outlook on them (`later`), and the plan comes with a rough time. A run wraps up in time before the host's limit of 1,000 agents.
 
 **Launching, pausing, going on**
-- One command prepares every launch (`crucible_run.py launch`), and the front desk passes on what it prints: the user's words, the plan and earlier results go through files and are not typed again by a model. `SKILL.md` is less than half as long.
+- One command prepares every launch (`crucible_run.py launch`), and the front desk passes on what it prints: the user's words, the plan and earlier results go through files and are not typed again by a model. `SKILL.md` is less than half as long. A plan the user wants changed is priced again before it can be approved (`launch --check`, seconds, no agent).
 - Finished agents are found again by label and prompt, in any order and from any session. The host's own replay follows the order of the calls and would have redone most of a run whose parts start by need.
-- A usage limit or an outage pauses a run, also while the plan is being made, and is never presented as an answer.
+- A usage limit or an outage pauses a run, also while the plan is being made, and is never presented as an answer. In a `claude -p` session, which ends ten minutes after its last turn, `launch` says so and `crucible-claude` takes the limit away.
+- What the checkers of a single-part run left open is handed to whoever writes the answer (`left open`); a larger run gives it to the synthesizer.
 
 **Rules for every agent**
 - Nothing leaves the machine unless the user asked for it. No command that rewrites more than the part's own files, because others work in the same folder.
 
 **Around it**
-- `references/domain-checks.md`: 156 checks, with sections for ten more kinds of work. Profile `thorough` for `deep` and `max`. New commands `new`, `launch`, `plan`, `status`, `week`, `tree`, `desk`; gone: `version`, `local`, `atlases`. `install` no longer copies the engine into `~/.claude/workflows/` and removes old copies: a run could start a stale one by name.
+- `references/domain-checks.md`: 156 checks, with sections for ten more kinds of work. Profile `thorough` for `deep` and `max`. New commands `new`, `launch`, `plan`, `status`, `week`, `tree`, `desk`; gone: `version`, `local`, `atlases`; the planners no longer write copies of their plans that nobody read (the plan is `approved-plan.json`). `install` no longer copies the engine into `~/.claude/workflows/` and removes old copies: a run could start a stale one by name.
 - The review sees the organisation, the register of the office, the week's use, and agents whose memory the host cut short. The knowledge bundle has the release notes up to 2.1.357 and four new experiments.
 
-**Reviewed before release.** Two agents who had not seen the work read and attacked it, one the engine, one the launcher, the runner, the helpers and the office: 39 findings, each reproduced, fixed, and kept as a test that fails on the code as it was. Among them: a finding that starts with "No" was read as "none"; the files could hold a version that was not the one kept; a stage that never came was not mentioned; a ceiling typed later counted from the wrong place; two starts of the runner could both work; one path in two spellings was two paths.
+**Reviewed before release.** Three agents who had not seen the work read and attacked it: one the engine, one the launcher, the runner, the helpers and the office (39 findings), one the whole against the user's own request, with ten tasks of different kinds and sizes (9 more). Each finding was reproduced, fixed, and kept as a test that fails on the code as it was. Among them: a finding that starts with "No" was read as "none"; the files could hold a version that was not the one kept; a stage that never came was not mentioned; a ceiling typed later counted from the wrong place; two starts of the runner could both work; one path in two spellings was two paths; a run given the rest of a week went on into the next; work in stages showed the price of its first stage; a plan changed at approval kept its old price; a part that was to judge without bias was given the user's guess.
 
 **Not proven.** No large real run has been made since v5.0. The numbers each change should move are in `references/expectations.json`.
 

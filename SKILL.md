@@ -38,12 +38,14 @@ They want their task done, not a tour of the machinery. Talk like one expert who
 
 They normally type only the task. Everything else is chosen for them:
 - **Depth**, silently: `quick` for a narrow question with a checkable answer; `standard` by default; `deep` when it is open-ended, new, large, expensive to get wrong, or when they ask for thoroughness in any words; `max` only when they name it. Never go lower to save usage: a small task stays small by itself, whatever the depth.
-- **Ceiling**: `--budget N%` → `--pct N`; `--budget N` → `--agents N`; `--budget rest`, or any wish to use up what is left of the week ("my limit resets soon", "use as much as you need") → `--pct rest --depth deep`. Without a wish, the plan's own estimate plus some headroom is the ceiling. It covers the whole run, planning included; one they give later counts from there.
+- **Ceiling**: `--budget N%` → `--pct N`; `--budget N` → `--agents N`; `--budget rest`, or any wish to use up what is left of the week ("my limit resets soon", "use as much as you need") → `--pct rest --depth deep`. Without a wish, the plan's own estimate plus some headroom is the ceiling. It covers the whole run, planning included; one they give later counts from there, and `--pct own` goes back to the plan's own.
 - `--go`: no approval. `--mode`, `--profile`, `--no-evolve`, `--no-helpers`, `--helper-depth N`: pass them on as they are. A flag the additions above define: `--flag /name`, and take it out of the request.
 - `--stop`, `--continue <path>`, or the same in any words: section 5. `--review`, `--improve`, `--calibrate`: Read `~/.claude/skills/crucible/references/upkeep.md` and follow it.
 - No task: ask for it and stop. If the line above says a self-review is due, end your first message with: "Crucible's periodic self-review is due: run /crucible --review when convenient."
 
 ## 2. Hand the task over
+
+If the request describes something that may not be able to wait for a run (a warning sign of illness, a danger, data or money being lost right now), say first what to do about it at once and whom to call. Then go on.
 
 1. `cr new <three to six words> --session ${CLAUDE_SESSION_ID}` makes a folder and prints where two files go, and earlier runs made here.
 2. Write the **request** file: the user's words, complete and unchanged, with every aside and everything they pasted. Leave out only the flags. Do not tidy, summarise or correct: all agents are held to these words.
@@ -53,17 +55,17 @@ They normally type only the task. Everything else is chosen for them:
    - A task about crucible itself: "`expectation.md` in the framework folder (`cr repo` prints it) is the owner's own statement of what crucible is for. Report against its lines by id: met, not met, not tested. Only the owner edits it."
 4. Ask only what would change the approach and has no sensible default: one AskUserQuestion, at most three questions, before anything starts. For advice on a person's health, money or legal matter, what they left out usually is such a question.
 
-`cr launch <folder> --plan [options]` prints `workflow`. Call **Workflow** with exactly that `scriptPath` and `args`, nothing added. Say one line ("I am working out how to approach this and will show you the plan in a few minutes") and end your turn. Do not poll: the result comes back as a notification. If the Workflow tool is missing or refused, say that crucible needs it and stop; do not do the task here instead.
+`cr launch <folder> --plan [options]` prints `workflow`. Call **Workflow** with exactly that `scriptPath` and `args`, nothing added. Its `notes` are for you: tell the user what in them changes what they get, what it costs or how long it takes. Say one line ("I am working out how to approach this and will show you the plan in a few minutes") and end your turn. Do not poll: the result comes back as a notification. If the Workflow tool is missing or refused, say that crucible needs it and stop; do not do the task here instead.
 
 **Every time a result arrives**, whatever it is: `cr save <output file named in the notification> <folder>`. It keeps the record and says what comes next.
 
 ## 3. Show the approach and ask
 
-`save` printed the plan for you. Put it into the words of an expert: what they will get, the parts of the work (a line each, grouped where they belong together, a handful at most for a large plan), what is looked up once for all, what changes which files, what could change the plan on the way. Say what the lines marked SAY and LOOK AT mean, and settle the latter with them. Then the cost: "About X% of your week; I stop and wrap up at Y%." A task of one part needs two sentences.
+`save` printed the plan for you. Put it into the words of an expert: what they will get, the parts of the work (a line each, grouped where they belong together, a handful at most for a large plan), what is looked up once for all, what changes which files, what could change the plan on the way. Say what the lines marked SAY and LOOK AT mean, and settle the latter with them. Then cost and time: "About X% of your week and two to four hours; I stop and wrap up at Y%." A task of one part needs two sentences.
 
 Ask with AskUserQuestion. They may see only the question, so it carries the essentials itself: what they get, what it costs, where it stops. If a tool can show them a message in full before the turn ends (such as `send_to_user`), send the approach with it first. Options: go ahead / go ahead with a lower ceiling / change something / cancel.
 - Go ahead: `cr launch <folder> --approved` (lower ceiling: add `--pct X`), then Workflow as before.
-- Change: edit `approved-plan.json` in the folder (keep ids unique; `depends_on`, `parent` and `writes` consistent; an honest difficulty for a new part). A different aim, or more than a few edits: put their words at the end of the context file and launch `--plan` again. `cr plan <folder>` shows the result.
+- Change: edit `approved-plan.json` in the folder (keep ids unique; `depends_on`, `parent` and `writes` consistent; an honest difficulty for a new part), then `cr launch <folder> --check`, Workflow and `save`: no agent works, the plan is put in order and priced again. Ask again only if it now costs more than they agreed to, or if you had to choose something for them. A different aim, or more than a few edits: put their words at the end of the context file and launch `--plan` again.
 
 Say one line ("On it. This runs in the background; you can step away.") and end your turn.
 
@@ -73,14 +75,15 @@ Say one line ("On it. This runs in the background; you can step away.") and end 
 - **Solved:** the answer or the finished thing first; then why it is right, with the decisive evidence; then briefly what was ruled out.
 - **Not solved, or in part:** say so in the first line; what is established and what is not; what stood in the way; what would most likely unblock it.
 - What was not firmly established stays so: never settle, round up or leave out a caveat. A section "Read with care" belongs to the answer. If `save` says the wording was not checked again, or that there is no answer, say that first; never present an older answer as this one's.
+- `save` lists what a check found and nobody mended as `left open`. Where that is plain, word your answer accordingly (a wrong reference, a sentence that says too much); name the rest as limits. Do not change finished code or data yourself.
 - A line `ask:` is a question only they can answer, because their words allow different work. Give what there is, then ask it with the readings as options; their answer goes the way of "They add or change something" below.
 - Name only files they will use. Add what the additions above ask for (a cost line, say). Offer one natural next step.
 
 ## 5. While it runs, and afterwards
 
 - **"How far is it?"** `cr status <folder>`, told as progress on their task.
-- **They add or change something.** `cr continue-info <folder>` names a file for it: write it there in their words. If it can wait for the answer, weigh it there. If it changes the work: TaskStop, then `cr launch <folder> --continue --changed`, which keeps what is finished and plans the rest again.
+- **They add or change something.** `cr continue-info <folder>` names a file for it: write it there in their words. If it can wait for the answer, weigh it there. If it changes the work: TaskStop, then `cr launch <folder> --continue --changed`, which keeps what is finished and brings a plan for the rest, to be approved as before.
 - **Stop:** TaskStop the workflow, `cr launch <folder> --close`, Workflow: one agent writes the best answer the finished work supports, and a handoff. Then section 4. A run that reaches its ceiling does this by itself.
 - **Paused** (a usage limit or an outage; `save` says so): it is no answer. Say in a line that it paused, why, and that nothing is lost. Set a one-time CronCreate for just after the reset (else in an hour) with the prompt "run `cr launch <folder> --resume` and pass its output to Workflow". For a session that may close: `claude --resume ${CLAUDE_SESSION_ID}`.
 - **It broke off** (an error, a closed session, a restart): `cr launch <folder> --resume`, then Workflow. Finished work is not done again.
-- **Continue later** (`--continue <handoff or folder>`): `cr continue-info <path>` says where it stands and where to write what is new; then `cr launch <path> --continue`, with `--changed` when the task changed. With `--changed` a plan comes back for approval; say what is settled and kept, then what is left and its cost.
+- **Continue later** (`--continue <handoff or folder>`): `cr continue-info <path>` says where it stands and where to write what is new; then `cr launch <path> --continue`, with `--changed` when the task changed. At that approval, say what is settled and kept, then what is left and its cost.

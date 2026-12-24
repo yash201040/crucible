@@ -185,6 +185,7 @@ test('an agent of a run is bound to its seat, held to it, and counted', async ($
   await $.tool.call({ tool: 'StructuredOutput', verdict: 'survives', agentId: 'a1' })
   const hand = h.seen[h.seen.length - 1]
   expect([hand.verdict, hand._office.week, hand._office.spent, hand._office.n, hand._office.denied.length]).toEqual(['survives', 41, 0, 0, 1])
+  expect(hand._office.ends).toBe(Date.parse('2026-12-27T05:00:00Z') / 1000)      // when that week ends: a run given its rest stops there
   await $.turn.complete({ turnId: 't', agentId: 'a1', reason: 'answer', answer: '', durationMs: 120000, isAborted: false, usage: { input_tokens: 0, output_tokens: 1e5, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } })
   await start($, card({ seat: 'solver:s2:r1', unit: 's2' }))
   await $.tool.call({ tool: 'StructuredOutput', claim: 'x', agentId: 'a2' })

@@ -632,6 +632,8 @@ def launch(rd: Path, argv: list) -> int:
     if store and phase != "close":
         drop = (lambda k: k.startswith("fetch:") or ":fetch:" in k) if once.get("refresh-data") else (lambda k: False)
         args["replay"] = write_replay(rd, store, drop)
+    if args["host"].get("ends_after_min") and phase not in ("plan", "check"):
+        notes.append(cr.ENDS.format(args["host"]["ends_after_min"]))
     busy = _last_activity(rd)
     if busy is not None and busy < 90:
         notes.append(f"an agent of this run was active {busy:.0f} seconds ago: make sure its earlier launch has ended (stop it first), or two launches change the same files")

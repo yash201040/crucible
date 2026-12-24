@@ -1,0 +1,68 @@
+// What the user is told before a run holds while it runs: the price of the stages to come, the ceiling they typed, the end
+// of the week they gave it, how long it takes. And a part that is not to know what they guess does not learn it.
+// Called from run.mjs; no model is called. Every check here failed on the engine as it was before the third review.
+import { run } from './mock.mjs'
+import { unit, planOf } from './organisation.mjs'
+
+const clone = x => JSON.parse(JSON.stringify(x))
+const claim = (text, more = {}) => ({ status: 'claim', claim: text, assertions: [`${text}: fact one`], provenance: 'computed', evidence: [{ kind: 'executed', detail: 'd', where: 'w' }], acceptance: [], objection_responses: [], avenues: [], confidence: 0.8, ...more })
+const holds = { verdict: 'unrefuted', attack_surfaces: ['A1'], objections: [], checks_run: [{ check: 'c', executed: true, independent_method: true, kind: 'ran', result: 'r' }], integrity_ok: true, integrity_violation: '', exhaustion: { accept: false, untried_avenues: [] } }
+const fine = [[/^(solver|repair):/, (p, l) => claim(`${l} claim`)], [/^critic2?:/, () => holds], [/^debunk:/, () => ({ core_verdict: 'core_holds', core_argument: 'a', fixable_flaws: [], checks_run: [], confidence: 0.8 })], [/completeness|race-check/, () => ({ task_satisfied: true, reasoning: 'r', new_scopes: [] })]]
+const card = p => JSON.parse(/\nCRUCIBLE-SEAT (\{.*\})$/.exec(p)[1])
+
+export async function promises(engine, check) {
+  const go = (plan, answers = [], depth = 'standard', extra = {}) => run(engine, 'org', depth, { noReflect: true, ...(plan ? { plan: clone(plan) } : {}), answers: [...answers, ...fine], ...extra })
+  const priced = async (plan, depth = 'deep', extra = {}) => (await go(plan, [], depth, { planOnly: true, ...extra })).res
+
+  // ── a part that must not know what the user thinks ──
+  { const said = 'My chest hurts when I climb stairs. I am sure it is only stress from work.'
+    const asked = { problem: said, context: 'They told their partner it is only stress.' }
+    const plan = planOf([unit('signs', { statement: 'Which signs in this account need a doctor today: chest pain on climbing stairs.', difficulty: 'moderate', withhold: 'their own explanation, stress', critical: true }),
+      unit('advice', { depends_on: ['signs'], difficulty: 'moderate' }), unit('t', { team: true, difficulty: 'moderate', why: 'w', withhold: 'their own explanation' }), unit('in1', { parent: 't' }), unit('in2', { parent: 't' })],
+    { problem_restatement: 'whether it is only stress', success_items: [{ id: 'S1', item: 'the signs are named', owner: 'signs', quote: 'I am sure it is only stress' }] })
+    const x = await go(plan, [[/^debunk:signs/, () => ({ core_verdict: 'core_holds', core_argument: 'a', fixable_flaws: ['f'], material_flaws: ['f'], checks_run: [], confidence: 0.8 })]], 'standard', asked)
+    const mine = Object.keys(x.prompts).filter(l => /^[a-z-]+2?:(signs|t|in1|in2)(:|$)/.test(l)), theirs = Object.keys(x.prompts).filter(l => /^(contract|solver|critic):advice(:|$)/.test(l))
+    check('withhold: nobody who makes, joins, checks or repairs the part sees the user\'s words, their context or the planner\'s reading of them', mine.length >= 12 && ['contract:signs', 'solver:signs:r1', 'critic:signs:r1', 'debunk:signs:1', 'repair:signs', 'repair-check:signs', 'solver:in1:r1', 'join:t:r1'].every(l => mine.includes(l)) && !mine.some(l => /only stress/.test(x.prompts[l])), mine.filter(l => /only stress/.test(x.prompts[l])).join(' ') || mine.join(' '))
+    check('withhold: they are told that something is kept from them, and not what', mine.every(l => /is kept from you on purpose/.test(x.prompts[l]) && !/their own explanation/.test(x.prompts[l])), mine.filter(l => !/is kept from you on purpose/.test(x.prompts[l]) || /their own explanation/.test(x.prompts[l])).join(' '))
+    check('withhold: the files that hold it are closed to them', mine.every(l => ['request.md', 'problem.md', 'context.md', 'approved-plan.json'].every(f => (card(x.prompts[l]).closed || []).includes(`/tmp/run/${f}`))), mine.filter(l => !(card(x.prompts[l]).closed || []).includes('/tmp/run/request.md')).join(' '))
+    check('withhold: every other part has the user\'s words as before', theirs.length >= 3 && theirs.every(l => /only stress/.test(x.prompts[l]) && !/kept from you on purpose/.test(x.prompts[l])), theirs.filter(l => !/only stress/.test(x.prompts[l]) || /kept from you on purpose/.test(x.prompts[l])).join(' '))
+    check('withhold: the synthesis has them too', /only stress/.test(x.prompts.synthesizer)) }
+
+  // ── work in stages: the price names what is still to be planned ──
+  { const one = planOf([unit('look', { shape: 'find', difficulty: 'moderate', why: 'w' }), unit('try')], { horizon: 'multi_layer' })
+    const later = [{ what: 'the build, in about six components', parts: 6, difficulty: 'hard' }, { what: 'the proof on a real case', parts: 1, difficulty: 'moderate' }]
+    const bare = await priced(one), told = await priced({ ...one, later })
+    check('stages: the estimate holds the later stages, and names the share of the first', told.cost.first && Math.abs(told.cost.first.weeklyPct - bare.cost.estimate.weeklyPct) < 0.2 && told.cost.estimate.weeklyPct > 3 * told.cost.first.weeklyPct, JSON.stringify([bare.cost, told.cost]))
+    check('stages: a plan that promises later stages and says nothing of them is sent back', bare.plan.lint.some(l => /later says nothing about them/.test(l)) && !told.plan.lint.some(l => /later says nothing/.test(l)), JSON.stringify(bare.plan.lint))
+    const single = await priced({ ...one, horizon: 'single_pass', later })
+    check('stages: a run of one stage is priced as one', !single.cost.first && !!told.cost.first && single.cost.estimate.weeklyPct < told.cost.first.weeklyPct + 1, JSON.stringify(single.cost)) }
+
+  // ── the ceiling the user typed is the ceiling, helpers included ──
+  { const plan = planOf([unit('a', { difficulty: 'hard' }), unit('b', { difficulty: 'hard' }), unit('c', { difficulty: 'hard' })])
+    const help = { helpers: { cmd: 'python3 /opt/x/crucible_helper.py' } }
+    const typed = await priced(plan, 'standard', { ...help, maxPct: 9 }), own = await priced(plan, 'standard', help), without = await priced(plan, 'standard')
+    check('ceiling: a typed share is shown as typed, and the helpers come out of it', typed.cost.ceiling.weeklyPct === 9 && typed.cost.helpers.allowance > 0, JSON.stringify(typed.cost))
+    check('ceiling: the plan\'s own ceiling has room for the helpers it promises', own.cost.ceiling.weeklyPct > without.cost.ceiling.weeklyPct, JSON.stringify([own.cost, without.cost])) }
+
+  // ── how long ──
+  { const side = planOf(['a', 'b', 'c', 'd'].map(i => unit(i, { difficulty: 'moderate' }))), chain = planOf(['a', 'b', 'c', 'd'].map((i, n, all) => unit(i, { difficulty: 'moderate', depends_on: n ? [all[n - 1]] : [] })))
+    const many = { host: { max_live: 64 } }, s = (await priced(side, 'standard', many)).cost.minutes, c = (await priced(chain, 'standard', many)).cost.minutes, few = (await priced(side, 'standard', { host: { max_live: 1 } })).cost.minutes
+    check('time: the plan names a span of minutes, longer where parts wait for each other or few agents work at once', [s, c, few].every(m => m && m.length === 2 && m[0] > 0 && m[0] < m[1]) && c[1] > 2 * s[1] && few[1] > 2 * s[1], JSON.stringify({ side: s, chain: c, few })) }
+
+  // ── the rest of a week ends with that week ──
+  { const plan = planOf([unit('a', { priority: 1 }), unit('b', { depends_on: ['a'] }), unit('c', { depends_on: ['b'] })])
+    const end = 1798347600, office = ends => l => (/^solver:a/.test(l) ? { week: 3, ends } : undefined)
+    const over = await go(plan, [], 'standard', { restUntil: end, office: office(end + 7 * 86400) }), same = await go(plan, [], 'standard', { restUntil: end, office: office(end + 60) }), free = await go(plan, [], 'standard', { office: office(end + 7 * 86400) })
+    check('rest of the week: once a new week has begun the run finishes with what it has', over.res.budget.wrapped && /the week whose allowance/.test(over.res.budget.why) && !over.calls.includes('solver:c:r1') && over.calls.includes('synthesizer') && /the week whose allowance/.test(over.prompts.synthesizer), JSON.stringify([over.res.budget.why, over.calls]))
+    check('rest of the week: within that week, and in a run that was given no such rest, nothing changes', [same, free].every(x => !x.res.budget.wrapped && x.calls.includes('solver:c:r1')), JSON.stringify([same.res.budget.why, free.res.budget.why]))
+    const store = Object.fromEntries(Object.entries(over.results)), x = await go(plan, [], 'standard', { wrapUp: 'the week is over', files: { 'replay.js': {} }, replay: ['replay.js'] })
+    check('finish now: a launch told to wrap up starts no part and still gives an answer and a handoff', Object.keys(store).length > 0 && !x.calls.some(c => /^(solver|contract|critic):/.test(c)) && x.res.budget.wrapped && /the week is over/.test(x.res.budget.why), JSON.stringify([x.calls, x.res.budget.why])) }
+
+  // ── what agents are told ──
+  { const x = await go(planOf([unit('a', { difficulty: 'moderate' }), unit('t', { team: true, difficulty: 'moderate', why: 'w' })]), [], 'standard', { hostNote: 'the command foo is refused' })
+    const y = await run(engine, 'multi', 'standard')
+    const orders = Object.entries({ ...y.prompts, ...x.prompts }).filter(([l]) => /planner|plan-critic|lead|strategist/.test(l))
+    check('plans: whoever plans returns the plan, and writes no copies of it', orders.length >= 4 && !orders.some(([, p]) => /plan-v\d|plan-vN|review-v|strategy\.md/.test(p)), orders.filter(([, p]) => /plan-v\d|plan-vN|review-v|strategy\.md/.test(p)).map(([l]) => l).join(' '))
+    check('long commands: a maker starts them apart from itself and looks again', /longer than about eight minutes/.test(x.prompts['solver:a:r1']) && /Never start it a second time before/.test(x.prompts['solver:a:r1']), (x.prompts['solver:a:r1'].match(/[^\n]*eight minutes[^\n]*/) || [''])[0].slice(0, 700))
+    check('this machine: what the installation knows about it reaches every agent, and nothing stands there otherwise', Object.values(x.prompts).filter(p => /Rules for every crucible agent/.test(p)).every(p => /On this machine: the command foo is refused/.test(p)) && !Object.values(y.prompts).some(p => /On this machine/.test(p))) }
+}

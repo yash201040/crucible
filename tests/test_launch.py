@@ -288,6 +288,43 @@ class Record(Base):
         self.assertEqual((len(have), sorted(set(map(str, runs)) - set(have))), (312, []))
 
 
+    def test_a_run_that_has_only_just_been_started_says_so(self):
+        rd = self.planned("--approved")
+        self.assertEqual(json.loads(self.cr("status", rd)), {"state": "starting: no agent has begun yet"})
+        self.host(rd, "wf_1", [("a1", "contract:s1", "c1", {"path": "x"}, 10), ("a2", "solver:s1:r1", "c2", None, 10)])
+        self.assertEqual(json.loads(self.cr("status", rd))["parts"], [{"part": "S1", "state": "being worked on"}])
+
+    def test_what_the_checkers_of_a_single_part_left_open_reaches_whoever_writes_the_answer(self):
+        rd = self.new()
+        d = rd / "scopes" / "s1" / "round-01"; d.mkdir(parents=True); (d / "claim.md").write_text("five")
+        part = {"id": "s1", "title": "S1", "final": "verified", "rounds": 1, "verdicts": ["minor_issues"], "claimPath": str(d / "claim.md"), "dir": str(d.parent),
+                "open": [{"id": "O1", "severity": "minor", "issue": "the page names file 09 for a tow;\nthat file has none", "where": "page, item 4"}], "caveats": ["the board does not name a cause"]}
+        said = self.cr("save", self.result(rd, results=[part], synthesis={"inline": True, "headline": "five"}), rd)
+        self.assertIn("left open: the page names file 09 for a tow; that file has none [page, item 4]\nleft open: the board does not name a cause\nnext: ", said)
+        self.assertRegex(said, r"claim\.md and heed the lines `left open`")
+        clean = self.cr("save", self.result(rd, results=[{**part, "open": [], "caveats": []}], synthesis={"inline": True, "headline": "five"}), rd)
+        self.assertNotIn("left open", clean)
+
+    def test_a_run_without_an_approval_is_read_from_what_its_planner_returned(self):
+        rd = self.new()
+        self.launch(rd, "--go")
+        plan = lambda *ids: {"scopes": [{"id": i, "title": f"the {i} part"} for i in ids], "horizon": "single_pass"}
+        self.host(rd, "wf_1", [("a1", "planner", "c1", plan("old"), 10), ("a2", "plan-critic:v1", "c2", {"verdict": "revise", "issues": []}, 10), ("a3", "planner:v2", "c3", plan("a", "b"), 10),
+                               ("a4", "solver:a:r1", "c4", {"status": "claim", "claim": "five", "avenues": []}, 10), ("a5", "critic:a:r1", "c5", None, 10)])
+        self.assertEqual([p["part"] for p in json.loads(self.cr("status", rd))["parts"]], ["the a part", "the b part"])
+
+    def test_a_session_that_ends_by_itself_is_named_before_a_long_run(self):
+        rd = self.new()
+        self.env["CLAUDE_CODE_ENTRYPOINT"] = "sdk-cli"
+        self.assertNotIn("ends 10 minutes", json.dumps(self.launch(rd, "--plan")[0]))      # a plan is made in less
+        self.assertIn("ends 10 minutes after your last turn", " ".join(self.launch(rd, "--go")[0]["notes"]))
+        self.assertIn("ends 10 minutes after your last turn", self.cr("desk"))
+        self.env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] = "0"
+        self.assertNotIn("after your last turn", json.dumps(self.launch(rd, "--go")[0]) + self.cr("desk"))
+        self.env.pop("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"); self.env["CLAUDE_CODE_ENTRYPOINT"] = "cli"
+        self.assertNotIn("after your last turn", json.dumps(self.launch(rd, "--go")[0]) + self.cr("desk"))
+
+
 def cr_version():
     return cl._version(REPO / "engine" / "crucible-engine.js")
 
@@ -310,6 +347,36 @@ class Week(Base):
         self.meter(61.5, -1)                              # that week is over: the reading says nothing about the new one
         _, a = self.launch(rd, "--plan")
         self.assertNotIn("maxPct", a)
+
+    def test_the_rest_of_a_week_ends_with_that_week(self):
+        def begun(*flags):
+            rd = self.new(); self.meter(40, 20)
+            _, a = self.launch(rd, *flags, "--pct", "rest")
+            self.assertAlmostEqual(a["restUntil"], time.time() + 20 * 3600, delta=90)
+            self.host(rd, "wf_1", [("a1", "planner", "c1", {"x": 1}, 10)])
+            f = rd / ".launches" / "options.json"      # the reset passes while the run waits
+            f.write_text(json.dumps({**json.loads(f.read_text()), "restUntil": iso(time.time() - 3600)}))
+            self.meter(2, 167)
+            return rd
+        rd = begun("--go")                             # it was at work: it finishes with what it has
+        out, a = self.launch(rd, "--resume")
+        self.assertEqual((out["launch"], "maxPct" in a, "restUntil" in a), ("go", False, False))
+        self.assertIn("the new one was not part of it", a["wrapUp"])
+        self.assertIn("--continue --pct N", " ".join(out["notes"]))
+        out, a = self.launch(rd, "--resume", "--pct", "rest")       # unless they give it the new week too
+        self.assertEqual((a["maxPct"], "wrapUp" in a), (95, False))
+        rd = begun("--plan")                           # it had only been planned: the plan's own ceiling holds, and the user is told
+        (rd / "approved-plan.json").write_text(json.dumps({"scopes": [{"id": "s1", "title": "S1"}]}))
+        out, a = self.launch(rd, "--approved")
+        self.assertEqual([k in a for k in ("maxPct", "restUntil", "wrapUp")], [False] * 3)
+        self.assertIn("the plan's own ceiling holds now", " ".join(out["notes"]))
+
+    def test_a_typed_ceiling_can_be_taken_back(self):
+        rd = self.new()
+        self.assertEqual(self.launch(rd, "--go", "--pct", "9")[1]["maxPct"], 9.0)
+        self.assertEqual(self.launch(rd, "--go")[1]["maxPct"], 9.0)
+        _, a = self.launch(rd, "--go", "--pct", "own")
+        self.assertEqual([k in a for k in ("maxPct", "maxAgents")], [False, False])
 
     def test_a_ceiling_counts_from_the_launch_it_was_typed_on(self):
         each = int(ONE / cl.base_factor("other") / 40)

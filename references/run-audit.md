@@ -14,7 +14,7 @@ How to answer a question:
 ## The work (lens `work`)
 
 **1. efficiency: where did the agent time go?**
-Figures: agent time against wall time, agents alive at once (mean against peak), the share of time with two or fewer alive, estimate against use, the share of agent time on attempts that were not kept; the share of a week that was drawn against the one shown at approval, and how it divides into making, checking and arranging.
+Figures: agent time against wall time, agents alive at once (mean against peak), the share of time with two or fewer alive, estimate against use, the share of agent time on attempts that were not kept; the share of a week that was drawn and the time it took, each against what was shown at approval, and how the share divides into making, checking and arranging.
 Open: the slowest parts in `digest.json` (`parts`), `efficiency.json`.
 A problem looks like: a long thin tail on one serial chain; most attempt time discarded; use far above the estimate shown at approval; more spent on arranging than the parts gained by it.
 
@@ -26,7 +26,7 @@ A problem looks like: rounds bought by findings of the last four kinds; the same
 
 **3. depth_breadth: was the effort where it mattered?**
 Figures: final states, final states of the essential parts, parts that never started, the difficulty given to each part against the rounds it took.
-Open: the plan (`plan/`), the success definition, the claims of the essential parts and the evidence behind them (was it executed, or only read?). `crucible_run.py tree <run>` shows how the work was organised.
+Open: the plan (`approved-plan.json`; `plan/` before v6), the success definition, the claims of the essential parts and the evidence behind them (was it executed, or only read?). `crucible_run.py tree <run>` shows how the work was organised.
 Look at the shape as well (since v6). For every team and every part with several finders: the reason the plan gave (`why`), and what it brought: items only one finder had, a contradiction only the joiner could see, a part that needed its neighbour's context. For every part that one agent did: was it more than one session held (question 6)?
 A problem looks like: an essential part that never started or ended unsettled while extras were finished; a part rated easy that took every attempt; claims that rest on reading where a run was possible; a team whose joined result says no more than its parts did; finders who all found the same; one agent buried under what should have been a team.
 

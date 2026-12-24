@@ -1,6 +1,6 @@
 #!/bin/sh
 # crucible-claude: start Claude Code in this terminal with the settings a crucible run profits from. Claude Code reads
-# all three only when a session starts, so a front desk cannot set them later.
+# all four only when a session starts, so a front desk cannot set them later.
 #
 #   CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS   how many agents of a run may work at once. Claude Code's default is
 #       16, or the number of CPUs minus two if that is less (6 on an 8-core laptop). Agents mostly wait for the model,
@@ -13,11 +13,14 @@
 #       it, and the agents of its runs get it too. In small tests it changed neither cost nor results; the office holds
 #       inside it. Here 1; start with CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 to leave it off. A session started with it can
 #       only be resumed with it, so resume with crucible-claude as well.
+#   CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS         only for `-p`: such a session ends ten minutes after its last turn and
+#       stops a run that is still working. Here 0: it waits until the run is done.
 #
 # A value you have already set wins over these, and one in the `env` block of ~/.claude/settings.json wins over both.
 # Everything you add is passed to claude (for example: crucible-claude --resume).
 : "${CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS:=64}"
 : "${CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL:=1h}"
 : "${CLAUDE_CODE_EXPERIMENTAL_CODE_MODE:=1}"
-export CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL CLAUDE_CODE_EXPERIMENTAL_CODE_MODE
+: "${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS:=0}"
+export CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL CLAUDE_CODE_EXPERIMENTAL_CODE_MODE CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS
 exec claude "$@"

@@ -161,11 +161,11 @@ def build_index(run_dir: Path) -> Path:
         lines.append(f"- workflow transcripts: `{meta['transcriptDir']}` (journal.jsonl = every agent's return value)")
     if meta.get("workflowRunId"):
         lines.append(f"- workflow run id: `{meta['workflowRunId']}`")
-    for name in ("problem.md", "report.md", "atlas.md"):
+    for name in ("problem.md", "approved-plan.json", "report.md", "atlas.md"):
         if (run_dir / name).exists():
             lines.append(f"- {name}: `{name}`")
     plan_dir = run_dir / "plan"
-    if plan_dir.exists():
+    if any(plan_dir.rglob("*")):      # runs before v6 kept each version of the plan here
         lines.append("- plan files: " + ", ".join(f"`{_rel(p, run_dir)}`" for p in sorted(plan_dir.rglob("*")) if p.is_file()))
     for lay in result.get("layers", []) if len(result.get("layers", [])) > 1 else []:
         lines.append(f"- layer {lay.get('layer')} report: `{_rel(Path(lay['report']), run_dir)}` (scopes: {', '.join(lay.get('scopes', []))})")
@@ -454,9 +454,13 @@ SCRIPT_TOOLS = ("REPL",)      # Claude Code's Code Mode: the tool that runs a sc
 CACHE_SHORT_S = 300      # the host's default cache lifetime for agents of a run (five minutes)
 
 
+ENDS = ("this session was started with `claude -p`: it ends {:g} minutes after your last turn and stops a run that is still working. CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0, set before "
+        "it starts (`crucible-claude -p` does it), makes it wait. A run that was stopped goes on where it was with `launch <folder> --resume` in any session")
+
+
 def host_info() -> dict:
     """Facts about the host session that decide how fast and how cheaply a run goes. They are fixed when the session
-    starts: a front desk can report them, not change them. Reads three named environment variables and one key of the
+    starts: a front desk can report them, not change them. Reads a few named environment variables and one key of the
     user's Claude Code settings, nothing else."""
     surface = os.environ.get("CLAUDE_CODE_ENTRYPOINT") or "unknown"
     cap_env = os.environ.get("CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS")
@@ -479,10 +483,16 @@ def host_info() -> dict:
     if ttl != "1h":
         advice.append("agents keep their cache five minutes, so a command that runs longer makes the agent pay for its whole context again; "
                       "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h, set before the session starts, avoids that")
-    return {"surface": surface, "max_live": cap, "max_live_set": bool(cap_env), "cache_ttl": ttl,
+    ends = None      # `claude -p` stops what still works in the background so many minutes after its last turn
+    if surface == "sdk-cli":
+        try:
+            ends = int(os.environ.get("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS") or 600000) / 60000 or None
+        except ValueError:
+            ends = 10
+    return {"surface": surface, "max_live": cap, "max_live_set": bool(cap_env), "cache_ttl": ttl, "ends_after_min": ends,
             "code_mode_asked": os.environ.get("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE") == "1",
             "usage_limit_wait": surface == "cli",     # only a terminal session waits for a usage limit to reset and carries on by itself
-            "advice": advice, "how": "start the session with `crucible-claude` (it sets both), or put them in the `env` block of ~/.claude/settings.json"}
+            "advice": advice, "how": "start the session with `crucible-claude` (it sets them), or put them in the `env` block of ~/.claude/settings.json"}
 
 
 def _agent_stats(path: Path) -> dict:
@@ -1070,6 +1080,8 @@ def desk() -> int:
     m = re.search(r"const ENGINE_VERSION = '([^']+)'", (REPO / "engine" / "crucible-engine.js").read_text())
     print(f"crucible {m.group(1) if m else '?'}; this session: {h['surface']}, up to {h['max_live']} agents at once, agent cache {h['cache_ttl']}"
           + ("; it waits out a usage limit by itself" if h["usage_limit_wait"] else "; a usage limit pauses a run"))
+    if h["ends_after_min"]:
+        print(ENDS.format(h["ends_after_min"]))
     for a in h["advice"]:
         print(f"for a run of 30 agents or more, worth a line at approval: {a} ({h['how']})")
     print("this week: " + (f"{w['used']:g}% used" + (f", resets in {w['hours_to_reset']:g} hours" if w.get("hours_to_reset") else "") + f" (as of {w['minutes_old']} minutes ago)" if w else "what is used is not known in this session"))
@@ -1385,7 +1397,7 @@ def save(output_file: Path, run_dir: Path, transcript_arg=None, run_id_arg=None,
     if result is not None and result.get("planOnly"):      # a plan that waits for the user's word
         import crucible_launch as cl
         print(cl.keep_plan(run_dir, result))
-        print(f"next: show the user the approach and its cost and ask (SKILL.md section 3). Changes go into approved-plan.json; then `launch {run_dir} --approved`")
+        print(f"next: show the user the approach and its cost and ask (SKILL.md section 3). They agree: `launch {run_dir} --approved`. They want a change: put it into approved-plan.json and price it with `launch {run_dir} --check`")
         return 0
     if result is not None and result.get("paused"):
         return _set_paused(run_dir, result)
@@ -1486,12 +1498,23 @@ def save(output_file: Path, run_dir: Path, transcript_arg=None, run_id_arg=None,
     if ans.exists():
         print(f"next: read {ans} and give it to the user (SKILL.md section 4)")
     elif syn.get("inline") and r0.get("claimPath") and Path(r0["claimPath"]).exists():
-        print(f"next: no answer.md, this run had a single part: write the answer from its claim file {r0['claimPath']} (SKILL.md section 4)")
+        left = _left_open(r0)
+        for x in left:
+            print(f"left open: {x}")
+        print(f"next: no answer.md, this run had a single part: write the answer from its claim file {r0['claimPath']}" + (" and heed the lines `left open`" if left else "") + " (SKILL.md section 4)")
     elif syn.get("inline"):  # the part failed before any round, or its claim file was never written (engine :817)
         print(f"next: no answer.md, and the single part (ended {r0.get('final')}) left no claim file: it was not solved; answer from {run_dir / 'report.md'} and {r0.get('dir')} (SKILL.md section 4)")
     else:  # the synthesizer or closer failed or returned nothing
         print(f"next: this session returned no answer (answer.md was not written): say so first, then answer from {run_dir / ('report.md' if result.get('results') else 'checkpoint.json')} and the claim files it lists (SKILL.md section 4)")
     return 0
+
+
+def _left_open(r: dict) -> list:
+    """What the checker and the reviewers of a part found and nobody mended, a line each. In a larger run the synthesizer
+    is given it; a run with a single part has none."""
+    line = lambda t: re.sub(r"\s+", " ", str(t)).strip()
+    found = [line(o.get("issue")) + (f" [{line(o['where'])}]" if o.get("where") else "") for o in r.get("open") or [] if o.get("issue")]
+    return [*found, *[line(c) for c in r.get("caveats") or [] if line(c)]]
 
 
 def _week_use(run_dir: Path, result: dict, metrics: dict):
@@ -1508,7 +1531,8 @@ def _week_use(run_dir: Path, result: dict, metrics: dict):
         base = float(rates.get("factor") or cl.base_factor())      # as that launch was priced: a promotion may have ended since
         # what the office mod summed up while they worked is the better figure; tokens need no mod
         whole = sum(_drew(a, w) for a in agents)
-        return {"expected": m["expected"], "measured": round(m.get("measured") or tokens, 2), "drawn": round(whole, 2), "by": "office" if m.get("measured") else "tokens",
+        shown = ((cl._read(cl.lay(run_dir) / "planned.json", {}) or {}).get("cost") or {}).get("minutes")
+        return {**({"minutes_shown": shown} if shown else {}), "expected": m["expected"], "measured": round(m.get("measured") or tokens, 2), "drawn": round(whole, 2), "by": "office" if m.get("measured") else "tokens",
                 "factor_used": opts.get("factor") or base, "factor_base": base, "week_used": m.get("weekUsed")}
     except Exception as e:      # bookkeeping must never block giving the user their answer
         print(f"share of the week not computed: {e}")

@@ -3,6 +3,7 @@
 import { run } from './mock.mjs'
 import { organisation } from './organisation.mjs'
 import { nothingLost } from './kept.mjs'
+import { promises } from './promises.mjs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -470,6 +471,7 @@ for (const sc of ['own', 'fix', 'stop', 'reg']) { const a = await run(engine, sc
   check('split: a plan with parts side by side is not', !res.plan.lint.some(l => /no two scopes can run at the same time/.test(l)) && res.plan.whySplit === 'three components, each with its own tests') }
 await organisation(engine, check)
 await nothingLost(engine, check)
+await promises(engine, check)
 // The Python parts run side by side: they do not share anything, and one after the other they were most of the suite's time.
 // `node tests/run.mjs --engine` leaves them out.
 if (!process.argv.includes('--engine')) {

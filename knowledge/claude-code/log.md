@@ -3,7 +3,7 @@
 ## 2026-12-24
 * **Creation**: Added a digest of the release notes from 2.1.329 to 2.1.357 (310 rows, one reader). The documentation pages were not read again: concepts outside `releases/`, `experiments/` and `playbooks/` still describe 2.1.328.
 * **Creation**: Added four experiments on 2.1.358: [hooks that see every agent](/experiments/mods-see-every-agent-of-a-run.md), [a skill folder as a plugin](/experiments/a-skill-folder-is-a-plugin.md), [data files and waiting](/experiments/workflow-scripts-load-data-and-wait.md), [the order a resume depends on](/experiments/resume-depends-on-the-order-of-agents.md).
-* **Correction**: Agents are compacted near 367K tokens since 2.1.334: [context growth](/experiments/context-growth-without-compaction.md) said they never are. [What crucible uses](/playbooks/what-crucible-uses.md) follows v6.0; the row on the advisor is gone because the host switches it off on 2027-01-05.
+* **Correction**: Agents are compacted near 367K tokens since 2.1.334: [context growth](/experiments/context-growth-without-compaction.md) said they never are. [What crucible uses](/playbooks/what-crucible-uses.md) follows v6.0; the row on the advisor is gone because the host switches it off on 2027-01-05. It names the ten minutes after which `claude -p` stops a running workflow.
 
 ## 2026-11-20
 * **Creation**: Added [helper sessions, counted and closed](/experiments/helper-sessions-counted-and-closed.md): the launcher that makes nesting safe to use, its live tests, and what solvers did with it. The playbook now lists nested helpers as used.

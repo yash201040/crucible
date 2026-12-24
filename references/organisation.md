@@ -30,19 +30,19 @@ Not reasons: "it is important" (rate it harder instead: stronger model, two chec
 
 Read "→" as "then" (`depends_on`), "∥" as "side by side". Small tasks of every kind are one part.
 
-**Company or stock.** Facts rebuilt from the filings (make) → business and market (make) ∥ value (estimate) ∥ the case against (make, apart from the case for, with its own search). The checker rebuilds the decisive numbers. Often wrong: three "analysts" reading the same summary; a target price without the range.
+**Company or stock.** Facts rebuilt from the filings (make) → business and market (make) ∥ value (estimate) ∥ the case against (make, apart from the case for, with its own search). The checker rebuilds the decisive numbers. Asked whether to buy: how much of their savings belongs in it at all is part of the answer. Often wrong: three "analysts" reading the same summary; a target price without the range.
 
 **Biology and medicine as research.** Question and inclusion rules written down first (make) → search (find: seats by database and by citation trail) → reading the studies (parts by group of studies; a team above about twenty) → the question itself (settle, by strength of evidence, not by number of papers). Novelty is a part of its own: papers, patents, registries, apart from whoever had the idea.
 
-**Mathematics to prove or debunk.** The exact statement from the source (make, by someone who will not prove it) ∥ is it solved already (find) → counterexamples by program (make) ∥ the proof, step by step (find) ∥ a proof or repair of one's own (make, apart from the reading). rethink_after: the first two. Often wrong: a correct proof of an easier statement.
+**Mathematics to prove or debunk.** The exact statement from the source (make, by someone who will not prove it) → is it solved already (find) ∥ counterexamples by program (make): cheap, and either can end it → the proof, step by step (find) ∥ a proof or repair of one's own (make, apart from the reading). rethink_after: the first three. Often wrong: a correct proof of an easier statement.
 
-**A person's health question.** Warning signs that need a doctor now (make, first, apart from the rest: it must not know the harmless explanation) → what the guidelines and studies say for this person (settle) ∥ medicines, interactions, doses (find). Facts the person left out are asked for or stated as open. A warning sign ends the research. Two or three parts, never a panel of "specialists".
+**A person's health question.** Warning signs that need a doctor now (make, first; `withhold` the harmless explanation the person or anyone offers) → what the guidelines and studies say for this person (settle) ∥ medicines, interactions, doses (find). Facts the person left out are asked for or stated as open. A warning sign ends the research. Two or three parts, never a panel of "specialists".
 
 **Facts from social media or sources that disagree.** The claims, one by one (make) → for each group of claims: where it first appeared (trace) and what speaks for and against (settle) → one account that says what is established, disputed and unknown. Count origins, not mentions.
 
 **A change in a code base.** One part, nearly always. Larger: how it works now (make, changes nothing) → the thinnest version that runs end to end → the components, each with its own files and tests ∥ the end-to-end proof. One owner per interface, lines to those who use it.
 
-**An experiment, also in reinforcement learning.** Question, measure, baseline and stopping rule fixed before the first run (make) ∥ leaks and shortcuts in data, environment and reward (find) → the runs (one part per question, not per run) → what the numbers show (settle or estimate, apart from whoever ran them). The final measure lies outside the reach of who is being measured.
+**An experiment, also in reinforcement learning.** Question, measure, baseline and stopping rule fixed before the first run (make) ∥ leaks and shortcuts in data, environment and reward (find) → the runs (one part per question, not per run) → what the numbers show (settle or estimate: someone else, from the raw results before reading what the runners made of them). The final measure lies outside the reach of who is being measured.
 
 **Something ambitious and new.** Stage one explores: what exists and why it was not enough (find) ∥ the riskiest assumption tried in the cheapest way (make) ∥ what the user cannot do without (make). Look at the plan again. Stage two builds: the thin version end to end, then teams per subsystem whose leads plan them from what is known by then, and the proof on a real case. Hardening last.
 
@@ -58,7 +58,8 @@ Read "→" as "then" (`depends_on`), "∥" as "side by side". Small tasks of eve
 
 A part gets the results it lists as needs, and may write to its siblings, to the teams it is in, and along the lines the plan opened. Everything else is closed, so open what is needed and give the reason.
 - Never pass on what is expected or hoped for, what another finder found, or reassurance ("this was checked"): it stops people from looking.
-- What is `apart` stays apart in both directions, and one of the two cannot need the other's result.
+- What is `apart` stays apart in both directions, and one of the two cannot need the other's result. A part that comes first needs no wall: it cannot see what does not exist yet.
+- The user's words reach every part. Where they would steer one (their own guess, the answer they hope for), `withhold` names what that part is not told; its statement then has to hold all it needs.
 - A limit the user set (do not touch, not more than, only from) goes down in their words, not reworded.
 
 ## 5. Signs that the shape is wrong

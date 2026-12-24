@@ -19,10 +19,10 @@ A run starts many agent sessions on your subscription or API account. You see it
 These are the engine's own estimates, from what 740 agents of earlier runs used. The two large runs so far (280 and 302 agents) come to about 64% and 88% of such a week.
 
 What keeps this in hand:
-- **You approve the approach and its price first**, and can ask for less or cancel.
-- **Every run has a ceiling**: the estimate plus some room, or your own `--budget 5%`. At the ceiling it starts nothing new, writes the best answer the finished work supports, and can be continued later.
+- **You approve the approach first**, with its price and a rough time, and can change it, ask for less or cancel. A changed plan is priced again. Where the work goes in stages, the price holds the later ones as far as they can be foreseen.
+- **Every run has a ceiling**: the estimate plus some room, or your own `--budget 5%`. Everything the run starts counts. At the ceiling it starts nothing new, writes the best answer the finished work supports, and can be continued later.
 - **You can stop it at any time** and lose nothing that is finished.
-- **`--budget rest`** is for the opposite case, a week that ends with most of it unused: everything that is left is room for the task. It is room and not a target. A small task stays small.
+- **`--budget rest`** is for the opposite case, a week that ends with most of it unused: everything that is left is room for the task. It is room and not a target: a small task stays small. And it ends with that week: a run that is still at work at the reset writes its answer and does not go on into the new one.
 
 Start with a small question at `--depth quick` to see a run on your account. On a smaller plan put `"week_factor"` into `~/.crucible/local/local.json` (about 4 for a quarter of the allowance), so that the percentages are yours.
 
@@ -94,7 +94,6 @@ You can also just say it: "how far is it", "stop", "one more thing: …", "use w
 - against: The case against, with its own search (needs facts; kept apart from for)
 - for: The case for: products, market, management (needs facts; kept apart from against)
 - value: What a share is worth (independent estimates; 3 agents who do not see each other; essential; needs facts)
-- open: What could not be found, and how much it matters (needs for, against, value)
 ```
 
 **One maker with one checker is the default.** Studies and our own runs say the same: a team does worse than one agent on what one agent can hold. Every step above that carries its reason in the plan, and there are four: too big for one session, independent parts, eyes that must not influence each other, or something that is not known yet. The steps:
@@ -107,7 +106,7 @@ You can also just say it: "how far is it", "stop", "one more thing: …", "use w
 
 **How a part is settled.** An agent that will not do the work writes the list of checks first. A maker works, and a checker tries its result without seeing the reasoning or who made it. Only a wrong behaviour or a failed check on the list sends it back, twice at most. Then a referee rules, one repair is tried, and only if that fails do further attempts start. What survives is attacked once more by reviewers with different questions. Whoever writes the final answer has it held against the record and your words by someone else.
 
-**Who knows what.** A part gets the results it needs, your words, and nothing about what others expect. It can leave a note for the parts next to it, for the teams above it, and along the lines the plan opened; the engine and the office deliver it, and the receiver answers it on its evidence. Everything else is closed: a checker does not see the maker's reasoning, and units that were set apart see nothing of each other. Two parts that would change the same file never run at the same time.
+**Who knows what.** A part gets the results it needs, your words, and nothing about what others expect. It can leave a note for the parts next to it, for the teams above it, and along the lines the plan opened; the engine and the office deliver it, and the receiver answers it on its evidence. Everything else is closed: a checker does not see the maker's reasoning, and units that were set apart see nothing of each other. Where your own words would steer a part (your guess, the answer you hope for), the plan can keep them from it. Two parts that would change the same file never run at the same time.
 
 ## The office
 
@@ -126,7 +125,7 @@ What a run has finished is never done twice. Every launch hands the results of e
 
 ## Settings of the host that matter
 
-Two settings of Claude Code matter more to a long run than anything in crucible's prompts. They are read when a session starts, so crucible can only report them. `bin/crucible-claude` starts a session with both.
+Two settings of Claude Code matter more to a long run than anything in crucible's prompts. They are read when a session starts, so crucible can only report them. `bin/crucible-claude` starts a session with them.
 
 | Setting | Default | What the first large run showed | `crucible-claude` sets |
 |---|---|---|---|
@@ -134,6 +133,8 @@ Two settings of Claude Code matter more to a long run than anything in crucible'
 | `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL`: how long an agent's context stays cached | 5 minutes | 318 commands took longer, and the agent paid for its context again: 57% of all that was written to the cache | 1 hour |
 
 Link `bin/crucible-claude` into a folder on your path, or put both into the `env` block of `~/.claude/settings.json`, which also covers apps. Take a lower number of agents if your machine struggles when many of them run builds.
+
+**From a script** (`claude -p "/crucible --go …"`): such a session ends ten minutes after its last turn and stops a run that is still at work. `crucible-claude -p` waits for it (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`). A run that was stopped goes on where it was, in any session: `/crucible --continue <folder>`.
 
 **Code Mode**, in which an agent writes one script for many tool calls, exists only in an interactive `claude` in a terminal. `crucible-claude` turns it on, and the agents of every run started there have it. An app, an SDK and `claude -p` do not. crucible does not depend on it: on five small tasks it changed nothing (15 model calls without, 17 with). The office holds inside such scripts as well, and every run records whether it was on.
 
@@ -153,7 +154,7 @@ Claude Code gives the agents of a run no tool to start agents. A maker with a ve
 
 The framework names no data tool and knows nothing about your setup. What is yours goes into `~/.crucible/local/`:
 - `front-desk.md`: extra rules in plain words, shown to the front desk at the start of every run ("when the request contains `/mytool`, pass …");
-- `local.json`, all optional: `paid_ledger` (a JSONL of paid calls), `fetch_cache` (a folder), `flags` (what a flag of your own adds to a run: `{"/mytool": {"dataTool": "…", "dataRules": "<file>"}}`), `args` (what every run gets) and `week_factor`.
+- `local.json`, all optional: `paid_ledger` (a JSONL of paid calls), `fetch_cache` (a folder), `flags` (what a flag of your own adds to a run: `{"/mytool": {"dataTool": "…", "dataRules": "<file>"}}`), `args` (what every run gets, such as `hostNote`: a line about this machine that every agent should know) and `week_factor`.
 
 `routing.json` says which model and effort fills each role, per profile. `scripts/crucible_agent.py` can run a single agent on any OpenRouter model (profile `mixed`, for a checker from another family); where its key is goes into `~/.crucible/providers.json`, never into this folder.
 

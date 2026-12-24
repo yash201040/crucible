@@ -47,7 +47,9 @@ export async function promises(engine, check) {
   // ── how long ──
   { const side = planOf(['a', 'b', 'c', 'd'].map(i => unit(i, { difficulty: 'moderate' }))), chain = planOf(['a', 'b', 'c', 'd'].map((i, n, all) => unit(i, { difficulty: 'moderate', depends_on: n ? [all[n - 1]] : [] })))
     const many = { host: { max_live: 64 } }, s = (await priced(side, 'standard', many)).cost.minutes, c = (await priced(chain, 'standard', many)).cost.minutes, few = (await priced(side, 'standard', { host: { max_live: 1 } })).cost.minutes
-    check('time: the plan names a span of minutes, longer where parts wait for each other or few agents work at once', [s, c, few].every(m => m && m.length === 2 && m[0] > 0 && m[0] < m[1]) && c[1] > 2 * s[1] && few[1] > 2 * s[1], JSON.stringify({ side: s, chain: c, few })) }
+    check('time: the plan names a span of minutes, longer where parts wait for each other or few agents work at once', [s, c, few].every(m => m && m.length === 2 && m[0] > 0 && m[0] < m[1]) && c[1] > 2 * s[1] && few[1] > 2 * s[1], JSON.stringify({ side: s, chain: c, few }))
+    const half = (await priced(side, 'standard', { ...many, calib: { factor: 1, pace: 0.5 } })).cost.minutes
+    check('time: what earlier runs took corrects it', Math.abs(half[0] - s[0] / 2) <= 1 && Math.abs(half[1] - s[1] / 2) <= 1, JSON.stringify([half, s])) }
 
   // ── the rest of a week ends with that week ──
   { const plan = planOf([unit('a', { priority: 1 }), unit('b', { depends_on: ['a'] }), unit('c', { depends_on: ['b'] })])

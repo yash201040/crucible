@@ -434,6 +434,23 @@ class Week(Base):
         self.assertEqual((round(c["factor"] / c["base"], 2), c["runs_measured"]), (1.5, 3))
 
 
+    def test_how_long_earlier_runs_took_corrects_the_time_shown_for_the_next(self):
+        reg = self.here / "registry.jsonl"
+        row = lambda minutes, **m: json.dumps({"runDir": f"/r/{minutes}", "efficiency": {"active_s": minutes * 60}, "meter": {"minutes_shown": [60, 180], "pace_used": 0.5, "wrapped": False, **m}}) + "\n"
+        reg.write_text(row(120) + row(60) + row(30) + row(5, wrapped=True) + json.dumps({"runDir": "/old", "efficiency": {"active_s": 99999}}) + "\n")
+        self.assertEqual(json.loads(self.cr("week"))["calibration"]["pace"], 0.25)      # half of what was shown, and that was already halved
+        rd = self.new()
+        self.assertEqual(self.launch(rd, "--plan")[1]["calib"]["pace"], 0.25)
+
+    def test_a_saved_run_keeps_the_time_it_was_approved_with(self):
+        rd = self.planned("--approved")
+        (rd / ".launches" / "planned.json").write_text(json.dumps({"cost": {"minutes": [20, 60], "calibration": {"pace": 0.4}}}))
+        d = self.host(rd, "wf_1", [("a1", "solver:s1:r1", "c1", {"status": "claim", "claim": "five"}, 10)])
+        self.cr("save", self.result(rd, meter={"expected": 1.5}), rd, "--transcript", d)
+        m = json.loads((self.here / "registry.jsonl").read_text().splitlines()[-1])["meter"]
+        self.assertEqual((m["minutes_shown"], m["pace_used"], m["wrapped"]), ([20, 60], 0.4, False))
+
+
 class Replay(Base):
     def test_large_results_are_split_over_files_and_one_that_fits_none_is_left_out(self):
         rd, keep = self.here / "run", cl.DATA_MAX

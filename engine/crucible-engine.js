@@ -175,7 +175,7 @@ const MIN_ROUNDS_BEFORE_EXHAUST = 2
 // a promotion less). A session with the office mod measures the real figure while it runs, and the ceiling follows it.
 const PCT = { solver: 0.35, contract: 0.22, repair: 0.2, seat: 0.2, critic: 0.14, critic2: 0.14, join: 0.14, verify: 0.1, reflector: 0.09, debunker: 0.08, look: 0.08, synth: 0.08, fetcher: 0.07,
   repair_check: 0.055, gaps: 0.05, answer_check: 0.05, rethink: 0.05, lead: 0.05, planner: 0.04, answer_fix: 0.04, referee: 0.04, plan_critic: 0.035, lead_critic: 0.035, strategist: 0.04, appeal: 0.03, sort: 0.03, relay: 0.01, ...((A.calib && A.calib.pct) || {}) }
-const CALIB = { perAgent: 0.2, factor: Math.max(0.1, +(A.calib && A.calib.factor) || 1) }   // perAgent: an average agent of a run on Opus
+const CALIB = { perAgent: 0.2, factor: Math.max(0.1, +(A.calib && A.calib.factor) || 1), pace: Math.max(0.1, +(A.calib && A.calib.pace) || 1) }   // perAgent: an average agent of a run on Opus; pace: how long earlier runs took against what they were shown
 // Helpers (v5.5): an agent of a run has no tool to start agents, but a solver can hand bulk work that carries no claim
 // of its own (reading a large body of material, a wide search, a long build or test run) to a child session, and that
 // child to another. The engine cannot see such a session, so everything that must hold is done by the installation's
@@ -216,22 +216,25 @@ const tally = () => ({ n: 0, pct: 0, min: 0 })
 const plus = (t, u, f = 1) => { t.n += u.n * f; t.pct += u.pct * f; t.min += (u.min || 0) * f; return t }
 const pctOf = (role, tn) => (PCT[role] || 0.1) * wOf(eff(role, tn)) * CALIB.factor
 const more = (t, role, k, tn) => (k > 0 ? plus(t, { n: 1, pct: pctOf(role, tn), min: minOf(role, tn) }, k) : t)
-// Minutes an agent works, by role: the averages of 740 agents of earlier runs, nearly all on moderate and hard parts; the
-// roles new in v6 and the pace of the other difficulties are guesses. Only for the "takes about ..." at approval.
-const MIN = { solver: 37, contract: 22, critic: 15, critic2: 15, debunker: 9, repair: 27, repair_check: 11, referee: 4, seat: 20, sort: 4, verify: 10, look: 10, join: 15, lead: 4, planner: 4, rethink: 4, gaps: 3, synth: 8, answer_check: 5, fetcher: 8, reflector: 7 }
-const PACE = { trivial: 0.1, easy: 0.3, moderate: 0.8, hard: 1, frontier: 1.5 }
-const minOf = (role, tn) => (MIN[role] || 5) * (tn ? PACE[tn] : 1)
-// the time a unit takes when nothing has to queue: its steps one after the other, a team's parts by their longest chain
-function timeOf(sc) {
+// Minutes an agent works, by role and by how hard its part is (trivial, easy, moderate, hard, frontier): the averages of 440
+// agents of earlier runs. The frontier column and the roles new in v6 are guesses. Only for the "takes about ..." at approval.
+const MIN = { solver: [1, 8, 26, 65, 90], contract: [5, 10, 22, 34, 45], critic: [2, 8, 13, 22, 30], debunker: [2, 5, 9, 9, 12], repair: [2, 10, 24, 50, 70], repair_check: [1, 3, 12, 12, 15], referee: [1, 2, 2, 6, 8],
+  seat: [1, 6, 15, 30, 40], join: [1, 5, 10, 18, 25], verify: [1, 4, 8, 12, 15], sort: 3, lead: 4, planner: 4, rethink: 4, gaps: 3, synth: 8, answer_check: 5, fetcher: 8, reflector: 7 }
+MIN.critic2 = MIN.critic; MIN.look = MIN.verify
+const minOf = (role, tn) => { const m = MIN[role] || 5; return Array.isArray(m) ? m[tn ? Object.keys(TIERS).indexOf(tn) : 2] : m }
+// the time a unit takes when nothing has to queue: its steps one after the other, a team's parts by their longest chain;
+// again = 0 when everything is accepted at the first try, 1 with the rounds and repairs such a part usually needs
+function timeOf(sc, again) {
   const T = tierOf(sc), tn = tierName(sc), m = r => minOf(r, tn), once = m('solver') + m('critic'), kids = isTeam(sc) ? kidsOf(sc.id) : []
-  const first = isTeam(sc) ? (kids.length ? chainOf(kids) : MIN.lead + 1.5 * timeOf({ id: `${sc.id}.?`, parent: sc.id, difficulty: 'moderate' })) + m('join') + m('critic')
+  const first = isTeam(sc) ? (kids.length ? chainOf(kids, again) : MIN.lead + 1.5 * timeOf({ id: `${sc.id}.?`, parent: sc.id, difficulty: 'moderate' }, again)) + m('join') + m('critic')
     : seatsOf(sc).length ? m('seat') + (shapeOf(sc) === 'find' ? m('sort') + m('verify') : 0) + m('join') + m('critic') : once
-  return (T.contract && !sc.contract_path ? m('contract') : 0) + first + Math.max(0, T.exp - 1) * once + (T.panel ? m('debunker') + 0.75 * (m('repair') + m('repair_check')) : 0) + (T.fan ? P_OPEN[tn] * (m('referee') + 1.5 * T.branchDepth * once) : 0)
+  return (T.contract && !sc.contract_path ? m('contract') : 0) + first + (T.panel ? m('debunker') : 0)
+    + again * (Math.max(0, T.exp - 1) * once + (T.panel ? 0.75 * (m('repair') + m('repair_check')) : 0) + (T.fan ? P_OPEN[tn] * (m('referee') + 1.5 * T.branchDepth * once) : 0))
 }
-const chainOf = xs => {
+const chainOf = (xs, again) => {
   const ys = xs.map(x => ({ ...x })), by = new Map(ys.map(y => [y.id, y])), end = new Map()
   writeOrder(ys)
-  const at = y => { if (!end.has(y.id)) { end.set(y.id, 0); end.set(y.id, Math.max(0, ...[...(y.depends_on || []), ...(y.after || [])].filter(d => by.has(d)).map(d => at(by.get(d)))) + timeOf(y)) } return end.get(y.id) }
+  const at = y => { if (!end.has(y.id)) { end.set(y.id, 0); end.set(y.id, Math.max(0, ...[...(y.depends_on || []), ...(y.after || [])].filter(d => by.has(d)).map(d => at(by.get(d)))) + timeOf(y, again)) } return end.get(y.id) }
   return Math.max(0, ...ys.map(at))
 }
 function expect(sc) {
@@ -2543,10 +2546,11 @@ CEIL = Math.round(+A.maxAgents) || (TYPED ? REPLAY.size + lead + Math.max(3, Mat
 const pctAt = n => METER.exp + Math.max(0, n - SPAWNED - (REPLAY.size - METER.replayed)) * METER.mean
 // a ceiling typed as a number of agents is a promise about agents; any other is a promise about the share of the week
 METER.share = +A.maxAgents ? null : TYPED ? TYPED - FOR_HELP : pctAt(CEIL)
-// how long it takes: the longest chain of steps, or all the work shared among as many agents as this session runs at once
-const SLOTS = Math.max(1, +(A.host && A.host.max_live) || 6)
-const TIME = Math.max(REST.min / SLOTS * 1.2, chainOf(topOf(plan)) * Math.max(0.2, Math.min(1, FIRST.n / Math.max(1, planCost(plan, () => 1, false).n))) + LATER.reduce((n, x) => n + MIN.planner + timeOf(x) + MIN.synth, 0) + (plan.complexity_tier === 'S' ? 0 : MIN.gaps * D.gapIters + MIN.synth + MIN.answer_check))
-const COST = { estimate: costOf(SPAWNED + REPLAY.size - METER.replayed + ESTIMATE, METER.exp + REST.pct), ...(LATER.length ? { first: costOf(SPAWNED + REPLAY.size - METER.replayed + Math.ceil(FIRST.n), METER.exp + FIRST.pct) } : {}), minutes: [Math.round(TIME * 0.6), Math.round(TIME * 1.7)], ceiling: costOf(CEIL, METER.share || pctAt(CEIL)), calibration: CALIB, routing: RT.profile, finished: REPLAY.size,
+// how long it takes: the longest chain of steps, or all the work shared among as many agents as this session runs at once;
+// from "everything holds at the first try" to somewhat more than such parts usually need
+const SLOTS = Math.max(1, +(A.host && A.host.max_live) || 6), LEFT = Math.max(0.2, Math.min(1, FIRST.n / Math.max(1, planCost(plan, () => 1, false).n)))
+const takes = again => CALIB.pace * Math.max(REST.min / SLOTS * (again ? 1.2 : 0.6), chainOf(topOf(plan), again) * LEFT + LATER.reduce((n, x) => n + MIN.planner + timeOf(x, again) + MIN.synth, 0) + (plan.complexity_tier === 'S' ? 0 : MIN.gaps * (again ? D.gapIters : 1) + MIN.synth + MIN.answer_check))
+const COST = { estimate: costOf(SPAWNED + REPLAY.size - METER.replayed + ESTIMATE, METER.exp + REST.pct), ...(LATER.length ? { first: costOf(SPAWNED + REPLAY.size - METER.replayed + Math.ceil(FIRST.n), METER.exp + FIRST.pct) } : {}), minutes: [Math.round(takes(0)), Math.round(takes(1) * 1.2)], ceiling: costOf(CEIL, METER.share || pctAt(CEIL)), calibration: CALIB, routing: RT.profile, finished: REPLAY.size,
   critical: CRIT_ON ? topOf(plan).filter(isCrit).map(x => x.id) : null, criticalAgents: CRIT_ON ? Math.ceil(topOf(plan).filter(isCrit).reduce((n, x) => n + scopeCost(x), 0)) : null }
 // helpers: a share of the ceiling, in average agents on the strongest routine model; shown as part of the ceiling, enforced by the launcher
 if (HELP) {

@@ -320,18 +320,19 @@ def base_factor(where=None, at=None) -> float:
 
 
 def calibration() -> dict:
-    """The factor the engine gets. Runs that were measured (the office mod reports what their agents drew) correct it."""
+    """What the engine's estimates are multiplied with, learned from the last five runs that were measured: "factor" for the
+    share of a week (the office mod reports what the agents drew), "pace" for the time."""
     import crucible_run as cr
-    seen = []
+    seen, took = [], []
     for r in reversed(cr._registry_rows()):
-        m = r.get("meter") or {}
+        m, e = r.get("meter") or {}, r.get("efficiency") or {}
         if m.get("measured") and m.get("expected") and m.get("factor_used") and m.get("factor_base"):
             seen.append(m["measured"] / m["expected"] * m["factor_used"] / m["factor_base"])
-        if len(seen) == 5:
-            break
-    learned = max(0.4, min(2.5, statistics.median(seen))) if seen else 1.0
+        if m.get("minutes_shown") and e.get("active_s") and not m.get("wrapped"):
+            took.append(e["active_s"] / 60 / max(1, sum(m["minutes_shown"]) / 2) * (m.get("pace_used") or 1))
+    learned = lambda xs, lo, hi: max(lo, min(hi, statistics.median(xs[:5]))) if xs else 1.0
     b = base_factor()
-    return {"factor": round(b * learned, 3), "base": round(b, 3), "runs_measured": len(seen)}
+    return {"factor": round(b * learned(seen, 0.4, 2.5), 3), "base": round(b, 3), "runs_measured": len(seen[:5]), "pace": round(learned(took, 0.1, 4), 2)}
 
 
 def factor_of(rd: Path, d: Path) -> float:
@@ -541,7 +542,7 @@ def launch(rd: Path, argv: list) -> int:
     calib, used = calibration(), week()
     args = {"runDir": str(rd), "problem": problem, "context": context, "mode": o.get("mode") or "auto", "depth": o.get("depth") or "standard",
             "domainChecklist": _ref("domain-checks.md"), "orgGuide": _ref("organisation.md"), "routing": engine["routing"], "expectVersion": engine["version"],
-            "calib": {"factor": calib["factor"]}, "host": {**cr.host_info(), "week": used or None}, "codeMode": bool(o.get("codeMode"))}
+            "calib": {"factor": calib["factor"], "pace": calib["pace"]}, "host": {**cr.host_info(), "week": used or None}, "codeMode": bool(o.get("codeMode"))}
     args.update({"home": str(Path.home()), "cwd": o.get("cwd") or (str(rd.parents[2]) if rd.parent.name == "runs" else os.getcwd())})      # how agents read "~/x" and "src/x"
     args = {k: v for k, v in args.items() if v is not None}
     args.update(_local_args(o, o.get("session")))

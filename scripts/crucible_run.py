@@ -1531,8 +1531,9 @@ def _week_use(run_dir: Path, result: dict, metrics: dict):
         base = float(rates.get("factor") or cl.base_factor())      # as that launch was priced: a promotion may have ended since
         # what the office mod summed up while they worked is the better figure; tokens need no mod
         whole = sum(_drew(a, w) for a in agents)
-        shown = ((cl._read(cl.lay(run_dir) / "planned.json", {}) or {}).get("cost") or {}).get("minutes")
-        return {**({"minutes_shown": shown} if shown else {}), "expected": m["expected"], "measured": round(m.get("measured") or tokens, 2), "drawn": round(whole, 2), "by": "office" if m.get("measured") else "tokens",
+        cost = (cl._read(cl.lay(run_dir) / "planned.json", {}) or {}).get("cost") or {}      # the time shown at approval, for the next forecast
+        time_ = {"minutes_shown": cost["minutes"], "pace_used": (cost.get("calibration") or {}).get("pace") or 1, "wrapped": bool((result.get("budget") or {}).get("wrapped"))} if cost.get("minutes") else {}
+        return {**time_, "expected": m["expected"], "measured": round(m.get("measured") or tokens, 2), "drawn": round(whole, 2), "by": "office" if m.get("measured") else "tokens",
                 "factor_used": opts.get("factor") or base, "factor_base": base, "week_used": m.get("weekUsed")}
     except Exception as e:      # bookkeeping must never block giving the user their answer
         print(f"share of the week not computed: {e}")

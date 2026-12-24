@@ -92,7 +92,7 @@ class Handoff(Base):
     def test_a_started_helper_is_collected_later_and_unread_ones_are_counted(self):
         a, _ = self.start("FAKE:ok")
         b, _ = self.start("FAKE:ok")
-        self.assertTrue(self.until(lambda: self.rec(b)["status"] == "done"))
+        self.assertTrue(self.until(lambda: all(self.rec(x)["status"] == "done" for x in (a, b))))      # the first may end after the second
         self.assertEqual(h.summary(self.run_dir)["unread"], 2)
         r = self.call("wait", a, "--run", str(self.run_dir))
         self.assertIn(f"helper {a}: done", r.stdout)

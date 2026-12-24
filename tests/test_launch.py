@@ -251,6 +251,12 @@ class Record(Base):
         self.cr("save", self.result(self.here / "a folder that is gone"), a)        # the folder was moved: its result still counts
         self.assertTrue((a / "answer.md").exists())
 
+    def test_a_question_only_the_user_can_answer_is_named_for_them(self):
+        rd = self.new()
+        said = self.cr("save", self.result(rd, askUser=["Reading 1: per user.\nReading 2: per team."]), rd)
+        self.assertIn("ask: Reading 1: per user. Reading 2: per team.\n", said)
+        self.assertNotIn("ask:", self.cr("save", self.result(rd), rd))
+
     def test_a_checkpoint_is_the_same_by_any_path_and_never_older_than_the_last_launch(self):
         rd = self.planned("--approved")
         self.host(rd, "wf_1", [("a1", "solver:s1:r1", "c1", {"status": "claim", "claim": "five", "avenues": []}, 10), ("a2", "critic:s1:r1", "c2", {"verdict": "unrefuted", "objections": []}, 10)])

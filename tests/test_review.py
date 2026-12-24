@@ -406,6 +406,12 @@ class HostMeasures(unittest.TestCase):
             self.call("2026-11-20T10:30:00Z", "m4", read=41600, write=700)]))                # long silence but the cache held: no rebuild
         self.assertEqual((st["rebuilds"], st["rebuild_tokens"]), (1, 41000))
 
+    def test_an_agent_whose_memory_the_host_cut_short_is_counted(self):
+        st = cr._agent_stats(self.transcript([
+            self.call("2026-12-20T10:00:00Z", "m1", read=360000, write=7000), {"type": "system", "subtype": "compact_boundary", "timestamp": "2026-12-20T10:01:00Z"},
+            self.call("2026-12-20T10:02:00Z", "m2", write=40000)]))
+        self.assertEqual((st["compacted"], st["turns"], st["ctx_peak"]), (1, 2, 367010))
+
     def test_one_hour_writes_are_told_apart(self):
         st = cr._agent_stats(self.transcript([self.call("2026-11-20T10:00:00Z", "m1", write=30000, _1h=True)]))
         self.assertEqual(st["cache_write_1h"], 30000)

@@ -14,9 +14,9 @@ How to answer a question:
 ## The work (lens `work`)
 
 **1. efficiency: where did the agent time go?**
-Figures: agent time against wall time, agents alive at once (mean against peak), the share of time with two or fewer alive, estimate against use, the share of agent time on attempts that were not kept.
+Figures: agent time against wall time, agents alive at once (mean against peak), the share of time with two or fewer alive, estimate against use, the share of agent time on attempts that were not kept; the share of a week that was drawn against the one shown at approval, and how it divides into making, checking and arranging.
 Open: the slowest parts in `digest.json` (`parts`), `efficiency.json`.
-A problem looks like: a long thin tail on one serial chain; most attempt time discarded; use far above the estimate shown at approval.
+A problem looks like: a long thin tail on one serial chain; most attempt time discarded; use far above the estimate shown at approval; more spent on arranging than the parts gained by it.
 
 **2. loops: did any part go round without getting closer?**
 Figures: parts over two rounds, parts whose rounds did not shrink the blocking findings, findings by kind, parts whose acceptance list has a clause over an open set.
@@ -26,23 +26,25 @@ A problem looks like: rounds bought by findings of the last four kinds; the same
 
 **3. depth_breadth: was the effort where it mattered?**
 Figures: final states, final states of the essential parts, parts that never started, the difficulty given to each part against the rounds it took.
-Open: the plan (`plan/`), the success definition, the claims of the essential parts and the evidence behind them (was it executed, or only read?).
-A problem looks like: an essential part that never started or ended unsettled while extras were finished; a part rated easy that took every attempt; claims that rest on reading where a run was possible.
+Open: the plan (`plan/`), the success definition, the claims of the essential parts and the evidence behind them (was it executed, or only read?). `crucible_run.py tree <run>` shows how the work was organised.
+Look at the shape as well (since v6). For every team and every part with several finders: the reason the plan gave (`why`), and what it brought: items only one finder had, a contradiction only the joiner could see, a part that needed its neighbour's context. For every part that one agent did: was it more than one session held (question 6)?
+A problem looks like: an essential part that never started or ended unsettled while extras were finished; a part rated easy that took every attempt; claims that rest on reading where a run was possible; a team whose joined result says no more than its parts did; finders who all found the same; one agent buried under what should have been a team.
 
 **4. convergence_roles: did the parts converge, and was the work divided well?**
-Figures: how many parts ended fully accepted, issues raised about another part and the most frequent pairs, requests left unanswered.
-Open: three of the most frequent cross-part issues; what each part was told it owns.
-A problem looks like: the same missing piece raised many times by parts that could not act on it; two parts building the same thing; a part doing another part's work around a gap; nobody owning an item of the success definition.
+Figures: how many parts ended fully accepted, issues raised about another part and the most frequent pairs, requests left unanswered, notes passed on between parts, what the office refused, changes to the organisation on the way.
+Open: three of the most frequent cross-part issues; what each part was told it owns; `org/register-*.jsonl` (the register: who was who, what was refused and why).
+A problem looks like: the same missing piece raised many times by parts that could not act on it; two parts building the same thing; a part doing another part's work around a gap; nobody owning an item of the success definition; an agent that needed something the office refused it (then the plan closed too much), or parts meant to be apart that show each other's traces.
 
 ## The answer (lens `answer`)
 
 **5. merging: is the answer a faithful merge of the records?**
 Trace at least fifteen statements of `answer.md` and the handoff back to the claim files and records they rest on: figures, what is called settled, what is called open. Count how many are right, wrong, or unsupported.
+In a run with teams, take some of the statements from inside a team: did they survive two hand-overs with their limits and conditions? The digest counts the items a joiner did not account for.
 Compare the handoff's list of open items with the generated list below it (or, for an older run, with the open findings in `result.json`): what is missing?
 A problem looks like: a figure credited to a version that was not kept; an unsettled result presented as settled; open items that did not reach the handoff; contradictions between parts left standing without a word.
 
 **6. context_end: did the run hold its context and end well?**
-Figures: the largest context a solver carried, solvers over 300K, agents that returned nothing, whether the run wrapped up at its ceiling and what it then left unstarted.
+Figures: the largest context a solver carried, solvers over 300K, agents whose memory the host cut short, agents that returned nothing, whether the run wrapped up at its ceiling and what it then left unstarted.
 Open: the last hour of the journal; the answer's first lines.
 A problem looks like: solvers whose part was too large for one session; a run that ended at its ceiling without saying so first; an answer that does not tell the user what to do next.
 

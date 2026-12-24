@@ -18,7 +18,7 @@ can ask "what does the host offer that we do not use" and, after an update, "wha
 Needs no package. `build` uses PyYAML when it is installed, because readers' files are less regular than the bundle.
 The documentation text itself is never stored in the bundle: only our own notes on it, with a link and a hash per page.
 """
-import hashlib, json, os, re, sys, time, urllib.request
+import hashlib, json, os, re, ssl, sys, time, urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -348,7 +348,10 @@ def build(stage: Path, docs: Path, at: str, stale: str, keep=("release", "experi
 
 def _get(url: str) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": "docs-indexer"})
-    with urllib.request.urlopen(req, timeout=120) as r:
+    trust = ssl.create_default_context()
+    if not trust.get_ca_certs() and os.path.exists("/etc/ssl/cert.pem"):      # python.org's build for the Mac comes without any
+        trust.load_verify_locations("/etc/ssl/cert.pem")
+    with urllib.request.urlopen(req, timeout=120, context=trust) as r:
         return r.read().decode("utf-8", "replace")
 
 

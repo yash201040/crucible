@@ -1,7 +1,7 @@
 ---
 type: "Experiment"
-title: "No agent of the first large run compacted; capping context earlier would save little"
-description: "Agents grew to 677K tokens at most and never compacted. Only 4% of all cache reads happened above a context of 400K, so an earlier cap is not worth what compaction loses."
+title: "Capping context earlier saves little; since 2.1.334 the host cuts sessions short near 367K by itself"
+description: "In the first large run agents grew to 677K tokens and only 4% of all cache reads happened above 400K. Since release 2.1.334 agents are compacted near 367K tokens, so a part that needs more than that loses detail on the way."
 tags: [context, compaction, cost]
 kind: "behavior"
 maturity: "unlabelled"
@@ -26,7 +26,7 @@ stale_after: "2027-01-19T00:00:00Z"
 
 # Question
 
-Models with a one-million-token window compact at about 967K by default ([auto-compact window](/model-and-responses/model-config/set-auto-compact-window.md)). Every model call re-reads the context. Would capping an agent's context at 300K or 400K ([per subagent](/agents-and-parallel-work/sub-agents/subagent-auto-compaction.md)) save much?
+When this was tested, models with a one-million-token window compacted at about 967K by default ([auto-compact window](/model-and-responses/model-config/set-auto-compact-window.md); that page describes 2.1.328). Every model call re-reads the context. Would capping an agent's context at 300K or 400K ([per subagent](/agents-and-parallel-work/sub-agents/subagent-auto-compaction.md)) save much?
 
 # What the first large run shows
 
@@ -41,6 +41,19 @@ Models with a one-million-token window compact at about 967K by default ([auto-c
 # Result
 
 A cap at 400K could save at most 4% of the reading, less what the compaction itself costs, and a compacted solver has lost detail it worked for. Not adopted.
+
+# What changed on the host
+
+Since release 2.1.334 the default is a window of 400K, and a session is compacted at about 367K, also in `claude -p` and for the agents of a workflow. Counted in the transcripts on one machine (all work, not only crucible's):
+
+| Release | Agents of workflows | Compacted | Tokens before it |
+| --- | --- | --- | --- |
+| 2.1.325 to 2.1.330 | 2,650 | 0 | |
+| 2.1.337 to 2.1.346 | 1,171 | 39 | 366K to 442K |
+| 2.1.348 to 2.1.353 | 670 | 68 | 362K to 390K |
+| 2.1.355 to 2.1.358 | 696 | 197 | 345K to 408K |
+
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW` sets another window. Crucible leaves the default: an agent is told at 120K, 220K, 300K and 340K tokens to bring its notes up to date, to open nothing new, and to hand in; the digest counts the agents that were compacted all the same.
 
 # What it means for crucible
 

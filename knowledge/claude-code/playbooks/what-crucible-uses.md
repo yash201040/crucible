@@ -13,17 +13,17 @@ identifiers:
   - "crucible_run.py host"
 orchestration: "high"
 status: "stable"
-generated: { by: "claude-code/fable-5.2", at: "2026-11-20T00:00:00Z" }
+generated: { by: "claude-code/opus-5.6", at: "2026-12-24T00:00:00Z" }
 sources:
   - id: "probe"
     resource: "/experiments/"
-    title: "Probe runs on Claude Code 2.1.325 and 2.1.329, 2026-11-19 and 2026-11-20"
-stale_after: "2027-01-19T00:00:00Z"
+    title: "Probe runs on Claude Code 2.1.325 to 2.1.358, 2026-11-19 to 2026-12-24"
+stale_after: "2027-02-22T00:00:00Z"
 ---
 
 # How to read this
 
-One row per host feature that bears on running many agents. "Evidence" links to a test or names the run that showed it. A row is a decision made on 2026-11-20 for Claude Code 2.1.328; it stands until evidence changes, and the last column says what would change it.
+One row per host feature that bears on running many agents. "Evidence" links to a test or names the run that showed it. A row is a decision made on 2026-11-20 for Claude Code 2.1.328 or, where it names v6.0, on 2026-12-24 for 2.1.358; it stands until evidence changes, and the last column says what would change it.
 
 # Used
 
@@ -32,8 +32,12 @@ One row per host feature that bears on running many agents. "Evidence" links to 
 | [Dynamic workflows](/agents-and-parallel-work/workflows/dynamic-workflows-overview.md) | The engine is one workflow script: code starts every agent and decides when a part is settled. | two large runs |
 | [Structured output per agent](/agents-and-parallel-work/workflows/workflow-script-format.md) | Every role returns a checked object. | suite |
 | [Model and effort per agent](/agents-and-parallel-work/sub-agents/choose-subagent-model.md) | The routing table gives each role a model by the difficulty of its part. | calibration |
-| [Replay of finished agents](/agents-and-parallel-work/workflows/resume-after-pause.md) | Continue never redoes finished work. The replay stops at the first agent whose prompt changed, so prompts are built the same every time. | suite |
-| [Cap on agents at once](/agents-and-parallel-work/workflows/runtime-limits-and-concurrency.md) | `bin/crucible-claude` starts the session with 12 instead of the machine's default. | [test](/experiments/workflow-concurrency-cap.md) |
+| [Mods](/mods/plugins-mods-overview/index.md): hooks written as a module | v6.0: `hooks/register.js`, "the office". It refuses a file that is closed to an agent or registered by another, passes on notes between parts, says when a session gets long, and measures the week. The engine runs without it. | [test](/experiments/mods-see-every-agent-of-a-run.md), `claude plugin test` |
+| [Plugin packaging](/plugins/plugins-overview/index.md), as a skill folder with a manifest | v6.0: it carries the module. Installing stays one clone; no marketplace. | [test](/experiments/a-skill-folder-is-a-plugin.md) |
+| Data files loaded by the script | v6.0: `launch` writes the input of a run to files, and the front desk passes on a path instead of retyping it. | [test](/experiments/workflow-scripts-load-data-and-wait.md) |
+| Records of finished agents (`journal.jsonl`) | Continue never redoes finished work. Since v6.0 the engine looks a finished agent up by its label and prompt, because [the host's own replay](/agents-and-parallel-work/workflows/resume-after-pause.md) follows the order of the calls. | [test](/experiments/resume-depends-on-the-order-of-agents.md), suite |
+| [One-time scheduled prompts](/automation/scheduled-tasks/index.md) | v6.0: after a pause on a usage limit the front desk sets one for the reset, and the run goes on by itself if the session is still open. | suite |
+| [Cap on agents at once](/agents-and-parallel-work/workflows/runtime-limits-and-concurrency.md) | `bin/crucible-claude` starts the session with 64 instead of the machine's default. | [test](/experiments/workflow-concurrency-cap.md) |
 | [Cache lifetime for agents](/core-concepts/prompt-caching/cache-ttl-controls-reference.md) | `bin/crucible-claude` starts the session with one hour. | [test](/experiments/agent-cache-lifetime.md) |
 | [Headless runs](/automation/headless/print-mode-basics.md) | The standalone runner starts one headless session per agent on hosts without the workflow tool. | suite, one small run |
 | Agent transcripts | The save step reads them for tokens, model calls, cache rebuilds and time. | [counting](/experiments/code-mode-reaches-workflow-agents.md) |
@@ -44,22 +48,21 @@ One row per host feature that bears on running many agents. "Evidence" links to 
 | Feature | Why only recorded | What would change it |
 | --- | --- | --- |
 | [Code Mode](/model-and-responses/code-mode/code-mode-overview.md) | It reaches a run's agents in a terminal session, breaks nothing, and saved nothing on five small tasks. | [a real run](/experiments/code-mode-model-calls-on-small-tasks.md) with fewer model calls per agent than one without it |
-| [Waiting out a usage limit](/agents-and-parallel-work/workflows/workflow-usage-limit-pause.md) | The host does it only in a terminal session; elsewhere crucible's own pause and continue applies. | nothing: both paths stay |
+| [Waiting out a usage limit](/agents-and-parallel-work/workflows/workflow-usage-limit-pause.md) | The host does it only in a terminal session; elsewhere the engine pauses, keeps everything, and `launch --resume` goes on. | nothing: both paths stay |
 
 # Left out, with reasons
 
 | Feature | Why not | What would change it |
 | --- | --- | --- |
 | [Custom agent types per role](/agents-and-parallel-work/sub-agents/frontmatter-fields.md) | Work, but give nothing a session setting does not, and need an install step. | [an attacker changing a solver's files](/experiments/custom-agent-types-in-workflows.md) |
-| [Earlier compaction](/agents-and-parallel-work/sub-agents/subagent-auto-compaction.md) | At most 4% of the reading to save, against lost detail. | [solvers over 300K](/experiments/context-growth-without-compaction.md) staying common |
+| [Another compaction window](/agents-and-parallel-work/sub-agents/subagent-auto-compaction.md) | Earlier saves at most 4% of the reading; later (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`) means longer, dearer sessions. Agents are told in time to write down what they have. | [agents compacted](/experiments/context-growth-without-compaction.md) in many runs although they were warned |
 | [Agent teams](/agents-and-parallel-work/agent-teams/agent-teams-overview-and-enable.md) | Agents decide between themselves and talk freely: the opposite of code deciding and of an attacker who never sees the solver's reasoning. | nothing foreseeable |
-| [Denying messaging tools](/experiments/deny-messaging-tools-for-a-run.md) | Works, never needed so far, and it would bind the session's own agent too. | a run in which one agent messages another |
+| [Denying messaging tools for a whole session](/experiments/deny-messaging-tools-for-a-run.md) | It would bind the session's own agent too. The office refuses them to the agents of a run only (v6.0). | nothing foreseeable |
 | Starting a run in a hidden terminal session from an app (so that app users get Code Mode and the launcher's settings) | It works in a test, but the session can hang on a prompt nobody sees, and the two settings that matter can be had from the user's own settings. | [Code Mode](/experiments/code-mode-model-calls-on-small-tasks.md) showing a real saving on a run. |
-| [Advisor](/model-and-responses/advisor/advisor-tool-overview.md) | A stronger model advises a lighter one at moments the lighter one picks; no cap, experimental. Crucible already has a second look that code controls. | a calibration in which a light model with an advisor matches a stronger model on the role probes at lower cost |
 | [Fallback model chain](/model-and-responses/model-config/fallback-model-chains.md) | An agent would carry on with a weaker model, and a weaker model must never check a stronger one. | a way to see the switch in code and discard that agent's verdict |
 | [/goal](/automation/goal/goal-command.md), [hooks that judge](/automation/hooks-guide/prompt-and-agent-hooks.md) | A model decides when work is done; in crucible code does. | nothing foreseeable |
 | [A terminal session driven from an app](/experiments/code-mode-reaches-workflow-agents.md) | It would give app users the launcher's settings and Code Mode, at the price of a hidden session that can hang on a prompt. The two settings can be had by starting the session with them. | Code Mode showing a real saving, or users who cannot start their own sessions with the settings |
-| [Plugin packaging](/plugins/plugins-overview/index.md) | Install is already one clone and one command; a review commits in the clone, which a plugin cache would hide. | several users asking for it |
+| A plugin marketplace | A review commits in the clone, which a plugin cache would hide, and the command would become `/crucible:crucible`. | several users asking for it |
 | [Background sessions](/agents-and-parallel-work/agent-view/dispatch-from-shell.md) | A running workflow does not move to a background session by itself. | the host carrying workflows over |
 
 # Not yet looked at closely

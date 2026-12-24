@@ -2,6 +2,42 @@
 
 Every change to the framework, newest first. Automatic entries come from `crucible-evolve` (run = after one run, periodic = weekly/monthly review) and cite the run and evidence they rest on.
 
+## 2026-12-24 (manual; asked for by the user): v6.0, an organisation shaped by the task
+
+Asked for by the user: look at the framework afresh with the new model; use whatever Claude Code offers by now (mods, hooks, skills, commands); let a run take any hierarchy, breadth and depth a task needs, without overdoing small tasks or shying away from very large ones; no fixed cast of roles, because the work can be stock research, biology, mathematics, health, social media or engineering; a first agent that imagines the organisation, whose plan is validated and may change; policies for who is registered, who may talk to whom and who must stay isolated; nobody checks their own work or carries out their own plan; one keyword for all of it, up to a whole week of a $200 plan.
+
+Read first: the host's releases since the last look, its hooks and limits, some 45 comparable tools, the literature on organising and on messages between agents, and papers against the idea itself. `references/orchestration-research.md` holds what each showed. The findings that shaped the design: one maker with one independent check is the best supported default, and every step above it needs a named reason; what is lost is lost where results are handed over; agents that see each other's results early agree too soon; a third level rarely pays.
+
+**The organisation (engine)**
+- A plan is made of units: parts, and teams that hold parts or teams. A unit can say who does it, how its result comes about (make, find, settle, estimate, trace), who stays apart from whom and why, and who has something to agree with whom. No role, department or field is named in the engine; `references/organisation.md` offers patterns from a dozen kinds of work.
+- A team's lead plans it when its turn comes, from the results there are by then. A part whose maker finds it is several agents' work becomes a team; a team whose lead finds it is one agent's work becomes a part. A joiner puts a team's results together from their files, and code compares what it accounted for with what it was given.
+- Seats: two or three agents on one part who do not see each other, each with a method, source or slice of its own, for finding, settling and estimating only. What they find is tried in batches by others. Finders go on for three rounds at most, and only while they still find something.
+- After the results a plan names as decisive, one look at the plan may change what has not started. Code applies it and limits it.
+- Every plan, a lead's too, is put in order by code (ids, levels, files that overlap, units apart that would meet), checked by code, and read by a second agent who asks what one maker with one checker would have lost.
+- An agent that cannot tell what the user wants stops early and says which readings there are; the front desk asks. For anything smaller it works on a stated assumption, and the answer names it.
+
+**The office (new, `hooks/register.js`)**
+- A hooks module: the framework folder is now a plugin as well. It knows every agent of a run by its seat, refuses what is closed to it and files its part has not registered, passes on notes to agents that are working, tells an agent when its session gets long, and measures what the run draws of the week. For everybody else in a session it does nothing. The engine works without it.
+
+**Budget in percent of a week**
+- The estimate goes by role, model, surface and date (usage counts half until 3 January 2027), and is corrected by what earlier runs drew. The ceiling counts what was measured. `--budget rest` gives a run what is left of the week. A run wraps up in time before the host's limit of 1,000 agents.
+
+**Launching, pausing, going on**
+- One command prepares every launch (`crucible_run.py launch`), and the front desk passes on what it prints: the user's words, the plan and earlier results go through files and are not typed again by a model. `SKILL.md` is less than half as long.
+- Finished agents are found again by label and prompt, in any order and from any session. The host's own replay follows the order of the calls and would have redone most of a run whose parts start by need.
+- A usage limit or an outage pauses a run, also while the plan is being made, and is never presented as an answer.
+
+**Rules for every agent**
+- Nothing leaves the machine unless the user asked for it. No command that rewrites more than the part's own files, because others work in the same folder.
+
+**Around it**
+- `references/domain-checks.md`: 156 checks, with sections for ten more kinds of work. Profile `thorough` for `deep` and `max`. New commands `new`, `launch`, `plan`, `status`, `week`, `tree`, `desk`; gone: `version`, `local`, `atlases`. `install` no longer copies the engine into `~/.claude/workflows/` and removes old copies: a run could start a stale one by name.
+- The review sees the organisation, the register of the office, the week's use, and agents whose memory the host cut short. The knowledge bundle has the release notes up to 2.1.357 and four new experiments.
+
+**Reviewed before release.** Two agents who had not seen the work read and attacked it, one the engine, one the launcher, the runner, the helpers and the office: 39 findings, each reproduced, fixed, and kept as a test that fails on the code as it was. Among them: a finding that starts with "No" was read as "none"; the files could hold a version that was not the one kept; a stage that never came was not mentioned; a ceiling typed later counted from the wrong place; two starts of the runner could both work; one path in two spellings was two paths.
+
+**Not proven.** No large real run has been made since v5.0. The numbers each change should move are in `references/expectations.json`.
+
 ## 2026-12-02 (manual; asked for by the user): v5.7, a register of files, and one agent unless a split is justified
 
 Asked for by the user, on the v5.6 report. Two points. First: where one agent can do a task alone a team does worse (one of the studies: 83% of single bug fixes solved alone, 59% with sub-agents), so crucible must decide what one agent can do alone, and must be able to undo a split that the work shows was wrong; the shape of the team should follow the stage the work is in. Second: two agents writing the same file should be impossible, not discouraged: each agent registers the files it will change, and nothing is changed until the exploration has reported, so that the boundaries are known when the work on the files begins.

@@ -35,8 +35,9 @@ stale_after: "2027-01-19T00:00:00Z"
 | Documentation fetched | 2026-11-19T19:48:42Z, from the full-text file the documentation site publishes for agents |
 | Pages | 205 English pages, each with its URL, its place in the documentation's own index, size and SHA-256 in [manifest.json](/manifest.json) |
 | Release notes read | 2.1.101 to 2.1.328, without the bug-fix sections; see [releases](/releases/) |
+| Release notes read since | 2.1.329 to 2.1.357, on 2026-12-24; the pages were not read again |
 | Release channels that day | stable 2.1.311, latest 2.1.328, next 2.1.329 |
-| Installed where the experiments ran | 2.1.325 at first; it updated itself to 2.1.329 during the work |
+| Installed where the experiments ran | 2.1.325 and 2.1.329 in November; 2.1.358 for those of 2026-12-24 |
 
 The documentation site is not versioned: it always describes the latest release. The pin is therefore the fetch time, the newest release in the release notes at that time, and a hash per page.[^llms-full]
 

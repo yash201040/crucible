@@ -1,218 +1,184 @@
 # crucible
 
-You type `/crucible <problem>`. It plans the work as parts, shows you the plan and its expected cost, and waits for your approval. Then every part is solved by one agent and attacked by another that never sees the solver's reasoning; code, not an agent, decides when a part is settled. At the end one agent assembles the answer from the records. A run can be stopped and continued later, and the framework improves itself from its own runs.
+You type `/crucible <task>`. It works out how that task should be organised, shows you the approach and what it will cost, and waits for your yes. Then a team shaped for the task does it: one agent for something small, several teams with teams inside them for something very large. Whoever makes something never checks it, whoever plans a part never does it, and code, not an agent, decides when something is settled. You get one direct answer. You can stop at any time and go on later.
 
-It is for problems where being wrong is expensive and one pass by one agent is not enough: open-ended research, a build with several components, a decision that needs its evidence checked. It is the wrong tool for a quick question.
+It takes any work that deserves it: judging a company, a question about a medicine, a proof, an experiment, what is true among posts that contradict each other, a build, the mistakes in something large. For a quick question it is the wrong tool.
 
-## Read this before your first run: cost
+## Before your first run: what it costs
 
-A run starts many agent sessions, and each one uses your subscription or API budget.
+A run starts many agent sessions on your subscription or API account. You see its price before the work starts. Roughly, as a share of one week of the $200 plan, from a terminal session:
 
-| Kind of run | Agent sessions | Time |
+| The task | Agents | Share of a week |
 |---|---|---|
-| A narrow, checkable question | 3 | under a minute |
-| A research question with a handful of parts | roughly 20 to 60 (the planner's estimate; not yet measured on a real run) | hours |
-| A large build, `deep` depth (one real run) | 302 | 31 hours |
+| A narrow question with a checkable answer | 3 | under 1% |
+| One piece of work that fits one session | 7 to 15 | 1 to 3% |
+| Five or six parts | 60 to 90 | 8 to 12% |
+| Ten parts, a third of them hard, at `deep` | about 130 | 20% |
+| Four teams of five, half of it hard, at `deep` | about 300 | 50% |
 
-That large run used about 25 million output tokens and re-read about 4 billion cached input tokens, a large share of a top-tier weekly allowance.
+These are the engine's own estimates, from what 740 agents of earlier runs used. The two large runs so far (280 and 302 agents) come to about 64% and 88% of such a week.
 
-What keeps this under your control:
-- **You approve the plan first.** The first launch only plans. You see the parts and the estimate, and can ask for a leaner plan or cancel.
-- **Every run has a ceiling**: the estimate plus headroom, or your own `--budget`. At the ceiling it wraps up with an answer from the finished work and a handoff, and can be continued later.
-- **You can stop it at any time** without losing finished work.
+What keeps this in hand:
+- **You approve the approach and its price first**, and can ask for less or cancel.
+- **Every run has a ceiling**: the estimate plus some room, or your own `--budget 5%`. At the ceiling it starts nothing new, writes the best answer the finished work supports, and can be continued later.
+- **You can stop it at any time** and lose nothing that is finished.
+- **`--budget rest`** is for the opposite case, a week that ends with most of it unused: everything that is left is room for the task. It is room and not a target. A small task stays small.
 
-Start with a small question at `--depth quick` to see what a run looks like on your account.
+Start with a small question at `--depth quick` to see a run on your account. On a smaller plan put `"week_factor"` into `~/.crucible/local/local.json` (about 4 for a quarter of the allowance), so that the percentages are yours.
 
-## Read this too: what the agents may do
+## What the agents may do
 
-Agents run unattended, so they are started with permission prompts off: Claude Code agents in bypass mode, Codex agents in the `workspace-write` sandbox with network access. They can run commands and write files in the directory you start from. Run crucible in a project you would let an agent work in alone, and not in a directory that holds secrets.
+They work unattended and can run commands and write files in the folder you start from: under Claude Code in your session's own permission mode, under the standalone runner with prompts off (`claude`) or in the `workspace-write` sandbox with network access (Codex). Run crucible in a project you would let an agent work in alone, and not in a folder that holds secrets. Agents are told that nothing leaves the machine (no push, post, message or order) unless you asked for it. That is a rule they are given, not a lock.
 
 ## Status
 
-Version 5.7. What that rests on:
+Version 6.0, December 2026.
 
-- The engine's rules are covered by a regression suite that needs no model (`node tests/run.mjs`, about 350 checks).
-- The engine has done two large real runs under Claude Code (280 and 302 agents), on v4 and v5.0. The changes since then (staged retries, budget by importance, ownership of parts, closed acceptance lists) are tested in the suite and on small live probes, but **have not yet been through a large real run**. The same holds for helper sessions (v5.5): their counting, limits and closing are tested with a stand-in and on live sessions three levels deep, and whether they make a long run cheaper is not yet measured.
-- Version 5.6 gives every agent the request in the user's own words and adds a check of the final reply against the record (`CHANGELOG.md`; the studies behind it are in `references/orchestration-research.md`). Tested in the suite only.
-- Version 5.7 adds a register of files: each part names the paths it may change, parts whose paths overlap never run at the same time, nothing is changed before the exploring parts have reported, and a change reported outside a part's paths blocks its round. A plan of several parts must now say why one agent could not do the whole task. Tested in the suite only. Code cannot stop an agent that ignores its brief; it finds the change afterwards.
-- The standalone runner has been run end to end on a small problem. The Codex path is written from the Codex CLI's documented flags and tested against a stand-in binary; **it has not yet been run against the real Codex CLI**. Expect to fix a detail on first use, and please report it.
+- **Tested without a model:** about 490 checks of the engine with scripted agents, 400 random organisations per run of the suite that must break none of its rules, 130 tests of the scripts and 25 of the office. Two reviewers who had not seen the work found 39 faults before the release; each has a test now.
+- **Tested live, in small:** each mechanism of Claude Code that v6 rests on (`knowledge/claude-code/experiments/`).
+- **Not yet proven:** the last large real run was made on v5.0. Teams, seats, the office and the forecast of the week have not been through one. The first runs will show faults the tests do not know.
+- **Codex:** written from the documented flags of its CLI and tested against a stand-in. It has not run against the real Codex yet. Expect to fix a detail, and please report it.
 
 ## Install
 
-Requirements: `node` 18 or later, `python3` 3.9 or later, `git`. No packages to install.
+You need `node` 18, `python3` 3.9 and `git`, or later. There are no packages to install.
 
-### Claude Code
-
-Needs a Claude Code version that has the Workflow tool.
+**Claude Code** (a version with the Workflow tool; tested on 2.1.358):
 
 ```bash
-git clone <this repo> ~/.claude/skills/crucible
+git clone https://github.com/yash201040/crucible ~/.claude/skills/crucible
 python3 ~/.claude/skills/crucible/scripts/crucible_run.py install
 ```
 
-The second line copies the two workflow scripts to `~/.claude/workflows/`. Start a new session and type `/crucible <problem>`. For unattended runs use auto mode, or allow Bash, Write and Edit: the agents use the session's permission mode.
+Start a new session and type `/crucible <task>`. The folder is a skill and a plugin in one: the plugin part is the office (below) and is loaded with the session. For unattended work use auto mode, or allow Bash, Write and Edit.
 
-Recommended for long runs: start the session with `crucible-claude`, which lets more agents work at once and keeps their cache longer. See "Host settings" below.
-
-In the skills list you will also see `crucible-engine` and `crucible-evolve`. Those are the two workflow scripts this skill installs, not separate tools; you never call them yourself.
-
-### Codex
+**Codex:**
 
 ```bash
-git clone <this repo> ~/.crucible/framework
+git clone https://github.com/yash201040/crucible ~/.crucible/framework
 python3 ~/.crucible/framework/scripts/crucible_run.py install --host codex
 ```
 
-The second line writes the Codex front desk to `~/.agents/skills/crucible/SKILL.md`. In Codex, ask for crucible by name ("use crucible to …"). Each agent of the run is one `codex exec` session on your ChatGPT login.
-
-By default every agent uses your Codex default model. To give harder parts a stronger model, map the role names in `~/.crucible/providers.json` and ask for the `balanced` profile:
+Then ask for crucible by name ("use crucible to …"). Each agent is one `codex exec` session on your login, all on your Codex default model. To give hard parts a stronger model, map the role names in `~/.crucible/providers.json` and ask for the `balanced` profile. Keep the order: the engine never lets a weaker model check a stronger one, and goes by these names.
 
 ```json
 { "codex": { "model": "<default model id>", "models": { "haiku": "<small>", "sonnet": "<medium>", "opus": "<large>", "fable": "<large>" },
              "effort": { "xhigh": "high" }, "network": true } }
 ```
 
-Keep the order: the engine never lets a weaker model check a stronger one, and it relies on these names for that.
-
-### Without either front desk
-
-The runner works from a plain terminal, with Codex or with the `claude` CLI:
-
-```bash
-node runner/crucible-runner.mjs --args <runDir>/launch.json --provider codex --detach
-node runner/crucible-runner.mjs --status <runDir>
-node runner/crucible-runner.mjs --stop <runDir>
-python3 scripts/crucible_run.py save <runDir>/.runner/output.json <runDir> --transcript <runDir>/.runner
-```
-
-`hosts/codex/SKILL.md` describes what goes into `launch.json`.
+**A plain terminal, without either:** `scripts/crucible_run.py new` and `launch` prepare a run, `runner/crucible-runner.mjs` carries it out with `--provider codex` or `claude`, and `save` takes in the result. `hosts/codex/SKILL.md` shows the commands.
 
 ## Use
 
 | You type | What happens |
 |---|---|
-| `/crucible <problem>` | Plan, approval, run, answer |
-| `--go` | Skip the approval step |
-| `--depth quick\|standard\|deep\|max` | How thorough (chosen for you if you say nothing) |
-| `--budget 40` or `--budget 5%` | A ceiling in agent sessions, or as a share of a weekly allowance |
-| `--profile balanced\|session\|economy\|mixed` | Which models fill the roles |
+| `/crucible <task>` | Approach and price, your yes, the work, the answer |
+| `--go` | Without the approval step |
+| `--budget 5%`, `--budget 40`, `--budget rest` | A ceiling as a share of a week, in agents, or whatever is left of the week |
+| `--depth quick\|standard\|deep\|max` | How thorough; chosen for you if you say nothing |
+| `--profile balanced\|thorough\|economy\|session\|mixed` | Which models fill the roles: `balanced`, and `thorough` at `deep` and `max`, if you say nothing |
 | `/crucible --stop` | Wrap up now with the best answer the finished work supports |
-| `/crucible --continue <handoff.md>` | Continue a stopped or wrapped-up run; finished parts are kept |
-| `/crucible --review [<run> ...]` | Improve the framework from its runs (below) |
-| `/crucible --improve [repo]` | An improvement round on a product from its recorded feedback (`RSI.md`) |
+| `/crucible --continue <handoff or folder>` | Go on with a stopped or wrapped-up run |
+| `/crucible --review [<run> ...]` | Improve the framework from its own runs |
+| `/crucible --improve [repo]` | A round of improvements on a product from its recorded feedback (`RSI.md`) |
 | `/crucible --calibrate` | Check which models can fill the roles |
 
-Run files go to `<project>/.crucible/runs/<time>-<name>/`. `answer.md` is for you; `crucible-handoff.md` is how to continue; the rest is the record.
+You can also just say it: "how far is it", "stop", "one more thing: …", "use what is left of my week". A run lives in `<project>/.crucible/runs/<time>-<name>/`: `answer.md` is for you, `crucible-handoff.md` is how to go on, the rest is the record. `crucible_run.py tree <folder>` shows how it was organised.
 
-## How a run works
+## How a run is organised
 
-1. **Plan.** A planner splits the problem into parts, gives every item of your success definition one owning part, rates each part's difficulty, and marks the parts the result is unusable without. A plan critic checks it. For a build, the plan must contain an early thin slice through the whole chain and a proof of the assembled result.
-2. **Acceptance list.** For a part that is hard enough, an agent that will not solve it writes the tests it must pass before any work starts: a closed list, never "every flaw a checker can think of".
-3. **Solve and attack.** A solver works; an attacker checks the result and its artifacts without seeing the solver's reasoning. Only a wrong behaviour or a failed listed check sends work back. A part gets at most two such rounds.
-4. **If it is still open.** A referee rules on the open findings. Then one repair attempt runs alone; only if it fails do further attempts with different strategies run side by side, and they stop as soon as one survives.
-5. **Review.** A panel of reviewers with different lenses tries to break the surviving result. Material flaws get one repair.
-6. **Assemble.** One agent writes the answer from the records and reports each success item against its owner. The save step appends a complete, generated list of everything still open.
+**The shape comes from the task.** A planner reads your own words and designs the organisation; code and a second agent look for what is wrong with it before you see it. There is no list of departments or job titles. An example, as the front desk gets it:
 
-Cost follows difficulty: a trivial part costs three agents, a hard one many more. Budget is spent in order of importance, so the parts that come last (the assembly, the end-to-end proof) are not the ones that fall off when a run reaches its ceiling.
+```
+- facts: Five years of figures rebuilt from the filings (essential)
+- against: The case against, with its own search (needs facts; kept apart from for)
+- for: The case for: products, market, management (needs facts; kept apart from against)
+- value: What a share is worth (independent estimates; 3 agents who do not see each other; essential; needs facts)
+- open: What could not be found, and how much it matters (needs for, against, value)
+```
+
+**One maker with one checker is the default.** Studies and our own runs say the same: a team does worse than one agent on what one agent can hold. Every step above that carries its reason in the plan, and there are four: too big for one session, independent parts, eyes that must not influence each other, or something that is not known yet. The steps:
+- parts side by side, in the order in which they need each other;
+- *seats*: two or three agents on one part who do not see each other, each with its own method, source or slice. For finding, settling a question and estimating only, never as several makers of the same thing;
+- a *team*: parts that need each other's context, with a lead who plans them and a joiner who puts their results together. At `deep` a team can hold teams;
+- a later *stage*, planned from the results of the first.
+
+**The shape changes while it runs.** The lead of a team plans it when its turn comes, from what is known by then. A part that turns out to be several agents' work becomes a team, and a team that turns out to be one agent's work becomes a part. Parts that cannot be separated are merged. After the results that were named as decisive, one look at the plan may change what has not started. Afterwards one agent asks what is missing.
+
+**How a part is settled.** An agent that will not do the work writes the list of checks first. A maker works, and a checker tries its result without seeing the reasoning or who made it. Only a wrong behaviour or a failed check on the list sends it back, twice at most. Then a referee rules, one repair is tried, and only if that fails do further attempts start. What survives is attacked once more by reviewers with different questions. Whoever writes the final answer has it held against the record and your words by someone else.
+
+**Who knows what.** A part gets the results it needs, your words, and nothing about what others expect. It can leave a note for the parts next to it, for the teams above it, and along the lines the plan opened; the engine and the office deliver it, and the receiver answers it on its evidence. Everything else is closed: a checker does not see the maker's reasoning, and units that were set apart see nothing of each other. Two parts that would change the same file never run at the same time.
+
+## The office
+
+A workflow script starts agents, but cannot see what they do. The office (`hooks/register.js`, a hooks module of the plugin) can. For the agents of a run, and for nobody else in your session, it
+- keeps the register: who works for which part, and what came of it;
+- refuses to open what is closed to that seat, and to change a file its part has not registered;
+- delivers notes between parts to agents that are already working;
+- tells an agent when its session gets long, before the host cuts it short;
+- measures what the run draws of your week, so that the ceiling is held by what was used and not by what was expected.
+
+It is a guard against mistakes, not against intent: of a shell command it understands the plain forms. The engine works without it, in Codex for example. Then the same rules are only told to the agents, and a checker looks at the changed files afterwards.
+
+## Limits, pauses and going on
+
+What a run has finished is never done twice. Every launch hands the results of earlier ones back to the engine, so a stop, a crash, a closed laptop, a usage limit or another session next week cost only the agents that were in the middle of something. On a usage limit the run pauses, and the front desk sets itself a reminder for the reset. Results fetched from outside are kept for the run and fetched again with `--refresh-data`.
+
+## Settings of the host that matter
+
+Two settings of Claude Code matter more to a long run than anything in crucible's prompts. They are read when a session starts, so crucible can only report them.
+
+| Setting | Default | What the first large run showed | `crucible-claude` sets |
+|---|---|---|---|
+| `CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS`: agents at once | 16, or CPUs minus two if that is less | six agents at once for 78% of 31 hours | 64 |
+| `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL`: how long an agent's context stays cached | 5 minutes | 318 commands took longer, and the agent paid for its context again: 57% of all that was written to the cache | 1 hour |
+
+Start the session with `bin/crucible-claude` (link it into a folder on your path), or put both into the `env` block of `~/.claude/settings.json`, which also covers apps. Take a lower number of agents if your machine struggles when many of them run builds.
+
+**Code Mode**, in which an agent writes one script for many tool calls, reaches the agents of a run only when the session is an interactive `claude` in a terminal with `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`. An app, an SDK and `claude -p` do not have it. crucible does not need it: on five small tasks it changed nothing (15 model calls without, 17 with). Every run records whether it was on.
+
+## Helpers
+
+Claude Code gives the agents of a run no tool to start agents. A maker with a very large body of files to read, a wide search or a long build can hand that to a helper: a session of its own, started by `scripts/crucible_helper.py`, which can start another below it. The script counts helpers against the run's ceiling, lets four work at once per level, records each with its cost, and ends each when its owner finishes, its time is up, or the run stops. Only makers may use them, and what a helper brings back is material to be checked. `--no-helpers` switches them off. Under Codex there are none.
 
 ## How it improves itself
 
-- `expectation.md` is the standard: the owner's own lines on what crucible is for and how they use it, each with an id. Reviews and audits measure the framework against it. Only the owner edits it; a review that changes it is undone by the save step. If you fork crucible, rewrite it as your own.
-
-- Every run ends with one agent writing dated notes on what the framework did badly. Nothing is changed during or after a run.
-- `/crucible --review` is the only place changes are made. It looks at the runs you name, or at every run made on the current version, and reads each one the way a person would after a long run: where the agent time went, whether parts went round without getting closer, what the run missed that you had to add afterwards (it reads what you typed after the result, and anything you say when asking for the review), whether the answer was a faithful merge of the records, how the run ended. `references/run-audit.md` lists the questions; the figures come from code, not from an agent.
-- A change is applied only when the evidence can be opened, an independent agent has confirmed it, and the tests pass. Each change is one commit, at most five per review. `PROTECTED.md` lists what a review may never change by itself; such findings go to `PROPOSALS.md` for you.
-- Every applied change names one number it should move (`references/expectations.json`). Later reviews measure that number on later runs; a change that did not move it is reworked or reverted.
-- A review knows the host: it searches the knowledge bundle before proposing a mechanism of its own, and when the installed Claude Code is newer than the bundle it reads the release notes since.
-- A change to a prompt is also run on small cases with a known right answer, on the engine before and after (`calibration/calibrate_rules.py`). A case that was right and turned wrong is reverted.
-
-To undo a change: `git revert <commit>`, then `python3 scripts/crucible_run.py install`.
-
-## Host settings that decide speed and cost
-
-Two settings of Claude Code matter more to a long run than anything in crucible's prompts. Both are read when a session starts, so crucible can report them but not change them.
-
-| Setting | Claude Code's default | What the first large run showed | What the launcher sets |
-|---|---|---|---|
-| `CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS`: agents of a run working at once | 16, or the number of CPUs minus two if that is less (6 on an 8-core laptop) | exactly 6 agents were alive for 78% of the 31 hours | 64 |
-| `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL`: how long an agent's cached context lives | 5 minutes | 318 times a build or test run took longer, and the agent paid for its whole context again: 57% of everything written to the cache | 1 hour |
-
-To get them, start the session you run crucible in with `crucible-claude` (`ln -s ~/.claude/skills/crucible/bin/crucible-claude ~/.local/bin/`), or put both variables in the `env` block of `~/.claude/settings.json`, which also covers sessions started from an app. A value in your settings wins over the launcher's. Sixty-four in practice lifts the cap: how many agents work at once is then decided by the plan, and that has been tested up to twelve at once, not beyond. Lower it on a machine that struggles when many agents run builds or tests at the same time. A one-hour cache write costs more than a five-minute one, so the second setting pays for agents that run long commands and costs a little for short-lived ones; by API prices it would have saved about 7% of that run's tokens.
-
-`crucible_run.py host` prints what the current session has. The front desk mentions it once, at approval, for a plan of 30 agents or more.
-
-**Code Mode** (Claude Code's experimental mode in which an agent writes one script that makes many tool calls) is neither required nor recommended. Tested: in a terminal session with Code Mode on, the agents of a run do work in it, and a command of eleven minutes finishes normally. On five small tasks it made no measurable difference: 15 model calls without it, 17 with it, all answers right, because agents told to work in few, large steps already put many reads, edits and commands into one shell command. Whether it helps on the long sessions of a real run is not known; every run records model calls per agent and whether Code Mode was on.
-
-**What the host can do** is kept in `knowledge/claude-code/`: about 1,650 notes read from Claude Code's documentation, pinned to one release, in Open Knowledge Format (markdown with a header; start at `index.md` or `playbooks/how-to-use-this-bundle.md`). `experiments/` there holds every test above with its figures, and `playbooks/what-crucible-uses.md` the decision for each feature, including the ones left out: nested subagents (not available to a run's agents), agent teams, custom agent types, the advisor. `python3 scripts/crucible_okf.py refresh` says what changed in the host since the pin.
-
-## Helpers under a solver
-
-Claude Code gives the agents of a run no tool to start agents of their own. A solver that has a large body of files to read, a wide search to make or a long build to wait for would otherwise do all of it in its own context, and pay to re-read that context at every later step. Since v5.5 it can hand such work to a **helper**: a separate headless session, started through `scripts/crucible_helper.py`, which can start a helper of its own in turn.
-
-A session started from a shell is outside the run, so the launcher does in code what the run cannot see:
-
-| What could go wrong | What the launcher does |
-|---|---|
-| Too many sessions at once | at most four helpers work at once per level; the rest wait their turn |
-| Cost outside the ceiling | all helpers of a run share one allowance, 15% of the run's ceiling, shown inside the ceiling you approve; a request past it is refused and the solver does the work itself |
-| Nothing in the records | each helper leaves its task, its handoff and a record (owner, level, model, tokens, cost, session) under `<run>/helpers/`; the run's efficiency log and digest count them |
-| Sessions left running | a helper is ended when its owner finishes, when its time is up (15 minutes unless the solver asks for more, 45 at most), when the session that started it is gone, and when the run is stopped or saved |
-| Endless nesting | a run sets how many levels are allowed: two at standard depth, three at deep, `--helper-depth N` for another number |
-| A checker leaning on a helper | only a solver or a repair may own one; any other role is refused |
-
-The solver picks the helper's model by what the task needs, not by its level: Haiku to locate and extract, Sonnet for reading that needs judgement. What a helper hands back is unverified material: the solver re-checks every fact its result rests on and names the helper next to it, and never hands over an acceptance check. `--no-helpers` switches helpers off for a run; `crucible_helper.py status <run>` shows what they did.
-
-Three things to know. A helper session never has Code Mode, because Claude Code gives that to terminal sessions only. It runs in the permission mode of your own settings (set `permission_mode` in `<run>/helpers/config.json` for another). And it is not covered by the workflow's waiting on a usage limit: a helper that fails on a limit is reported to its owner, which then works alone, and no helper starts for ten minutes. Helpers need the `claude` command, so the Codex front desk does not offer them.
+- `expectation.md` is the standard: the owner's own lines on what crucible is for. Only the owner edits it. If you fork crucible, write your own.
+- Every run ends with one agent's notes on what the framework did badly. Nothing changes during or after a run.
+- `/crucible --review` reads the runs you name, or all runs on the current version, the way a person would after a long run (`references/run-audit.md`), with figures computed by code and with what you said after the result. It applies at most five changes, each with evidence a second agent has confirmed, tests, one commit, and one number it should move (`references/expectations.json`). Later reviews measure that number, and a change that did not move it is reworked or taken back. A changed prompt is also tried on small cases with known answers, before and after.
+- `PROTECTED.md` lists what a review may never change by itself. Such findings go to `PROPOSALS.md` for you.
+- `knowledge/claude-code/` holds about 1,680 notes on what the host can do, so that a review looks there before it invents something. `python3 scripts/crucible_okf.py refresh` says what changed since.
 
 ## Your own additions
 
-The framework names no data tool and holds nothing about your setup. If you use a paid search or data service and want every agent to follow your rules for it, or want your own flag, put it in `~/.crucible/local/`:
+The framework names no data tool and knows nothing about your setup. What is yours goes into `~/.crucible/local/`:
+- `front-desk.md`: extra rules in plain words, shown to the front desk at the start of every run ("when the request contains `/mytool`, pass …");
+- `local.json`, all optional: `paid_ledger` (a JSONL of paid calls), `fetch_cache` (a folder), `flags` (what a flag of your own adds to a run: `{"/mytool": {"dataTool": "…", "dataRules": "<file>"}}`), `args` (what every run gets) and `week_factor`.
 
-- `front-desk.md`: extra rules for the front desk, in plain words (for example: "when the request contains `/mytool`, pass `dataTool`, `dataRules` and `dataBudget`"). It is shown to the front desk at the start of every run.
-- `local.json`: `{"paid_ledger": "<a JSONL of paid calls>", "fetch_cache": "<a cache folder>", "data_flags": ["/mytool"]}`, all optional.
+`routing.json` says which model and effort fills each role, per profile. `scripts/crucible_agent.py` can run a single agent on any OpenRouter model (profile `mixed`, for a checker from another family); where its key is goes into `~/.crucible/providers.json`, never into this folder.
 
-## Other models
-
-`routing.json` says which model and effort fills each role, per profile. Under Claude Code the default profile puts easy and moderate parts on a lighter model and the hard parts, planning, judging and the final answer on the strongest. `scripts/crucible_agent.py` can also run a single agent on any OpenRouter model (the `mixed` profile uses this for a second check from another model family); the key's location goes in `~/.crucible/providers.json`, never in this folder.
-
-## Layout
+## What is where
 
 ```
-SKILL.md                 front desk for Claude Code
-hosts/codex/SKILL.md     front desk for Codex
-engine/                  the two workflow scripts: the run engine and the self-review
+SKILL.md                 the front desk for Claude Code; hosts/codex/SKILL.md for Codex
+engine/                  the run engine and the self-review, as workflow scripts
+hooks/, .claude-plugin/  the office, and the manifest that makes this folder a plugin
+scripts/                 preparing, launching, saving and continuing runs; review pack; helpers; single agents
 runner/                  runs the same scripts outside Claude Code
-bin/crucible-claude      starts Claude Code with the two session settings a long run profits from
-bin/git-pre-commit       commit guard: no private paths, and only the owner changes expectation.md
-scripts/                 bookkeeping (save, checkpoint, review pack, digests), the single-agent adapter, the launcher of helper sessions
-references/              the run-audit questions, expectations, domain checks, templates
-knowledge/claude-code/   what the host can do, from its documentation, pinned to one release; experiments; what crucible uses and why
-calibration/             probes for models and for the engine's own prompts
-tests/                   the regression suite (no model needed)
+references/              organisation patterns, checks field by field, audit questions, the studies behind the design
+knowledge/claude-code/   what the host can do; experiments; what crucible uses of it and why
+calibration/             small cases with known answers, for models and for the engine's prompts
+tests/                   the suite
 routing.json             models and effort per role
-CHANGELOG.md             every change and the evidence for it
-PROTECTED.md             what a self-review may never change by itself
-expectation.md           what the owner expects of crucible; the standard for reviews; edited by the owner only
+CHANGELOG.md             every change and its reason
 ```
 
 ## Tests
 
-```bash
-node tests/run.mjs
-```
+`node tests/run.mjs` runs everything that needs no model, side by side, in about half a minute (`--engine` for the engine alone, about a second). The office has its own: `claude plugin validate .` and `claude plugin test`.
 
-It runs the engine against scripted agents, then the Python tests of the review pack, of the runner, of the knowledge bundle and of helper sessions (with a stand-in for the `claude` command). No model is called and it takes about two minutes.
-
-## Working on crucible itself
-
-This repository is the working copy: `/crucible --review` commits its changes here, one commit per change. It is public, so nothing about a problem, a client or a machine belongs in a commit. Install the guard once per clone:
-
-```bash
-ln -sf ../../bin/git-pre-commit .git/hooks/pre-commit
-```
-
-It refuses a commit that names the machine's user folder, and one that changes `expectation.md` without the owner's word. Pushing is always a deliberate step: nothing here pushes by itself.
+This repository is the working copy, and it is public: nothing about a problem, a client or a machine belongs in a commit. Install the guard once per clone with `ln -sf ../../bin/git-pre-commit .git/hooks/pre-commit`. Nothing here pushes by itself.
 
 ## Licence
 
-MIT. See `LICENSE`.
+MIT, see `LICENSE`.

@@ -103,7 +103,7 @@ export async function nothingLost(engine, check) {
     const accept = [/^critic:a/, () => ({ ...holds, exhaustion: { accept: true, untried_avenues: [] } })]
     const x = await go(planOf([unit('a')], { complexity_tier: 'S' }), [stop, accept])
     check('unclear goal: its checker is told that stopping early can be right', /goal_unclear\): accept when/.test(x.prompts['critic:a:r1']))
-    check('unclear goal: the readings reach the user, and nobody plans around them', x.res.synthesis.human_review_items.some(t => /READING 1/.test(t)) && !x.calls.some(c => /^completeness/.test(c)), x.calls.join(' '))
+    check('unclear goal: the readings reach the user, and nobody plans around them', x.res.askUser.length === 1 && /READING 2: per team/.test(x.res.askUser[0]) && x.res.synthesis.human_review_items.some(t => /READING 1/.test(t)) && !x.calls.some(c => /^completeness/.test(c)), x.calls.join(' '))
     const two = await go(planOf([unit('a'), unit('b')]), [stop, accept])
     check('unclear goal: also when there are other parts', /FOR THE USER TO DECIDE[^\n]*READING 1/.test(two.prompts.synthesizer) && /user's to decide: do not plan around it/.test(two.prompts['completeness:1'])) }
 

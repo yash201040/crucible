@@ -59,7 +59,7 @@ REGISTRY = Path(os.environ.get("CRUCIBLE_REGISTRY", Path.home() / ".crucible" / 
 REPO = Path(__file__).resolve().parent.parent
 WORKFLOWS = Path.home() / ".claude" / "workflows"
 # This installation's own additions (optional; never in the framework folder): ~/.crucible/local/
-#   front-desk.md   extra rules for the front desk (own flags, a paid data tool); printed by `crucible_run.py local`
+#   front-desk.md   extra rules for the front desk (own flags, a paid data tool); printed by `crucible_run.py desk`
 #   local.json      {"paid_ledger": "<jsonl of paid calls: session, at, cost_usd, status, endpoint>", "fetch_cache": "<dir with <session>/hits.jsonl>",
 #                    "data_flags": ["/name"]}   flags that survive stop and continue
 LOCAL_DIR = Path(os.environ.get("CRUCIBLE_LOCAL", Path.home() / ".crucible" / "local"))
@@ -488,7 +488,7 @@ def host_info() -> dict:
 def _agent_stats(path: Path) -> dict:
     """Token usage (deduplicated per API message), tool calls and wall time of one agent transcript."""
     seen, st = set(), {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0, "tool_calls": 0, "script_calls": 0, "turns": 0, "first": None, "last": None, "model": None, "ctx_peak": 0,
-                       "cache_write_1h": 0, "rebuilds": 0, "rebuild_tokens": 0}
+                       "cache_write_1h": 0, "rebuilds": 0, "rebuild_tokens": 0, "compacted": 0}
     prev = None      # when the previous model call was made
     if not path.exists():
         return st
@@ -501,6 +501,7 @@ def _agent_stats(path: Path) -> dict:
         if ts:
             st["first"] = st["first"] or ts
             st["last"] = ts
+        st["compacted"] += 1 if r.get("subtype") == "compact_boundary" else 0      # the host cut its memory short (near 367K tokens since 2.1.334)
         m = r.get("message")
         if r.get("type") != "assistant" or not isinstance(m, dict):
             continue
@@ -799,6 +800,7 @@ def build_efficiency(run_dir: Path, agents: list, returned: dict, write: bool = 
     sol = sorted(r.get("ctx_peak") or 0 for r in rows if r["role"] in MAKERS)
     if sol and sol[-1]:
         extra["context"] = {"solver_ctx_peak_median": sol[len(sol) // 2], "solver_ctx_peak_max": sol[-1], "solvers_over_300k": sum(1 for x in sol if x > 300000),
+                            "agents_compacted": sum(1 for r in rows if r.get("compacted")),
                             "cache_read_tokens": sum(r.get("cache_read") or 0 for r in rows)}
     turns = [r.get("turns") or 0 for r in rows]
     if sum(turns):   # how many model calls an agent needed, and how much of that went through scripts (Code Mode)
@@ -834,7 +836,7 @@ def build_efficiency(run_dir: Path, agents: list, returned: dict, write: bool = 
                        "loop_share_of_output is what rounds after the first cost. first_round shows, per model, how often a part's first attack found nothing blocking. "
                        "attempts.discarded_share_of_busy is agent time spent on versions that were not kept; attempts.repair_alone_enough against attempts.parts shows how often the first, cheap attempt settled it. "
                        "budget.used_over_estimate far from 1 means the approval-time estimate was wrong; budget.critical_not_started should always be empty. "
-                       "context.solvers_over_300k counts makers (solvers, joiners, seats) whose part was too large for one session. "
+                       "context.solvers_over_300k counts makers (solvers, joiners, seats) whose part was too large for one session; agents_compacted those whose memory the host cut short on the way. "
                        "week.drawn is the percent of a week this run's tokens come to; week.by_side says how much of it went into making, checking and arranging. "
                        "helpers (when a solver started any): weighted_agents is what they cost in average agents on the strongest routine model, against allowance; unread counts handoffs no owner read (wasted work), still_alive must be 0, refused_by says which limit turned requests away. "
                        "steps.turns_per_agent is model calls per agent (each re-reads the context so far); steps.agents_using_scripts above 0 means agents ran scripts that call tools (Code Mode), which should lower turns and cached tokens per agent.",
@@ -1471,6 +1473,8 @@ def save(output_file: Path, run_dir: Path, transcript_arg=None, run_id_arg=None,
             print(f"share of a week drawn by this run: about {use['drawn']}%")
         if LEDGER:
             print(f"paid data calls in this run: {pc.get('calls', 0)}, ${pc.get('cost_usd', 0):.4f}, {pc.get('failed', 0)} failed")
+    for q in result.get("askUser") or []:
+        print("ask: " + " ".join(str(q).split()))
     ans, syn, r0 = run_dir / "answer.md", result.get("synthesis") or {}, (result.get("results") or [{}])[0]
     if ans.exists():
         print(f"next: read {ans} and give it to the user (SKILL.md section 4)")

@@ -38,7 +38,7 @@ They want their task done, not a tour of the machinery. Talk like one expert who
 
 They normally type only the task. Everything else is chosen for them:
 - **Depth**, silently: `quick` for a narrow question with a checkable answer; `standard` by default; `deep` when it is open-ended, new, large, expensive to get wrong, or when they ask for thoroughness in any words; `max` only when they name it. Never go lower to save usage: a small task stays small by itself, whatever the depth.
-- **Ceiling**: `--budget N%` → `--pct N`; `--budget N` → `--agents N`; `--budget rest`, or any wish to use up what is left of the week ("my limit resets soon", "use as much as you need") → `--pct rest --depth deep`. Without a wish, the plan's own estimate plus some headroom is the ceiling.
+- **Ceiling**: `--budget N%` → `--pct N`; `--budget N` → `--agents N`; `--budget rest`, or any wish to use up what is left of the week ("my limit resets soon", "use as much as you need") → `--pct rest --depth deep`. Without a wish, the plan's own estimate plus some headroom is the ceiling. It covers the whole run, planning included; one they give later counts from there.
 - `--go`: no approval. `--mode`, `--profile`, `--no-evolve`, `--no-helpers`, `--helper-depth N`: pass them on as they are. A flag the additions above define: `--flag /name`, and take it out of the request.
 - `--stop`, `--continue <path>`, or the same in any words: section 5. `--review`, `--improve`, `--calibrate`: Read `~/.claude/skills/crucible/references/upkeep.md` and follow it.
 - No task: ask for it and stop. If the line above says a self-review is due, end your first message with: "Crucible's periodic self-review is due: run /crucible --review when convenient."
@@ -73,6 +73,7 @@ Say one line ("On it. This runs in the background; you can step away.") and end 
 - **Solved:** the answer or the finished thing first; then why it is right, with the decisive evidence; then briefly what was ruled out.
 - **Not solved, or in part:** say so in the first line; what is established and what is not; what stood in the way; what would most likely unblock it.
 - What was not firmly established stays so: never settle, round up or leave out a caveat. A section "Read with care" belongs to the answer. If `save` says the wording was not checked again, or that there is no answer, say that first; never present an older answer as this one's.
+- A line `ask:` is a question only they can answer, because their words allow different work. Give what there is, then ask it with the readings as options; their answer goes the way of "They add or change something" below.
 - Name only files they will use. Add what the additions above ask for (a cost line, say). Offer one natural next step.
 
 ## 5. While it runs, and afterwards

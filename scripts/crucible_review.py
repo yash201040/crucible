@@ -394,7 +394,7 @@ def digest_md(d: dict) -> str:
          f"- {(d.get('between_parts') or {}).get('issues_raised')} issue(s) raised about another part; most frequent: {json.dumps((d.get('between_parts') or {}).get('by_pair'))}",
          f"- requests on the board: {(d.get('between_parts') or {}).get('requests')}, unanswered: {len((d.get('between_parts') or {}).get('requests_unanswered') or [])}", "",
          "## Context",
-         f"- context peak of the makers: median {c.get('solver_ctx_peak_median')}, max {c.get('solver_ctx_peak_max')}; over 300K: {c.get('solvers_over_300k')} of {d.get('solvers')}; cached tokens re-read {c.get('cache_read_tokens')}", "",
+         f"- context peak of the makers: median {c.get('solver_ctx_peak_median')}, max {c.get('solver_ctx_peak_max')}; over 300K: {c.get('solvers_over_300k')} of {d.get('solvers')}; agents whose memory the host cut short {c.get('agents_compacted')}; cached tokens re-read {c.get('cache_read_tokens')}", "",
          "## Steps",
          f"- model calls per agent: mean {(d.get('steps') or {}).get('turns_per_agent')}, median {(d.get('steps') or {}).get('turns_median')}; cached tokens re-read per agent {(d.get('steps') or {}).get('cache_read_per_agent_m')} M",
          f"- cache: {(d.get('cache') or {}).get('write_m')} M tokens written, of which {(d.get('cache') or {}).get('rebuild_tokens_m')} M in {(d.get('cache') or {}).get('rebuilds')} rebuilds after the cache had expired (share {(d.get('cache') or {}).get('rebuild_share_of_writes')}); written with the one-hour lifetime: share {(d.get('cache') or {}).get('one_hour_share_of_writes')}",

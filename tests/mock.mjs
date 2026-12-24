@@ -1,5 +1,16 @@
 // Mock harness: runs the engine script with scripted agent answers, no model calls.
 import fs from 'fs'
+const closed = what => { throw new Error(`${what} is not available in a workflow script`) }
+class HostDate extends Date { constructor(...a) { if (!a.length) closed('new Date()'); super(...a) } static now() { closed('Date.now()') } }
+const HostMath = Object.create(Math, { random: { value: () => closed('Math.random()') } })
+// a value as the host's parallel() and pipeline() hand it back
+export function handBack(v, seen = new Map()) {
+  if (v === null || typeof v !== 'object') return typeof v === 'function' ? undefined : v
+  if (seen.has(v)) return seen.get(v)
+  const to = Array.isArray(v) ? [] : {}; seen.set(v, to)
+  for (const k of Object.keys(v)) if (typeof v[k] !== 'function') to[k] = handBack(v[k], seen)
+  return to
+}
 export async function run(enginePath, scenario, depth = 'standard', extra = {}) {
   const src = fs.readFileSync(enginePath, 'utf8').replace(/^export const meta/m, 'const meta')
 
@@ -120,11 +131,15 @@ async function answer(prompt, o) {
   if (k === 'synthesizer' || k === 'final-synthesizer' || k === 'closer') return { user_answer: 'The reply as first written: both results are settled and confirmed.', headline: 'h', answer: 'a', contradictions: [], confidence: 'medium', human_review_items: [], report_path: 'r', report: 'internal report', success_items: [], handoff: k === 'closer' || /HANDOFF/.test(prompt) ? 'handoff text' : '' }
   throw new Error('unexpected label ' + l)
 }
-  const parallel = async th => Promise.all(th.map(t => t().catch(e => { logs.push('THUNK ERR ' + e); return null })))
-  const pipeline = async (items, ...stages) => Promise.all(items.map(async (it, i) => { let v = it; try { for (const s of stages) v = await s(v, it, i); return v } catch (e) { logs.push('STAGE ERR ' + e); return null } }))
+  // As on the host (probed on Claude Code 2.1.358, tests/host-probe.js): what parallel() and pipeline() hand back is a copy.
+  // Functions are gone, a Map, a Set or a Date is an empty object, and nothing is identical to what was put in.
+  const parallel = async th => handBack(await Promise.all(th.map(t => t().catch(e => { logs.push('THUNK ERR ' + e); return null }))))
+  const pipeline = async (items, ...stages) => handBack(await Promise.all(items.map(async (it, i) => { let v = it; try { for (const s of stages) v = await s(v, it, i); return v } catch (e) { logs.push('STAGE ERR ' + e); return null } })))
   const workflow = async ref => { const f = (extra.files || {})[ref.scriptPath]; if (!f) throw new Error('cannot read ' + ref.scriptPath); return JSON.parse(JSON.stringify(f)) }
-  const fn = new Function('args', 'budget', 'agent', 'parallel', 'pipeline', 'phase', 'log', 'workflow', 'setTimeout', `return (async () => { ${src} })()`)
+  // no clock, no chance and none of Node's own names inside a script
+  const names = ['args', 'budget', 'agent', 'parallel', 'pipeline', 'phase', 'log', 'workflow', 'setTimeout', 'Date', 'Math', 'process', 'require', 'fetch', 'queueMicrotask']
+  const fn = new Function(...names, `return (async () => { ${src} })()`)
   const { files, delay, busy, office, answers, ...args } = extra
-  const res = await fn({ runDir: '/tmp/run', problem: 'p', depth, ...args }, { total: null, spent: () => 0, remaining: () => Infinity }, agent, parallel, pipeline, () => {}, m => logs.push(m), workflow, (f, ms) => { logs.push(`WAIT ${ms}`); queueMicrotask(f) })
+  const res = await fn({ runDir: '/tmp/run', problem: 'p', depth, ...args }, { total: null, spent: () => 0, remaining: () => Infinity }, agent, parallel, pipeline, () => {}, m => logs.push(m), workflow, (f, ms) => { logs.push(`WAIT ${ms}`); queueMicrotask(f) }, HostDate, HostMath)
   return { res, calls, efforts, models, logs, prompts, relays, schemas, results, beside }
 }

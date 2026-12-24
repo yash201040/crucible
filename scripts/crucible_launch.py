@@ -810,12 +810,17 @@ def status(rd: Path) -> int:
     first = [s for a in list(started)[:5] for s in [cr._agent_stats(ds[-1] / f"agent-{a}.jsonl")["first"]] if s]
     tops = [s for s in ck["scopes"] if not s.get("parent")]
     say = {"finished": "finished", "reviewed": "checked and reviewed", "in_review": "under review", "in_rounds": "being worked on and checked", "gathering": "being worked on", "contract_only": "started", "not_started": "not started"}
-    begun = {str(l).split(":")[1] for l in started.values() if ":" in str(l)}      # the first result of a part has no verdict yet
-    busy = lambda s: s["stage"] in ("not_started", "contract_only") and any(b == s["id"] or b.startswith(f"{s['id']}.") or b in (s.get("parts") or []) for b in begun)
+    units = lambda ls: {str(l).split(":")[1] for l in ls if ":" in str(l)}
+    has = lambda s, xs: any(b == s["id"] or b.startswith(f"{s['id']}.") or b in (s.get("parts") or []) for b in xs)
+    begun, now = units(started.values()), units(l for a, l in started.items() if a not in done)      # the first result of a part has no verdict yet
+    busy = lambda s: s["stage"] in ("not_started", "contract_only") and has(s, begun)
+    def state(s: dict) -> str:
+        w = say["gathering"] if busy(s) else say.get(s["stage"], s["stage"])
+        return w if not w.startswith("being ") or has(s, now) else w[len("being "):] + ", nobody is at it now"
     act = _last_activity(rd)
     print(json.dumps({"minutes": round((time.time() - _iso(min(first))) / 60) if first else None, "agents_working": len(started) - len(done & set(started)), "agents_finished": len(done),
                       "last_activity_seconds_ago": round(act) if act is not None else None, "week_percent_drawn": round(drawn(rd), 1),
-                      "parts": [{"part": s.get("title") or s["id"], "state": say["gathering"] if busy(s) else say.get(s["stage"], s["stage"])} for s in tops]}, indent=1, ensure_ascii=False))
+                      "parts": [{"part": s.get("title") or s["id"], "state": state(s)} for s in tops]}, indent=1, ensure_ascii=False))
     return 0
 
 

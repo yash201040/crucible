@@ -1,7 +1,7 @@
 // The office mod (hooks/register.js), tested with the host's own kit: `claude plugin test` from the framework folder.
 // No session, no model, no network: the test plays the host, the mod's hooks are the real ones.
 import { expect, mock, test } from 'claude-code/testing'
-import { cardOf, changes, clean, names, refusal, share, shuts, veil } from '../hooks/register.js'
+import { cardOf, changes, clean, meets, names, refusal, share, shuts, veil } from '../hooks/register.js'
 
 const RUN = '/work/my project/.crucible/runs/r1', CWD = '/work/my project'
 const card = (over = {}) => ({ run: RUN, seat: 'solver:s1:r1', call: 'c1', unit: 's1', kind: 'make', closed: [`${RUN}/scopes/s9/`, `${RUN}/scopes/s9.*`], writes: ['/work/my project/src/a', '/work/my project/docs/*.md'], reach: ['s2', 'top'], ...over })
@@ -71,12 +71,25 @@ test('nor from inside the folder, or by a pattern', async () => {
   expect(await bash(`cat "${RUN}"/scopes/*/round-01/result.md`)).toMatch(/kept apart/)
 })
 
+test('a pattern is refused for what it can stand for, and for nothing else', async () => {
+  // a part that is not to know what the user guesses: the files with their words are closed, one by one and by folder (live on 2026-12-24)
+  const c = card({ closed: ['problem.md', 'request.md', 'report.md', 'plan/', 'layers/', 'scopes/s9/', 'scopes/s9.*'].map(x => `${RUN}/${x}`) }), files = ['problem.md', 'report.md', 'plan/plan.md'].map(x => `${RUN}/${x}`)
+  for (const cmd of [`cat "${RUN}"/board/*`, `cat "${RUN}"/board/*problem*`, `wc -l "${RUN}"/scopes/s2/items/*`, `cd "${RUN}/scopes/s2" && head -80 items/*.py round-01/*/*`, `cat "${RUN}"/scopes/s1/round-01/*.md`, `cat "${RUN}"/scopes/s{1,2}/round-01/result.md`, `cat "${RUN}"/data/*/x.csv`,
+    `cat "${RUN}"/q*.md`, 'cat *.md', 'cat report.md', 'grep -n "plan" notes.txt', `cd "${RUN}/scopes/s1" && grep -rn plan . | head`, 'python3 -c "print(\'the plan \')"', 'echo layers and plan']) expect([cmd, await bash(cmd, c, files)]).toEqual([cmd, ''])
+  for (const cmd of [`cat "${RUN}"/*.md`, `cat "${RUN}"/p*.md`, `cat "${RUN}"/pro?lem.md`, `cat "${RUN}"/{problem,context}.md`, `cd "${RUN}" && cat problem.md`, `cd "${RUN}" && cat plan/plan.md`, `cat "${RUN}"/plan/*`, `cat "${RUN}"/*/plan.md`, `cat "${RUN}"/scopes/*/round-01/*.md`, `cat "${RUN}"/scopes/s9*/x.md`,
+    `cat "${RUN}/problem.md"`, 'cat .crucible/runs/r1/report.md', `python3 -c "print(open('${RUN}/request.md').read())"`]) expect([cmd, await bash(cmd, c, files)]).toEqual([cmd, expect.stringMatching(/closed to this seat/)])
+  expect([meets('/r/*/x.md', '/r/.launches/'), meets('/r/a/*', '/r/*b.md'), meets('/r/a/*.py', '/r/*b.md'), meets('/r/[ab]c', '/r/ac'), meets('/r/a?', '/r/a/')]).toEqual([false, true, false, true, false])
+})
+
 test('a search through the whole project does not show the lines of closed files', async () => {
   const c = [...checker().closed, `${RUN}/.launches/`], see = t => veil(t, c, RUN, CWD, '/home/u')
   const out = ['src/a.js:3:the word', './.crucible/runs/r1/scopes/s1/round-01/claim.md:1:the word', `${RUN}/scopes/s1/round-01/worklog.md-2-the word`, '.crucible/runs/r1/.launches/launch-1.js:2:{"the word"', '.crucible/runs/r1/scopes/s1/round-01/artifacts/x.md:9:see claim.md for the word', '.crucible/runs/r2/scopes/s1/round-01/claim.md:1:another run', `Binary file ${RUN}/.launches/finished.gz matches`]
   expect(see(out.join('\n'))).toEqual({ text: [out[0], out[4], out[5]].join('\n'), n: 4 })
   expect(see('nothing of the kind')).toEqual({ text: 'nothing of the kind', n: 0 })
   expect(see('scopes/s1/round-01/claim.md').n).toBe(1)
+  // a bare name is the run's own file only when the command was about the run's folder
+  const own = [`${RUN}/problem.md`, `${RUN}/plan/`], lines = './problem.md:1:my guess\nplan/plan.md:2:the plan\nplans.txt:1:kept'
+  expect([veil(lines, own, RUN, CWD, '/home/u', `cd "${RUN}" && grep -rn guess .`).text, veil(lines, own, RUN, CWD, '/home/u', 'grep -rn guess .').n]).toEqual(['plans.txt:1:kept', 0])
 })
 
 test('units kept apart do not see each other', async () => {

@@ -28,6 +28,12 @@ export async function promises(engine, check) {
     check('withhold: every other part has the user\'s words as before', theirs.length >= 3 && theirs.every(l => /only stress/.test(x.prompts[l]) && !/kept from you on purpose/.test(x.prompts[l])), theirs.filter(l => !/only stress/.test(x.prompts[l]) || /kept from you on purpose/.test(x.prompts[l])).join(' '))
     check('withhold: the synthesis has them too', /only stress/.test(x.prompts.synthesizer)) }
 
+  // ── a part that crucible's own code breaks on (live on 2026-12-24: every search part, on a value the host had copied) ──
+  { const plan = planOf([unit('f', { shape: 'find', seats: [{ who: 'a', approach: 'x' }, { who: 'b', approach: 'y' }], why: 'w' }), unit('b'), unit('z', { depends_on: ['f', 'b'] })], { rethink_after: ['f'] })
+    const x = await go(plan, [[/^seat:f/, () => ({ rows: 5, summary: 's', not_covered: [] })]])      // no list where the code expects one
+    check('broken: the run goes on, and the record says that the fault is crucible\'s own', x.res.results.find(r => r.id === 'f').final === 'failed' && x.res.failedAgents.some(f => f.label === 'the part f' && /own code broke on it: .*iterable/.test(f.why)) && x.calls.includes('solver:z:r1'), JSON.stringify(x.res.failedAgents))
+    check('broken: whoever looks at the plan again, or writes the answer, reads why', ['rethink:top', 'synthesizer'].every(l => /own code broke on it/.test(x.prompts[l])), ['rethink:top', 'synthesizer'].map(l => (/errors? \[failed\][^\n]*|\bf \[failed\][\s\S]{0,200}/.exec(x.prompts[l]) || [''])[0]).join(' // ')) }
+
   // ── work in stages: the price names what is still to be planned ──
   { const one = planOf([unit('look', { shape: 'find', difficulty: 'moderate', why: 'w' }), unit('try')], { horizon: 'multi_layer' })
     const later = [{ what: 'the build, in about six components', parts: 6, difficulty: 'hard' }, { what: 'the proof on a real case', parts: 1, difficulty: 'moderate' }]

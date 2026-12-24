@@ -173,7 +173,7 @@ const MIN_ROUNDS_BEFORE_EXHAUST = 2
 // 4.7M fresh input, 4.1M cache-write or 150M cache-read tokens). The roles new in v6 are estimates. factor is what the
 // surface and the date change (`crucible_run.py launch` sets it: the desktop and SDK apps draw more than the terminal,
 // a promotion less). A session with the office mod measures the real figure while it runs, and the ceiling follows it.
-const PCT = { solver: 0.35, contract: 0.22, repair: 0.2, seat: 0.2, critic: 0.14, critic2: 0.14, join: 0.14, verify: 0.1, reflector: 0.09, debunker: 0.08, look: 0.08, synth: 0.08, fetcher: 0.07,
+const PCT = { solver: 0.35, contract: 0.22, repair: 0.2, seat: 0.2, critic: 0.14, critic2: 0.14, join: 0.14, verify: 0.07, reflector: 0.09, debunker: 0.08, look: 0.08, synth: 0.08, fetcher: 0.07,
   repair_check: 0.055, gaps: 0.05, answer_check: 0.05, rethink: 0.05, lead: 0.05, planner: 0.04, answer_fix: 0.04, referee: 0.04, plan_critic: 0.035, lead_critic: 0.035, strategist: 0.04, appeal: 0.03, sort: 0.03, relay: 0.01, ...((A.calib && A.calib.pct) || {}) }
 const CALIB = { perAgent: 0.2, factor: Math.max(0.1, +(A.calib && A.calib.factor) || 1), pace: Math.max(0.1, +(A.calib && A.calib.pace) || 1) }   // perAgent: an average agent of a run on Opus; pace: how long earlier runs took against what they were shown
 // Helpers (v5.5): an agent of a run has no tool to start agents, but a solver can hand bulk work that carries no claim
@@ -252,7 +252,7 @@ function within(sc, f) {
   if (kids.length) kids.forEach(x => plus(t, f(x)))
   else if (isTeam(sc)) { more(t, 'lead', 1, tn); plus(t, f({ id: `${sc.id}.?`, parent: sc.id, difficulty: 'moderate' }), sc.expected_parts || 3) }
   const n = seatsOf(sc).length
-  if (n) { more(t, 'seat', n, tn); if (shapeOf(sc) === 'find') { more(t, 'sort', 0.5, tn); more(t, 'verify', 2, tn); more(t, 'look', 0.5, tn); if (D.sweeps > 1) { more(t, 'seat', 0.7, tn); more(t, 'verify', 0.7, tn) } } }
+  if (n) { more(t, 'seat', n, tn); if (shapeOf(sc) === 'find') { more(t, 'sort', 0.5, tn); more(t, 'verify', 2 * n, tn); more(t, 'look', 0.5, tn); if (D.sweeps > 1) { more(t, 'seat', 0.7, tn); more(t, 'verify', 0.7, tn) } } }
   return t
 }
 const scopeCost = sc => expect(sc).n
@@ -380,6 +380,10 @@ const baseCall = async (prompt, o) => {
   FAILS_IN_ROW = 0
   return r
 }
+// Steps side by side. The host's own parallel() and pipeline() hand back copies: a Map comes back as an empty object, functions
+// are gone and nothing is identical to what was put in (seen live on 2026-12-24: every search part broke on it). This hands
+// back the values themselves; a step that throws counts as nothing and is named.
+const together = fs => Promise.all(fs.map(async f => { try { return await f() } catch (e) { log(`a step failed (${cut(String((e && e.message) || e), 160)}); the others go on`); return null } }))
 // Checksum of a JSON value (FNV-1a over a canonical text). scripts/crucible_agent.py has the same function: a relay
 // agent copies an external agent's result into its own return, and the checksum proves the copy is exact.
 const canon = v => (v === null || v === undefined ? 'n' : v === true ? 't' : v === false ? 'f'
@@ -1284,7 +1288,7 @@ async function fetchShared(plan, tag, under = '') {
   if (!items.length) return
   phase('Fetch')
   log(`${tag || ''}fetching ${items.length} shared data item(s) once for ${[...new Set(items.flatMap(d => d.used_by || []))].length} scope(s)`)
-  const got = await parallel(items.map(d => () => call(`${COMMON}
+  const got = await together(items.map(d => () => call(`${COMMON}
 
 ROLE: DATA FETCHER. Fetch one item of external data that several scopes of this run need, once, so they do not each pay for it. Do not analyse it or draw conclusions: fetch, check it is what was asked, record provenance.
 Item: ${d.id}
@@ -1493,7 +1497,7 @@ Do:
 Each objection needs evidence and a runnable failing_check. "unrefuted" requires executed checks that genuinely tried to break it. Write the full critique to ${rd}/${lens ? 'critique-2.md' : 'critique.md'}.`
     let c
     if (dual) {
-      const two = await parallel([
+      const two = await together([
         () => call(attackPrompt(''), at(opt('critic', `critic:${scope.id}:r${r}`, 'Pairs', CRITIC, tn, solverRoute), seatFor(scope, 'check', X.plan))),
         () => call(attackPrompt('independent reproduction by a method the submission did not use, and a hunt for counterexamples; leave the line-by-line check of the stated evidence to the other checker.'), at(opt('critic2', `critic2:${scope.id}:r${r}`, 'Pairs', CRITIC, tn, solverRoute), seatFor(scope, 'check', X.plan))),
       ])
@@ -1685,7 +1689,7 @@ Judge against the contract as written, not a stricter standard and not a looser 
       for (let j = 0; j < BD; j++) {
         const todo = as.filter(a => !a.out || a.out.outcome === 'open')
         if (!todo.length) break
-        await parallel(todo.map(a => async () => {
+        await together(todo.map(a => async () => {
           const f = base + a.slot * BD + 1
           a.out = await attempt(scope, X, a.L, { first: f + j, last: f + j, aFirst: f, aLast: f + BD - 1, carry: a.out && a.out.carry, solverTn: upTn, strategy: a.st, prevDir: a.st.id === 'repair' ? incDir : '', incDir, known, optional: true })
         }))
@@ -1868,7 +1872,7 @@ async function seatWork(scope, X, r, rd) {
   const shape = shapeOf(scope), rows = [], hands = [], floor = eff('solver', X.tn), all = seatsOf(scope).length + 2 * D.sweeps
   const sit = async (seats, known) => {
     const first = hands.length
-    const got = await parallel(seats.map((st, i) => () => { const n = first + i + 1
+    const got = await together(seats.map((st, i) => () => { const n = first + i + 1
       return call(`${COMMON}
 
 ROLE: ${SEAT_ROLE[shape][0]} for one part. Others work on the same part in other ways. None of you sees the others, so that what each of you brings is worth something on its own: do not look for their files.${real(st.who) ? `\nWhat this seat needs you to be: ${st.who}` : ''}
@@ -1967,7 +1971,7 @@ Open the place yourself, and run or compute where that can settle it. Verdicts: 
   if (todo.length > room) { log(`${scope.id}: the budget left checks ${room} of ${todo.length} items; the others stay unconfirmed`); for (const x of todo.splice(room)) { x.verdict = 'unconfirmed'; x.basis = 'not judged: the budget of this run did not reach it' } }
   const batches = []; for (let i = 0; i < todo.length; i += 5) batches.push(todo.slice(i, i + 5))
   HELD += batches.length
-  const got = await parallel(batches.map((xs, i) => () => judge(xs, `verify:${scope.id}:r${r}:${q}.${i + 1}`, 'verify', 'Others reported the items below; you did not.')))
+  const got = await together(batches.map((xs, i) => () => judge(xs, `verify:${scope.id}:r${r}:${q}.${i + 1}`, 'verify', 'Others reported the items below; you did not.')))
   batches.forEach((xs, i) => xs.forEach(x => {
     const v = got[i] && got[i].get(x.id)
     x.verdict = !v ? 'unconfirmed' : bad(v) && !real(v.where) ? 'unconfirmed' : v.verdict
@@ -2011,7 +2015,7 @@ async function debunk(pair) {
   const dd = `${scopeDir(sc.id)}/debunk`
   // the review of a scope that is not critical leaves room for the critical scopes that have not started
   if (!gate(sc, lenses.length, `the review of ${sc.id}`, lenses.length, false, lenses.some((_, i) => did(`debunk:${sc.id}:${i + 1}`)))) return { ...pair, final: 'unreviewed', votes: [] }
-  const votes = (await parallel(lenses.map((lens, i) => () => call(`${COMMON}
+  const votes = (await together(lenses.map((lens, i) => () => call(`${COMMON}
 
 ROLE: DEBUNKER. Your goal is to show that the core of the submission below is wrong, through one lens: ${lens}
 
@@ -2131,7 +2135,7 @@ function openItems(r) {
   const obs = Object.values((r.ledger && r.ledger.objections) || {}).filter(o => !o.resolved)
   const blk = r.final === 'verified' ? [] : obs.filter(blocking), other = obs.filter(o => !blk.includes(o) && o.severity !== 'minor'), rest = obs.length - blk.length - other.length
   const against = r.final === 'contested' ? (r.votes || []).filter(v => v.core_verdict !== 'core_holds') : []
-  const parts = [diskNote(r), ...unclear(r).map(b => `FOR THE USER TO DECIDE (the request can be read in more than one way): ${cut(b.detail, 500)}`)].filter(Boolean)
+  const parts = [r.broke ? `why it failed: crucible's own code broke on it (${r.broke}), which says nothing about the task; what its agents wrote so far is in its folder, unjudged` : '', diskNote(r), ...unclear(r).map(b => `FOR THE USER TO DECIDE (the request can be read in more than one way): ${cut(b.detail, 500)}`)].filter(Boolean)
   if (against.length) parts.push(`why it is contested: ${against.map(v => cut(v.core_argument, 300)).join(' | ')}`)
   if (blk.length) parts.push(`blocking findings still open: ${blk.map(o => `${o.id}: ${cut(o.issue, 160)} (check: ${cut(o.failing_check, 100)})`).join(' | ')}`)
   if (other.length) parts.push(`real, but not a reason to send it back: ${other.map(o => `${o.id}${o.class === 'out_of_part' ? ` (the cause is outside this part${real(o.owner) ? `, in ${o.owner}` : ''})` : ''}: ${cut(o.issue, 200)}`).join(' | ')}`)
@@ -2315,7 +2319,7 @@ async function runUnits(units, plan, results, c) {
     const weak = ups.filter(r => r.final !== 'verified')
     return ups.map(r => summarize(r) + (diskNote(r) ? `\n  ${diskNote(r)}` : '')).join('\n') + (weak.length ? `\nNOT ESTABLISHED: ${weak.map(r => `${r.scope.id} (${r.final})`).join(', ')}. Such a result did not hold up under checking, or was not checked to the end. Do not build on its claim as a fact: check yourself what you take from it, say in your claim what rests on it, and if your part cannot be done without it return blocked with a boundary issue instead of working around it.` : '')
   }
-  const settle = (sc, x) => { const r = x || { scope: sc, final: 'failed', outcome: 'failed', rounds: 0, best: null, ledger: { claim: '', rounds: [] } }; r.layer = k; results.push(r); ALL.push(r); ran.add(sc.id); return r }
+  const settle = (sc, x, broke) => { const r = x || { scope: sc, final: 'failed', outcome: 'failed', rounds: 0, best: null, ledger: { claim: '', rounds: [] }, ...(broke ? { broke } : {}) }; r.layer = k; results.push(r); ALL.push(r); ran.add(sc.id); return r }
   // shown to a part: what was finished before its batch, plus what it needs or replaces (the same set on a resume), never a unit it is kept apart from
   const atlasIds = sc => { const shut = shutFor(sc); return new Set([...before, ...(sc.depends_on || []), ...(sc.supersedes || [])].filter(id => !shut.has(id))) }
   // the plan map a part is shown: units that do not wait for a change point keep the plan as it stood when they were
@@ -2331,7 +2335,7 @@ async function runUnits(units, plan, results, c) {
         const wave = layer.slice(w, w + waveSize)
         if (!canSpend(2, `${layer.length - w} more scope(s)`, 0, false, 0, wave.some(begun))) break
         wave.forEach(sc => ATLAS_FOR.set(sc.id, atlasIds(sc)))
-        const out = await pipeline(wave, work, async pair => { const r = await debunk(pair); if (r) ATLAS.push(atlasEntry(r)); return r })
+        const out = await together(wave.map(sc => async () => { const r = await debunk(await work(sc)); if (r) ATLAS.push(atlasEntry(r)); return r }))
         out.forEach((x, i) => settle(wave[i], x))
         const remaining = layer.length - (w + waveSize), label = c.team ? `race-check:${c.team.id}:${w}` : `${tag}race-check:${w}`
         if (remaining > 0 && out.some(x => x && x.final === 'verified') && canSpend(1, 'the race check', 1, false, 0, did(label))) {
@@ -2358,11 +2362,11 @@ async function runUnits(units, plan, results, c) {
       if (!ok) return null   // not started: it goes to the handoff
       if (isTeam(sc)) keepForParts(sc)
       ATLAS_FOR.set(sc.id, atlasIds(sc))
-      let r = null
-      try { r = await debunk(await work(sc)) } catch (e) { log(`${sc.id}: failed (${cut(String((e && e.message) || e), 160)}); continuing without it`) }
+      let r = null, broke = ''
+      try { r = await debunk(await work(sc)) } catch (e) { broke = cut(String((e && e.message) || e), 160); FAILED.push({ label: `the part ${sc.id}`, why: `crucible's own code broke on it: ${broke}` }); log(`${sc.id}: failed (${broke}); continuing without it`) }
       if (r) ATLAS.push(atlasEntry(r))
       ;[`${sc.id}.?`, ...partsUnder(sc.id)].forEach(id => NOT_STARTED.delete(id))   // whatever of it did not start will not start any more
-      return settle(sc, r)
+      return settle(sc, r, broke)
     })())
     return started.get(sc.id)
   }
@@ -2492,7 +2496,7 @@ Privacy: findings are stored for the framework's own review. Describe framework 
 if (A.close) {
   phase('Synthesis')
   const ck = `${RUN}/checkpoint.json`
-  const [closed, refl] = await parallel([
+  const [closed, refl] = await together([
     () => call(`${COMMON}
 
 ROLE: CLOSER. This run was stopped before it finished (the user chose to stop it to save their usage limits). Close it gracefully from what is already finished. Do not start new research or re-run the work: read and integrate.
@@ -2639,7 +2643,7 @@ ${ANSWER_RULES}`,
 const smallClean = ALL.length <= 1 && ALL.every(r => r.final === 'verified') && !WRAP
 const reflectJob = (A.noReflect || smallClean) ? null : () => call(reflectorPrompt(inOrder().map(r => `- ${r.scope.id}${parentOf(r.scope) ? ` (in team ${parentOf(r.scope)})` : ''} [${tierName(r.scope)}${isTeam(r.scope) ? ', team' : ''}${shapeOf(r.scope) !== 'make' ? `, ${shapeOf(r.scope)}` : ''}] final=${r.final} outcome=${r.outcome} rounds=${r.rounds} verdicts=${((r.ledger && r.ledger.rounds) || []).map(x => x.verdict + '/' + x.executed + 'exec').join('>')}${r.referee ? ` referee=${r.referee.upheld}upheld/${r.referee.cleared}cleared` : ''}${r.fanout ? ` parallel=${r.fanout.width}@${r.fanout.at}:${r.fanout.attempts.map(a => a.strategy + '=' + a.outcome).join(',')}->${r.fanout.winner || 'kept-earlier'}` : ''}${r.supersededBy ? ` superseded-by ${r.supersededBy}` : ''}${(r.votes || []).length ? ` debunk=${r.votes.map(v => v.core_verdict).join(',')}` : ''}${r.appeal ? ` appeal=${r.appeal.refutation_stands ? 'upheld' : 'overturned'}` : ''}${r.made ? ` made-by=${r.made.by}${r.made.items === undefined ? '' : `(${r.made.items} items, ${(r.made.unaccounted || []).length} unaccounted, ${(r.made.dropped || []).length} dropped)`}` : ''}`).join('\n'), WRAP ? WRAP_WHY : 'no', LAYERS.length), at(opt('reflector', 'reflector', 'Synthesis', REFLECTION), TOP_SEAT))
 if (synthJob || reflectJob) phase('Synthesis')
-const [synthOut, reflection] = await parallel([synthJob || (async () => LAYERS[LAYERS.length - 1].synth), reflectJob || (async () => null)])
+const [synthOut, reflection] = await together([synthJob || (async () => LAYERS[LAYERS.length - 1].synth), reflectJob || (async () => null)])
 let synthesis = synthOut || LAYERS[LAYERS.length - 1].synth || { headline: '', answer: '', contradictions: [], confidence: 'low', human_review_items: ['synthesizer failed: read report files'], report_path: '' }
 
 // The answer check (v5.6). Every part has a checker; the merged reply the user reads had none, although one agent

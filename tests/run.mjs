@@ -469,6 +469,9 @@ for (const sc of ['own', 'fix', 'stop', 'reg']) { const a = await run(engine, sc
   const ch = await run(engine, 'chain')
   check('split: a plan in which no two parts can run side by side is reported', ch.res.plan.lint.some(l => /no two scopes can run at the same time/.test(l)), JSON.stringify(ch.res.plan.lint))
   check('split: a plan with parts side by side is not', !res.plan.lint.some(l => /no two scopes can run at the same time/.test(l)) && res.plan.whySplit === 'three components, each with its own tests') }
+// the stand-in host behaves as the real one does: tests/host-probe.js held on Claude Code 2.1.358, and has to hold here too
+{ const { res } = await run(path.join(here, 'host-probe.js'), 'none')
+  check('the stand-in host treats a script as the real one does (tests/host-probe.js)', res.broken.length === 0 && res.of >= 15, JSON.stringify(res.broken)) }
 await organisation(engine, check)
 await nothingLost(engine, check)
 await promises(engine, check)

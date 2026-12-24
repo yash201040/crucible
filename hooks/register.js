@@ -66,19 +66,21 @@ const covers = (rule, path, cwd, home0) => { const i = rule.search(/[*?[{]/); re
 const unitDir = (run, path) => { const root = run + '/scopes/'; return path.startsWith(root) ? path.slice(root.length).split('/')[0] : '' }
 const isTemp = (path, cwd) => ['/tmp', '/var/folders'].some(d => under(path, d)) && !under(path, clean(cwd || '/none'))
 const addressed = (path, run) => { const m = under(path, run + '/board') ? /^\/board\/to-(.+?)--from-(.+?)--.+$/.exec(path.slice(run.length)) : null; return m && { to: m[1], from: m[2] } }
-// how a closed path can be spelled: in full, from the home folder, from the project, or as it reads from inside the run
-const ways = (rule, run, cwd, home0) => {
+// how a closed path can be spelled: in full, from the home folder, from the project, or as it reads from inside the run. A
+// bare name ("plan", "report.md") is a word like any other: it counts (bare) only for what a command inside the run printed.
+const ways = (rule, run, cwd, home0, bare) => {
   const at = clean(rule), out = [at, '/private' + at], from = clean(cwd || '/')
   if (home0 && under(at, home0)) out.push('~' + at.slice(home0.length))
   for (const dir of [run, from]) if (dir !== '/' && under(at, dir) && at !== dir) out.push(at.slice(dir.length + 1))
-  return out
+  return out.filter(w => bare || w.includes('/'))
 }
 // does a shell command name a closed path
 export const names = (rule, text, run, cwd, home0) => new RegExp(`(?:^|[\\s"'=:(<>])(?:\\./)?(?:${ways(rule, run, cwd, home0).map(w => w.split('*').map(literal).join('[^\\s"\'|;&]*')).join('|')})(?=[/\\s"'|;&):<>]|$)`).test(text)
 // a search through the whole project also finds the files that are closed: their lines are taken out of what a command printed
-export const veil = (text, closed, run, cwd, home0) => {
+export const veil = (text, closed, run, cwd, home0, command) => {
+  const inside = String(command || '').includes(run.slice(run.lastIndexOf('/') + 1))
   if (!closed.some(c => text.includes(clean(c).slice(run.length + 1).split('*')[0].replace(/\/$/, '')))) return { text, n: 0 }
-  const shut = new RegExp(`^(?:Binary file )?(?:\\./)?(?:${closed.flatMap(c => ways(c, run, cwd, home0).map(w => w.split('*').map(literal).join('[^:\\n]*') + (c.endsWith('/') ? '(?:/|$)' : '(?![\\w.-]*/)'))).join('|')})`)
+  const shut = new RegExp(`^(?:Binary file )?(?:\\./)?(?:${closed.flatMap(c => ways(c, run, cwd, home0, inside).map(w => w.split('*').map(literal).join('[^:\\n]*') + (c.endsWith('/') ? '(?:/|$)' : '(?![\\w.-]*/)'))).join('|')})`)
   const lines = text.split('\n'), kept = lines.filter(l => !shut.test(l))
   return { text: kept.join('\n'), n: lines.length - kept.length }
 }
@@ -154,16 +156,31 @@ export const doings = (command, cwd, home0) => {
   return { changed: out, read }
 }
 export const changes = (command, cwd, home0) => doings(command, cwd, home0).changed
-// can this pattern of a shell word stand for a closed file: folder by folder as far as the closed path has fixed ones, then
-// the name. A pattern whose folder is plain is settled by whether the closed file is there.
-const segment = g => new RegExp('^' + (/^[*?[]/.test(g) ? '(?!\\.)' : '') + g.replace(/[.+^$()|\\]/g, '\\$&').replace(/\{([^}]*)\}/g, (m, x) => `(?:${x.split(',').join('|')})`).replace(/\[!/g, '[^').replace(/\*+/g, '.*').replace(/\?/g, '.') + '$')
+// can a pattern of a shell word (its * stays inside one folder and does not start a hidden name) and a closed path (its * is any
+// text, a "/" at its end everything below) mean the same file
+const fits = (part, c) => { try { return part.length < 2 || part[0] === '*' || new RegExp(`^${part.replace('[!', '[^')}$`).test(c) } catch (x) { return true } }
+export const meets = (glob, rule) => {
+  const g = glob.match(/\[[^\]/]+\]|\*+|[\s\S]/g) || [], r = [...(rule.endsWith('/') ? rule + '*' : rule)], seen = new Set()
+  const go = (i, k, start) => {      // start: the next character is the first of a name
+    if (i === g.length && k === r.length) return true
+    const at = `${i} ${k} ${start}`, a = g[i], b = r[k], star = a !== undefined && a[0] === '*', open = star || a === '?' || (a !== undefined && a.length > 1)
+    if (seen.has(at)) return false
+    seen.add(at)
+    if ((star && go(i + 1, k, start)) || (b === '*' && go(i, k + 1, start))) return true
+    if (a === undefined || b === undefined || (open ? b === '/' || (b === '.' && start) || (b !== '*' && !fits(a, b)) : b !== '*' && a !== b)) return false
+    return go(star ? i : i + 1, b === '*' ? k : k + 1, !open && a === '/')
+  }
+  return go(0, 0, true)
+}
+const spread = (g, n = 0) => { const m = n < 6 && /\{([^{}]*,[^{}]*)\}/.exec(g); return m ? m[1].split(',').flatMap(x => spread(g.slice(0, m.index) + x + g.slice(m.index + m[0].length), n + 1)) : [g.replace(/\{[^{}]*,[^{}]*\}/g, '*')] }
+// ... and is there such a file: asked where the folder is plain, taken for granted where it is a pattern too
 async function reaches(rule, glob, exists) {
-  const fixed = clean(rule.split('*')[0].replace(/[^/]*$/, '')).split('/'), g = glob.split('/'), name = g.pop(), last = rule.includes('*') ? rule.slice(rule.lastIndexOf('*') + 1) : ''
-  try {
-    if (g.length < fixed.length || !fixed.every((x, i) => segment(g[i]).test(x))) return false
-    if (!last) return true
-    return segment(name).test(last) && (/[*?[{]/.test(g.join('/')) || await exists(`${g.join('/')}/${last}`))
-  } catch (x) { return false }      // no pattern after all
+  for (const g of spread(glob)) {
+    if (!meets(g, rule)) continue
+    const at = g.lastIndexOf('/'), dir = g.slice(0, at), last = rule.slice(rule.lastIndexOf('*') + 1)
+    if (!/[*?[]/.test(g) || /[*?[]/.test(dir) || rule.endsWith('/') || !last || await exists(rule.includes('*') ? `${dir}/${last}` : rule)) return true
+  }
+  return false
 }
 
 // ── the walls ──
@@ -334,7 +351,7 @@ export function register(on) {
     const add = []
     const shown = e.tool === 'Bash' ? 'stdout' : e.tool === 'Grep' ? 'content' : ''
     if (shown && r.result && typeof r.result[shown] === 'string') {
-      const { text, n } = veil(r.result[shown], closedTo(card), root, cwd, home)
+      const { text, n } = veil(r.result[shown], closedTo(card), root, cwd, home, e.command)
       if (n) r = { result: { ...r.result, [shown]: `${text}\n[${OFFICE}: ${n} line(s) from files of the run that are closed to this seat are left out. Search the project without the run folder: grep -r --exclude-dir=.crucible, rg -g '!.crucible']` }, ...(r.context ? { context: r.context } : {}) }
     }
     // a note this agent wrote goes to whoever works for the unit it names

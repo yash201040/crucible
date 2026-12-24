@@ -293,6 +293,8 @@ class Record(Base):
         self.assertEqual(json.loads(self.cr("status", rd)), {"state": "starting: no agent has begun yet"})
         self.host(rd, "wf_1", [("a1", "contract:s1", "c1", {"path": "x"}, 10), ("a2", "solver:s1:r1", "c2", None, 10)])
         self.assertEqual(json.loads(self.cr("status", rd))["parts"], [{"part": "S1", "state": "being worked on"}])
+        self.host(rd, "wf_1", [("a1", "contract:s1", "c1", {"path": "x"}, 10), ("a2", "solver:s1:r1", "c2", {"status": "claim", "claim": "five"}, 10)])
+        self.assertEqual(json.loads(self.cr("status", rd))["parts"][0]["state"], "worked on, nobody is at it now")
 
     def test_what_the_checkers_of_a_single_part_left_open_reaches_whoever_writes_the_answer(self):
         rd = self.new()

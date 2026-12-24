@@ -74,8 +74,9 @@ def _projects() -> Path:
 
 
 def write_data(path: Path, obj, what: str) -> int:
-    """A data file for the engine. JSON is a JavaScript expression; two line separators are the exception older parsers know."""
-    text = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    """A data file for the engine. JSON is a JavaScript expression; two line separators are the exception older parsers know.
+    One field a line: an agent that searches the project meets a line of it, not half a megabyte."""
+    text = json.dumps(obj, ensure_ascii=False, indent=1).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     body = f"export const meta = {{ name: 'crucible-data', description: {json.dumps(what)} }}\nreturn {text}\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(body, encoding="utf-8")
@@ -238,7 +239,7 @@ def write_replay(rd: Path, store: dict, skip=lambda k: False) -> list:
             files.append(str(f))
         part, size = {}, 0
     for k, r in store.items():
-        n = len(json.dumps({k: r["r"]}, ensure_ascii=False).encode()) + 40
+        n = len(json.dumps({"": {k: r["r"]}}, ensure_ascii=False, indent=1).encode())
         if skip(k) or n > DATA_MAX:       # an agent whose result does not fit runs again
             continue
         if size + n > DATA_MAX:

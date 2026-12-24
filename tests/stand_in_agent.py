@@ -68,7 +68,7 @@ elif role in ("synthesizer", "final-synthesizer", "closer"):
 
 log = Path(os.environ["STAND_IN_LOG"])
 with log.open("a") as fh:
-    fh.write(json.dumps({"label": label, "call": card.get("call"), "model": o.get("--model"), "effort": o.get("--effort")}) + "\n")
+    fh.write(json.dumps({"label": label, "call": card.get("call"), "launch": card.get("launch"), "model": o.get("--model"), "effort": o.get("--effort")}) + "\n")
 if label in os.environ.get("STAND_IN_FAIL", "").split(","):
     out = {"ok": False, "kind": "limit", "error": "You have hit your weekly limit"}
 else:

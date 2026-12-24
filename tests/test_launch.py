@@ -206,6 +206,7 @@ class WholeRun(Base):
         self.launch(rd, "--plan", "--no-helpers")
         ran, said = self.run_engine(rd)
         self.assertEqual(ran, ["planner", "plan-critic:v1"], said[-600:])
+        self.assertEqual({c["launch"] for c in self.calls()}, {1})       # the seat says which launch filled it
         text = self.cr("save", rd / ".runner" / "output.json", rd)
         for part in ("- a: a title (looks for everything of a kind; 2 agents who do not see each other)", "- t: t title (team of about 2, its results joined by one agent)", "- b: b title (needs a, t)", "SKILL.md section 3"):
             self.assertIn(part, text)

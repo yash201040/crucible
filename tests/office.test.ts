@@ -1,7 +1,7 @@
 // The office mod (hooks/register.js), tested with the host's own kit: `claude plugin test` from the framework folder.
 // No session, no model, no network: the test plays the host, the mod's hooks are the real ones.
 import { expect, mock, test } from 'claude-code/testing'
-import { cardOf, changes, clean, names, refusal, share, shuts } from '../hooks/register.js'
+import { cardOf, changes, clean, names, refusal, share, shuts, veil } from '../hooks/register.js'
 
 const RUN = '/work/my project/.crucible/runs/r1', CWD = '/work/my project'
 const card = (over = {}) => ({ run: RUN, seat: 'solver:s1:r1', call: 'c1', unit: 's1', kind: 'make', closed: [`${RUN}/scopes/s9/`, `${RUN}/scopes/s9.*`], writes: ['/work/my project/src/a', '/work/my project/docs/*.md'], reach: ['s2', 'top'], ...over })
@@ -21,7 +21,8 @@ test('a seat is read from the last line of a prompt, and nothing else is one', a
 test('paths are compared as one place, whatever their spelling', async () => {
   expect([clean('/private/tmp/a/../b/'), clean('src//x.js', '/w'), clean('~/n', '/w', '/home/u'), clean('', '/w')]).toEqual(['/tmp/b', '/w/src/x.js', '/home/u/n', '/w'])
   expect([shuts('/r/scopes/s1/*claim.md', '/r/scopes/s1/round-01/claim.md'), shuts('/r/scopes/s1/*claim.md', '/r/scopes/s1/artifacts/a.md'), shuts('/r/scopes/s1/', '/r/scopes/s10/x'), shuts('/r/scopes/s1.*', '/r/scopes/s1.k2/x')]).toEqual([true, false, false, true])
-  expect([names('/r/scopes/s1/', 'ls /r/scopes/s1', '/r'), names('/r/scopes/s1/', 'ls /r/scopes/s10', '/r'), names('/r/scopes/s1/*claim.md', 'cat scopes/s1/round-01/claim.md', '/r'), names('/r/scopes/s1/*claim.md', 'cat /other/scopes/s1/round-01/claim.md', '/r')]).toEqual([true, false, true, false])
+  const says = (text, rule = '/w/.c/r/scopes/s1/*claim.md') => names(rule, text, '/w/.c/r', '/w', '/home/u')
+  expect([says('ls /w/.c/r/scopes/s1', '/w/.c/r/scopes/s1/'), says('ls /w/.c/r/scopes/s10', '/w/.c/r/scopes/s1/'), says('cat scopes/s1/round-01/claim.md'), says('cat ./.c/r/scopes/s1/round-01/claim.md'), says('cat /other/scopes/s1/round-01/claim.md')]).toEqual([true, false, true, true, false])
 })
 
 test('what a shell command changes is read from its text', async () => {
@@ -54,6 +55,14 @@ test('a checker does not get the words of the maker, whichever way it asks', asy
     { tool: 'Read', file_path: `${CWD}/src/a/x.js` }, { tool: 'Grep', pattern: 'claim.md' }, { tool: 'Bash', command: `python3 "${RUN}/scopes/s1/round-01/artifacts/run.py" > "${RUN}/scopes/s1/round-01/checks/out.txt"` },
     { tool: 'Write', file_path: `${RUN}/scopes/s1/round-01/checks/t.py`, content: '' },
   ]) expect(await ask(e, c)).toBe('')
+})
+
+test('a search through the whole project does not show the lines of closed files', async () => {
+  const c = [...checker().closed, `${RUN}/.launches/`], see = t => veil(t, c, RUN, CWD, '/home/u')
+  const out = ['src/a.js:3:the word', './.crucible/runs/r1/scopes/s1/round-01/claim.md:1:the word', `${RUN}/scopes/s1/round-01/worklog.md-2-the word`, '.crucible/runs/r1/.launches/launch-1.js:2:{"the word"', '.crucible/runs/r1/scopes/s1/round-01/artifacts/x.md:9:see claim.md for the word', '.crucible/runs/r2/scopes/s1/round-01/claim.md:1:another run', `Binary file ${RUN}/.launches/finished.gz matches`]
+  expect(see(out.join('\n'))).toEqual({ text: [out[0], out[4], out[5]].join('\n'), n: 4 })
+  expect(see('nothing of the kind')).toEqual({ text: 'nothing of the kind', n: 0 })
+  expect(see('scopes/s1/round-01/claim.md').n).toBe(1)
 })
 
 test('units kept apart do not see each other', async () => {
@@ -121,22 +130,22 @@ test('tokens become a share of the week', async () => {
 
 // the host, played by the test
 const host = (on, o = {}) => {
-  const files = new Map(Object.entries({ [`${RUN}/.launches/office.json`]: JSON.stringify(RATES), ...(o.files || {}) })), live = [], seen = []
+  const files = new Map(Object.entries({ [`${RUN}/.launches/office.json`]: JSON.stringify(RATES), ...(o.files || {}) })), seen = []
   const clock = mock.clock(on, { now: Date.parse('2026-12-24T12:00:00Z') })
   mock.env(on, { HOME: '/home/u' })
   let n = 0
-  on('agent.spawn', ($, e) => { const id = o.id ? o.id(e) : `a${++n}`; live.push({ id, taskStatus: 'running', tokenCount: 1000, contextWindowSize: 1e6 }); return { agentId: id, model: 'claude-opus-5-6' } })
-  on('agent.list', () => ({ value: live }))
+  on('agent.spawn', () => ({ agentId: `a${++n}`, model: 'claude-opus-5-6' }))
   on('session.cwd', () => ({ value: CWD }))
   on('session.usage', () => (o.noUsage ? { deny: 'not signed in' } : { value: { rateLimits: [{ kind: 'five_hour', percentUsed: 3 }, { kind: 'seven_day', percentUsed: 41, resetsAt: '2026-12-27T05:00:00Z' }] } }))
-  on('fs.read', ($, e) => (files.has(e.path) ? { value: files.get(e.path) } : { deny: 'no such file' }))
+  on('fs.read', ($, e) => (files.has(e.path) ? { value: files.get(e.path).slice(e.offset || 0, e.length === undefined ? undefined : (e.offset || 0) + e.length) } : { deny: 'no such file' }))
+  on('fs.stat', ($, e) => (files.has(e.path) ? { value: { kind: 'file', size: files.get(e.path).length, mtimeMs: 0, isLink: false, version: 1 } } : { deny: 'no such file' }))
   on('fs.exists', ($, e) => ({ value: files.has(e.path) }))
   on('fs.write', ($, e) => { if (o.fullDisk) return { deny: 'no space left' }; files.set(e.path, e.data ?? e.content ?? e.text); return { value: undefined } })
   on('tool.offer', () => ({ isOffered: true }))
-  on('tool.call', ($, e) => { seen.push(e); if (e.tool === 'Bash' && o.bash) o.bash(e, files); return { result: 'ok' } })
+  on('tool.call', ($, e) => { seen.push(e); if (e.tool === 'Bash') { const out = o.bash && o.bash(e, files); return { result: { stdout: out || 'ok', stderr: '', interrupted: false } } } return e.tool === 'Workflow' ? { result: { status: 'async_launched', runId: 'wf_1', transcriptDir: '/t/wf_1' } } : { result: 'ok' } })
   on('turn.complete', () => ({ text: '' }))
   on('session.measure', () => ({ changed: [] }))
-  return { files, live, seen, clock }
+  return { files, seen, clock }
 }
 const start = ($, c, wf = 'wf_1') => $.agent.spawn({ prompt: prompt(c), description: c.seat, subagentType: 'workflow-subagent', model: 'opus', workflow: { runId: wf, agentIndex: 0 } })
 const lines = files => [...files.entries()].filter(([p]) => p.includes('/org/register-')).flatMap(([, t]) => String(t).trim().split('\n').map(l => JSON.parse(l)))
@@ -173,7 +182,7 @@ test('everything outside a run is left alone', async ($, on) => {
 })
 
 test('a note reaches the agent that works for the unit it names, once, and nobody else', async ($, on) => {
-  const h = host(on, { bash: (e, files) => files.set(`${RUN}/board/to-s2--from-s1--two.md`, 'second note') })
+  const h = host(on, { bash: (e, files) => { files.set(`${RUN}/board/to-s2--from-s1--two.md`, 'second note') } })
   await start($, card())                                                                       // a1: s1
   await start($, card({ seat: 'solver:s2:r1', unit: 's2', closed: [], reach: ['s1'] }))         // a2: s2
   await start($, checker({ seat: 'critic:s2:r1', unit: 's2', closed: [] }))                     // a3: a checker of s2
@@ -193,30 +202,35 @@ test('a note reaches the agent that works for the unit it names, once, and nobod
 })
 
 test('an agent hears how full its session is, once per step', async ($, on) => {
-  const h = host(on)
+  const h = host(on), f = '/t/wf_1/agent-a1.jsonl', holds = n => h.files.set(f, `${'x'.repeat(400000)}\n{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_creation_input_tokens":1000,"cache_read_input_tokens":${n - 1502},"output_tokens":500}}}\n{"type":"user","message":{"content":"a file with \\"usage\\":{ in it"}}\n`)
+  await $.tool.call({ tool: 'Workflow', scriptPath: 'x.js' })
   await start($, card())
   const six = async () => { let c = []; for (let i = 0; i < 6; i++) c = c.concat((await $.tool.call({ tool: 'Read', file_path: `${CWD}/x`, agentId: 'a1' })).context || []); return c }
-  expect(await six()).toEqual([])
-  h.live[0].tokenCount = 130000
-  expect((await six()).join()).toMatch(/holds about 130,000 tokens .* notes file up to date/)
-  expect(await six()).toEqual([])
-  h.live[0].tokenCount = 345000
-  expect((await six()).join()).toMatch(/Hand in what you have/)
-  // a smaller window is full earlier
-  h.live[0].contextWindowSize = 200000; h.live[0].tokenCount = 60000
-  await start($, card({ seat: 'solver:s1:r2' }))
-  h.live[1].contextWindowSize = 200000; h.live[1].tokenCount = 160000
-  let last = []
-  for (let i = 0; i < 6; i++) last = last.concat((await $.tool.call({ tool: 'Read', file_path: `${CWD}/x`, agentId: 'a2' })).context || [])
-  expect(last.join()).toMatch(/full near 167,000. Hand in/)
+  expect(await six()).toEqual([])                        // no transcript yet
+  holds(60000); expect(await six()).toEqual([])
+  holds(131000); expect(await six()).toEqual(["Crucible's office: your session holds about 130,000 tokens. A good moment to bring your notes file up to date."])
+  holds(140000); expect(await six()).toEqual([])
+  holds(345000); expect((await six()).join()).toMatch(/345|350,000 tokens\. Hand in what you have/)
 })
 
-test('one seat is never filled twice at the same time', async ($, on) => {
-  const h = host(on)
-  await start($, card())
-  expect((await start($, card(), 'wf_2')).deny).toMatch(/taken by an agent of another launch/)
-  h.live[0].taskStatus = 'killed'
-  expect((await start($, card(), 'wf_2')).agentId).toBe('a2')
+test('what a command printed from closed files is taken out, and the agent is told', async ($, on) => {
+  host(on, { bash: () => `src/a.js:1:x\n${RUN}/scopes/s1/round-01/claim.md:1:x` })
+  await start($, checker())
+  const r = await $.tool.call({ tool: 'Bash', command: 'grep -rn x .', agentId: 'a1' })
+  expect(r.result.stdout).toMatch(/^src\/a\.js:1:x\n\[Crucible's office: 1 line\(s\) from files of the run that are closed/)
+  await start($, card({ seat: 'solver:s1:r2', closed: [] }))
+  expect((await $.tool.call({ tool: 'Bash', command: 'grep -rn x .', agentId: 'a2' })).result.stdout).toMatch(/claim\.md:1:x$/)
+})
+
+test('one launch started twice does not fill a seat twice; a new launch may', async ($, on) => {
+  host(on)
+  const c = card({ launch: 3 })
+  await start($, c)
+  expect((await start($, c, 'wf_2')).deny).toMatch(/started twice, and the first one is still working/)
+  expect((await start($, c, 'wf_1')).agentId).toBe('a2')                      // the same workflow, resumed by the host
+  expect((await start($, card({ launch: 4 }), 'wf_3')).agentId).toBe('a3')    // stopped and launched again on purpose
+  await $.turn.complete({ turnId: 't', agentId: 'a3', reason: 'aborted', answer: '', durationMs: 1, isAborted: true })
+  expect((await start($, card({ launch: 4 }), 'wf_4')).agentId).toBe('a4')
 })
 
 test('each launch counts for itself, and no register is written over', async ($, on) => {

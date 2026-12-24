@@ -80,7 +80,9 @@ const ASKED = 'Build a tool that runs end to end, the way I would run it, on a r
 { const { res, calls } = await run(engine, 'exhaustive')
   check('reflect: runs on a non-trivial run and returns proposals', calls.includes('reflector') && res.reflection && res.reflection.findings.length === 1)
   check('reflect: no applier or framework edit inside a run', !calls.some(c => /applier|verify:/.test(c)))
-  check('reflect: launched together with the synthesizer', Math.abs(calls.indexOf('reflector') - calls.indexOf('synthesizer')) === 1) }
+  check('reflect: launched together with the synthesizer', Math.abs(calls.indexOf('reflector') - calls.indexOf('synthesizer')) === 1)
+  const slow = await run(engine, 'exhaustive', 'standard', { delay: l => (l === 'reflector' ? 60 : 0) })
+  check('reflect: the check of the reply does not wait for it, and its findings are still recorded', (slow.beside['answer-check'] || []).includes('reflector') && slow.res.reflection.findings.length === 1, (slow.beside['answer-check'] || []).join(' ')) }
 // effort policy set by the user: never max; xhigh only for the attacking side of frontier scopes; attacker never below solver
 for (const sc of ['trivial', 'race', 'exhaustive', 'staged', 'multi', 'frontier', 'resplit', 'saturate', 'sched', 'own', 'fix', 'stop', 'reg', 'chain']) for (const depth of ['standard', 'max']) {
   const { efforts } = await run(engine, sc, depth)

@@ -2652,11 +2652,12 @@ ${ANSWER_RULES}`,
 
 // Self-reflection: one agent per run looks for framework flaws this run's logs prove and records them as a
 // dated proposal. Nothing is changed here: proposals are weighed together in the periodic review.
-// It runs alongside the final synthesis, so it adds no waiting time. Small clean runs teach nothing: skipped.
+// It runs beside the final synthesis and the check of the reply, so it adds no waiting time. Small clean runs teach nothing: skipped.
 const smallClean = ALL.length <= 1 && ALL.every(r => r.final === 'verified') && !WRAP
 const reflectJob = (A.noReflect || smallClean) ? null : () => call(reflectorPrompt(inOrder().map(r => `- ${r.scope.id}${parentOf(r.scope) ? ` (in team ${parentOf(r.scope)})` : ''} [${tierName(r.scope)}${isTeam(r.scope) ? ', team' : ''}${shapeOf(r.scope) !== 'make' ? `, ${shapeOf(r.scope)}` : ''}] final=${r.final} outcome=${r.outcome} rounds=${r.rounds} verdicts=${((r.ledger && r.ledger.rounds) || []).map(x => x.verdict + '/' + x.executed + 'exec').join('>')}${r.referee ? ` referee=${r.referee.upheld}upheld/${r.referee.cleared}cleared` : ''}${r.fanout ? ` parallel=${r.fanout.width}@${r.fanout.at}:${r.fanout.attempts.map(a => a.strategy + '=' + a.outcome).join(',')}->${r.fanout.winner || 'kept-earlier'}` : ''}${r.supersededBy ? ` superseded-by ${r.supersededBy}` : ''}${(r.votes || []).length ? ` debunk=${r.votes.map(v => v.core_verdict).join(',')}` : ''}${r.appeal ? ` appeal=${r.appeal.refutation_stands ? 'upheld' : 'overturned'}` : ''}${r.made ? ` made-by=${r.made.by}${r.made.items === undefined ? '' : `(${r.made.items} items, ${(r.made.unaccounted || []).length} unaccounted, ${(r.made.dropped || []).length} dropped)`}` : ''}`).join('\n'), WRAP ? WRAP_WHY : 'no', LAYERS.length), at(opt('reflector', 'reflector', 'Synthesis', REFLECTION), TOP_SEAT))
 if (synthJob || reflectJob) phase('Synthesis')
-const [synthOut, reflection] = await together([synthJob || (async () => LAYERS[LAYERS.length - 1].synth), reflectJob || (async () => null)])
+const reflecting = together([reflectJob || (async () => null)])      // nothing waits for it but the end of the run
+const [synthOut] = await together([synthJob || (async () => LAYERS[LAYERS.length - 1].synth)])
 let synthesis = synthOut || LAYERS[LAYERS.length - 1].synth || { headline: '', answer: '', contradictions: [], confidence: 'low', human_review_items: ['synthesizer failed: read report files'], report_path: '' }
 
 // The answer check (v5.6). Every part has a checker; the merged reply the user reads had none, although one agent
@@ -2720,6 +2721,7 @@ ${ANSWER_RULES}`,
   log(`answer check: ${answerCheck.status}${answerCheck.issues.length ? ` (${answerCheck.issues.map(x => x.kind + '/' + x.outcome).join(', ')})` : ''}`)
 }
 
+const [reflection] = await reflecting
 const scopesAll = [...UNITS.values()]   // every unit of every tier and layer, without those dropped before they started
 const usedPct = METER.spent === null ? METER.exp : Math.max(METER.spent, METER.exp * METER.factor)   // measured when the office mod is loaded, else expected
 return {

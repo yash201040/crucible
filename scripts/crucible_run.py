@@ -25,10 +25,10 @@
   crucible_run.py rsi <repoDir>                           the product's improvement file (RSI.md) and its open feedback items, as JSON
   crucible_run.py rsi-init <repoDir>                      create RSI.md and feedback/ in a product repo from the template
   crucible_run.py efficiency [n]                          efficiency of the last n runs (time, parallelism, loops, routes)
-  crucible_run.py version                                 the engine version the front desk must pass as expectVersion
+  crucible_run.py desk                                    what the front desk needs to know as it starts: version, this session's limits, the
+                                                          week's use, whether a self-review is due, this installation's own additions
   crucible_run.py repo                                    print the framework folder's real path (symlinks resolved)
   crucible_run.py host                                    what this session's host settings mean for a run (agents at once, cache lifetime, surface)
-  crucible_run.py local                                   this installation's own front-desk notes (~/.crucible/local/front-desk.md), if any
   crucible_run.py history [N]                             runs with metrics and evolve outcomes
   crucible_run.py review-due                              is a periodic self-review due?
   crucible_run.py review-pack [--runs <runDir | file in it | part of its name> ...] [--feedback FILE]
@@ -1049,6 +1049,23 @@ def _last_review():
     return revs[-1] if revs else None
 
 
+def desk() -> int:
+    """SKILL.md runs this while it loads. `launch` hands the same facts to the engine; here they are for the front desk."""
+    import crucible_launch as cl
+    h, w = host_info(), cl.week()
+    m = re.search(r"const ENGINE_VERSION = '([^']+)'", (REPO / "engine" / "crucible-engine.js").read_text())
+    print(f"crucible {m.group(1) if m else '?'}; this session: {h['surface']}, up to {h['max_live']} agents at once, agent cache {h['cache_ttl']}"
+          + ("; it waits out a usage limit by itself" if h["usage_limit_wait"] else "; a usage limit pauses a run"))
+    for a in h["advice"]:
+        print(f"for a run of 30 agents or more, worth a line at approval: {a} ({h['how']})")
+    print("this week: " + (f"{w['used']:g}% used" + (f", resets in {w['hours_to_reset']:g} hours" if w.get("hours_to_reset") else "") + f" (as of {w['minutes_old']} minutes ago)" if w else "what is used is not known in this session"))
+    review_due()
+    f = LOCAL_DIR / "front-desk.md"
+    text = f.read_text().strip() if f.exists() else ""
+    print("additions of this installation: " + (f"follow them\n\n{text}" if text else "none"))
+    return 0
+
+
 def review_due() -> int:
     last = _last_review()
     since = last.get("savedAt", "") if last else ""
@@ -1559,20 +1576,14 @@ def main(argv):
         (rd / argv[2]).write_text(src.read_text())
         print(json.dumps({"scriptPath": str(rd / argv[2])}))
         return 0
-    if argv and argv[0] == "version":
-        m = re.search(r"const ENGINE_VERSION = '([^']+)'", (REPO / "engine" / "crucible-engine.js").read_text())
-        print(m.group(1) if m else "unknown")
-        return 0
+    if argv and argv[0] == "desk":
+        return desk()
     if len(argv) >= 2 and argv[0] in ("rsi", "rsi-init"):
         return rsi(Path(argv[1]).expanduser(), init=argv[0] == "rsi-init")
     if argv and argv[0] == "efficiency":
         return efficiency_cmd(int(argv[1]) if len(argv) > 1 else 10)
     if argv and argv[0] in ("host", "code-mode"):   # what the front desk needs to know about the host session it runs in
         print(json.dumps(host_info(), indent=1))
-        return 0
-    if argv and argv[0] == "local":      # this installation's own front-desk notes, if any (SKILL.md prints them at the top)
-        f = LOCAL_DIR / "front-desk.md"
-        print(f.read_text().strip() if f.exists() else "(none)")
         return 0
     if argv and argv[0] == "repo":
         print(REPO); return 0

@@ -2,7 +2,7 @@
 """Tests of helper sessions (scripts/crucible_helper.py): counted, capped, recorded and always closed. No model: the
 `claude` command is replaced by tests/fake_claude.py.
     python3 tests/test_helper.py"""
-import json, os, signal, subprocess, sys, tempfile, time, unittest
+import json, os, shlex, signal, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -30,8 +30,9 @@ class Base(unittest.TestCase):
         (self.run_dir / "helpers").mkdir(parents=True)
         os.chmod(FAKE, 0o755)
         (self.run_dir / "helpers" / "config.json").write_text(json.dumps({"claude": FAKE, "allow": 5, "depth_max": 2, **self.cfg}))
-        self.env = {**{k: v for k, v in os.environ.items() if not k.startswith("CRUCIBLE_HELPER_")}, "CRUCIBLE_HELPER_ANCHOR": "0",
-                    "CRUCIBLE_HELPER_PROJECTS": str(Path(self.tmp.name) / "projects")}
+        here = Path(self.tmp.name)
+        self.env = {**{k: v for k, v in os.environ.items() if not k.startswith("CRUCIBLE_")}, "CRUCIBLE_HELPER_ANCHOR": "0", "CRUCIBLE_HELPER_PROJECTS": str(here / "projects"),
+                    "CRUCIBLE_PROJECTS": str(here / "projects"), "CRUCIBLE_REGISTRY": str(here / "registry.jsonl"), "CRUCIBLE_LOCAL": str(here / "local"), "CRUCIBLE_METER": str(here / "meter.json")}
 
     def tearDown(self):
         h.reap(self.run_dir, "test over")
@@ -70,8 +71,8 @@ class Handoff(Base):
         self.assertIn("unverified material", r.stdout)
         rec = self.rec("h001")
         self.assertEqual((rec["status"], rec["owner"], rec["depth"], rec["parent"], rec["collected"]), ("done", "solver:s1:r1", 1, None, True))
-        self.assertAlmostEqual(rec["cost_usd"], 1.42)
-        self.assertAlmostEqual(rec["eq"], 0.1, places=3)                      # 1.42 USD against 14.2 for an average agent
+        self.assertAlmostEqual(rec["cost_usd"], 0.47)
+        self.assertAlmostEqual(rec["eq"], 0.1, places=3)                      # 0.47 USD against 4.7 for an average agent
         self.assertEqual(rec["usage"]["claude-haiku-5-5"]["read"], 200000)
         d = self.run_dir / "helpers" / "h001"
         self.assertTrue(all((d / f).exists() for f in ("task.md", "prompt.md", "result.md", "record.json")))
@@ -134,7 +135,7 @@ class Refusals(Base):
 
     def test_the_allowance_of_the_run_holds(self):
         (self.run_dir / "helpers" / "config.json").write_text(json.dumps({"claude": FAKE, "allow": 0.25, "per_owner": 9}))
-        a, _ = self.start("FAKE:usd=2.84")                                      # 0.2 of an average agent
+        a, _ = self.start("FAKE:usd=0.94")                                      # 0.2 of an average agent
         self.assertTrue(self.until(lambda: self.rec(a)["status"] == "done"))
         self.refused(self.start("FAKE:ok")[1], "allowance")                     # 0.2 used + 0.1 held would pass 0.25
         s = h.summary(self.run_dir)
@@ -263,6 +264,10 @@ class Failures(Base):
         self.assertIn("helper h002: out_of_turns", r.stdout)
         self.assertAlmostEqual(self.rec("h002")["eq"], 0.1, places=3)
 
+    def test_an_answer_before_the_last_turn_is_handed_over_too(self):
+        r = self.call("run", "--run", str(self.run_dir), "--owner", "solver:s1:r1", "--task-file", self.task("FAKE:followup"))
+        self.assertIn("1. Answer: the long answer.\n\nThe test run has ended, nothing changes.", r.stdout)
+
     def test_after_a_usage_limit_no_helper_starts_for_a_while(self):
         r = self.call("run", "--run", str(self.run_dir), "--owner", "solver:s1:r1", "--task-file", self.task("FAKE:limit"))
         self.assertIn("helper h001: limit", r.stdout)
@@ -277,7 +282,7 @@ class Failures(Base):
         self.call("close", "--run", str(self.run_dir), "--owner", "solver:s1:r1")
         rec = self.rec(a)
         self.assertEqual(rec["status"], "stopped")
-        self.assertAlmostEqual(rec["cost_usd"], (100000 + 400000 + 500000) / 1e6 * 3.1, places=3)
+        self.assertAlmostEqual(rec["cost_usd"], 0.02 * 10 + 4 * 0.10 + 0.4 * 2.5, places=3)
         self.assertTrue(rec["transcript"].endswith(".jsonl"))
 
 
@@ -288,25 +293,32 @@ class InTheRun(Base):
     def run_py(self, *args, env=None):
         return subprocess.run([sys.executable, str(REPO / "scripts" / "crucible_run.py"), *args], capture_output=True, text=True, env=env or self.env, timeout=120)
 
-    def test_staging_a_launch_passes_the_launcher_and_lifts_an_earlier_stop(self):
+    def launched(self, *flags, env):
+        """The engine arguments of a launch with these flags."""
+        (self.run_dir / "request.md").write_text("Find the faults.")
+        r = self.run_py("launch", str(self.run_dir), "--plan", *flags, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        text = Path(json.loads(r.stdout)["workflow"]["args"]["launch"]).read_text()
+        return json.loads(text[text.index("\nreturn ") + 8:])
+
+    def test_a_launch_passes_the_launcher_and_lifts_an_earlier_stop(self):
         bindir = Path(self.tmp.name) / "bin"; bindir.mkdir(); os.symlink(FAKE, bindir / "claude")
         env = {**self.env, "PATH": f"{bindir}:{self.env['PATH']}"}
         os.remove(self.run_dir / "helpers" / "config.json")
         h.reap(self.run_dir, "an earlier stop")
         self.assertTrue((self.run_dir / "helpers" / "STOP").exists())
-        out = json.loads(self.run_py("stage", str(self.run_dir), env=env).stdout)
-        self.assertTrue(out["helpers"]["cmd"].endswith("crucible_helper.py"))
+        out = self.launched(env=env)
+        self.assertTrue(shlex.split(out["helpers"]["cmd"])[-1].endswith("crucible_helper.py"))
         self.assertNotIn("depthMax", out["helpers"])
         self.assertFalse((self.run_dir / "helpers" / "STOP").exists())
-        self.assertEqual(json.loads(self.run_py("stage", str(self.run_dir), "--helper-depth", "4", env=env).stdout)["helpers"]["depthMax"], 4)
-        self.assertNotIn("helpers", json.loads(self.run_py("stage", str(self.run_dir), "--no-helpers", env=env).stdout))
+        self.assertEqual(self.launched("--helper-depth", "4", env=env)["helpers"]["depthMax"], 4)
+        self.assertNotIn("helpers", self.launched("--no-helpers", env=env))
         self.assertNotIn("helpers", json.loads(self.run_py("stage", str(self.run_dir), "crucible-evolve.js", env=env).stdout))
 
     def test_a_machine_without_the_command_gets_no_helpers(self):
         os.remove(self.run_dir / "helpers" / "config.json")
         env = {**self.env, "PATH": "/usr/bin:/bin"}
-        out = json.loads(subprocess.run([sys.executable, str(REPO / "scripts" / "crucible_run.py"), "stage", str(self.run_dir)], capture_output=True, text=True, env=env).stdout)
-        self.assertNotIn("helpers", out)
+        self.assertNotIn("helpers", self.launched(env=env))
 
     def test_the_checkpoint_of_a_stopped_run_ends_its_helpers(self):
         a, _ = self.start("FAKE:sleep=60")

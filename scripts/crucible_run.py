@@ -1,17 +1,27 @@
 #!/usr/bin/env python3
 """crucible run bookkeeping.
 
+  crucible_run.py new <name> [--session ID]               a folder for a new run: where the request and its context go, earlier runs
+  crucible_run.py launch <runDir> --plan|--go|--approved|--resume|--continue|--close [options]
+                                                          prepare one launch; prints what to pass to the Workflow tool
+  crucible_run.py plan <runDir>                           the plan that waits for approval, as a tree, with its cost
+  crucible_run.py status <runDir>                         how far a running run is
+  crucible_run.py tree <runDir>                           the organisation of a run and what each unit ended as
+  crucible_run.py week                                    what is known about this week's allowance
+                                                          (these six: scripts/crucible_launch.py, which lists every option)
   crucible_run.py save  <workflow-output-file> <runDir> [--transcript DIR] [--run-id wf_...]
-                                                          record a finished run: result.json, atlas.md, index.md, registry
+                                                          take in a result, whatever it is: a plan for approval, a paused run, or a
+                                                          finished one (result.json, atlas.md, index.md, registry); says what is next
   crucible_run.py index <runDir>                          rebuild index.md from result.json + the files on disk
   crucible_run.py list  [N]                               list the last N runs from ~/.crucible/registry.jsonl
   crucible_run.py atlases [cwd]                           print atlas.md paths of earlier runs (for priorAtlases)
   crucible_run.py metrics <runDir> [--transcript DIR]     write metrics.json for a run (finds the journal itself)
   crucible_run.py proposals [all]                         list self-improvement proposals (pending by default)
   crucible_run.py evolve-save <workflow-output-file> <dir>  record a periodic crucible-evolve result
-  crucible_run.py install [--host codex]                  Claude Code: copy engine/*.js to ~/.claude/workflows/.
+  crucible_run.py install [--host codex]                  Claude Code: check the scripts, link the skill if it is not linked, remove copies of
+                                                          the engine that versions before v6 put into ~/.claude/workflows/.
                                                           Codex: write the Codex front desk to ~/.agents/skills/crucible/SKILL.md
-  crucible_run.py stage <runDir> [workflow.js] [--profile P]  copy the installed workflow into the run dir; prints {scriptPath, expectVersion, routing}
+  crucible_run.py stage <dir> crucible-evolve.js          copy the review workflow into a folder; prints {scriptPath}
   crucible_run.py rsi <repoDir>                           the product's improvement file (RSI.md) and its open feedback items, as JSON
   crucible_run.py rsi-init <repoDir>                      create RSI.md and feedback/ in a product repo from the template
   crucible_run.py efficiency [n]                          efficiency of the last n runs (time, parallelism, loops, routes)
@@ -28,9 +38,9 @@
   crucible_run.py probe-check <pack> [--routes R] [--provider claude|codex] [--dry]
                                                           after a review changed the engine: the probe cases whose prompt changed, on
                                                           the engine before and after; a case that turned wrong is reverted
-  crucible_run.py checkpoint <runDir> [--transcript DIR]  write checkpoint.json (every scope's stage) from the journal;
-                                                          used to close a stopped run and to continue it later
-  crucible_run.py continue-info <handoff.md | runDir>     everything the front desk needs to continue a run
+  crucible_run.py checkpoint <runDir> [--transcript DIR]  write checkpoint.json (every unit's stage) from what its agents returned;
+                                                          `launch --close` and `--continue` do it themselves
+  crucible_run.py continue-info <handoff.md | runDir>     which run a handoff belongs to, and where it stands
 
 index.md is the address map of a run: every scope's contract, round files (claim / critique /
 worklog / artifacts), debunk reviews, appeal and repair, plus the workflow transcript directory
@@ -63,6 +73,17 @@ CACHE = Path(LOCAL["fetch_cache"]).expanduser() if LOCAL.get("fetch_cache") else
 REVIEW_EVERY_DAYS = 7
 REVIEW_PENDING_MAX = 10
 PROPOSALS = Path(os.environ.get("CRUCIBLE_PROPOSALS", Path.home() / ".crucible" / "proposals"))
+
+
+def _set_paused(run_dir: Path, result: dict) -> int:
+    """A paused run is no answer: its agents stopped getting replies. What finished is kept for the next launch."""
+    import crucible_launch as cl
+    n = len(cl.collect(run_dir))
+    (run_dir / ".launches").mkdir(exist_ok=True)
+    (run_dir / ".launches" / "paused.json").write_text(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "why": result.get("paused"), "finished": n, "meter": result.get("meter")}, indent=1))
+    print(f"PAUSED, not finished: {result.get('paused')}. {n} finished agent(s) are kept and will not run again.\n"
+          f"next: tell the user in one line that the work paused, why, and that nothing is lost. When the limit has reset or the network is back, run `launch {run_dir} --resume` and pass its output to the Workflow tool")
+    return 0
 
 
 def _find_result(obj, depth=0):
@@ -207,7 +228,7 @@ def _transcripts(meta: dict) -> dict:
         if e.get("type") != "started" or not e.get("label"):
             continue
         parts = e["label"].split(":")
-        sid = parts[1] if len(parts) > 1 and parts[0] in {"contract", "solver", "critic", "debunk", "appeal", "repair", "repair-check"} else "_run"
+        sid = parts[1] if len(parts) > 1 and parts[0] in SCOPE_ROLES else "_run"
         out.setdefault(sid, []).append((e["label"], str(Path(td) / f"agent-{e.get('agentId')}.jsonl")))
     return out
 
@@ -537,9 +558,15 @@ def _utc_to_local(ts: str) -> str:
 
 def build_metrics(run_dir: Path, meta: dict, write: bool = True) -> dict:
     """metrics.json: per-agent tokens / tool calls / time, totals by role and phase, failures, paid calls, cache hits."""
+    import crucible_launch as cl
     td = meta.get("transcriptDir")
     agents, results, returned = [], {}, {}
-    if td and (Path(td) / "journal.jsonl").exists():
+    dirs = [Path(td)] if td else []
+    if (cl.lay(run_dir) / "options.json").exists():       # since v6 a run can take several launches: all of them count
+        dirs = cl.launches_of(run_dir, [td])
+    for td in dirs:
+        if not (Path(td) / "journal.jsonl").exists():
+            continue
         started = []
         for line in (Path(td) / "journal.jsonl").read_text(errors="replace").splitlines():
             try:
@@ -555,8 +582,9 @@ def build_metrics(run_dir: Path, meta: dict, write: bool = True) -> dict:
             st = _agent_stats(Path(td) / f"agent-{e.get('agentId')}.jsonl")
             label = e.get("label") or "?"
             role = re.sub(r"^L\d+:", "", label).split(":")[0]
-            agents.append({"label": label, "role": role, "phase": e.get("phase"), "agentId": e.get("agentId"),
+            agents.append({"label": label, "role": role, "phase": e.get("phase"), "agentId": e.get("agentId"), "launch": Path(td).name,
                            "returned": results.get(e.get("agentId"), False), **st})
+    td = str(dirs[-1]) if dirs else None
     tot = lambda xs, k: sum(a[k] for a in xs)
     by = lambda key: {k: {"agents": len(v), "output": tot(v, "output"), "context": tot(v, "input") + tot(v, "cache_write") + tot(v, "cache_read"), "tool_calls": tot(v, "tool_calls")}
                       for k, v in _group(agents, key).items()}
@@ -611,7 +639,9 @@ def _epoch(ts):
         return None
 
 
-SCOPE_ROLES = {"contract", "solver", "critic", "critic2", "referee", "debunk", "appeal", "repair", "repair-check"}
+# the seats that work on one unit: label = <role>:<unit id>:...
+SCOPE_ROLES = {"contract", "solver", "critic", "critic2", "referee", "debunk", "appeal", "repair", "repair-check",
+               "lead", "lead-critic", "join", "seat", "sort", "verify", "look"}
 
 
 def build_efficiency(run_dir: Path, agents: list, returned: dict, write: bool = True) -> dict:
@@ -951,14 +981,26 @@ def install(host: str = "claude") -> int:
         (dst / "SKILL.md").write_text(src.read_text().replace("{{CRUCIBLE_DIR}}", str(REPO)))
         print(f"installed the Codex front desk -> {dst / 'SKILL.md'} (framework folder: {REPO})")
         return 0
-    WORKFLOWS.mkdir(parents=True, exist_ok=True)
     ok = True
     for js in sorted((REPO / "engine").glob("*.js")):
         chk = subprocess.run(["node", "-e", "const fs=require('fs');new Function('args','budget','agent','parallel','pipeline','phase','log','workflow','return (async()=>{'+fs.readFileSync(process.argv[1],'utf8').replace(/^export const meta/m,'const meta')+'})')", str(js)], capture_output=True, text=True)
         if chk.returncode:
-            print(f"NOT installed {js.name}: does not parse\n{chk.stderr[:400]}"); ok = False; continue
-        shutil.copy2(js, WORKFLOWS / js.name)
-        print(f"installed {js.name} -> {WORKFLOWS / js.name}")
+            print(f"{js.name} does not parse\n{chk.stderr[:400]}"); ok = False
+    link = Path.home() / ".claude" / "skills" / "crucible"
+    if link.exists() and link.resolve() == REPO:
+        print(f"the skill is in place: {link}")
+    elif not link.exists() and not link.is_symlink():
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(REPO)
+        print(f"linked the skill: {link} -> {REPO}")
+    else:
+        print(f"{link} is something else already; crucible runs only from that folder. Move it away and run this again"); ok = False
+    # a run copies the engine from this folder. The copies older versions put here could be launched by name, stale
+    for old in (WORKFLOWS / "crucible-engine.js", WORKFLOWS / "crucible-evolve.js"):
+        if old.exists() and "export const meta" in old.read_text(errors="replace")[:200]:
+            old.unlink()
+            print(f"removed the old copy {old}")
+    print("done: start a new session, then /crucible <problem>" if ok else "not complete, see above")
     return 0 if ok else 1
 
 
@@ -993,7 +1035,6 @@ def review_due() -> int:
 
 
 RANK = {"refuted": 0, "major_issues": 1, "unverified": 1.5, "minor_issues": 2, "unrefuted": 3}
-ROLES = {"contract", "solver", "critic", "critic2", "referee", "debunk", "appeal", "repair", "repair-check"}
 
 
 def _blocking(o: dict) -> bool:
@@ -1034,12 +1075,24 @@ def _latest_plan(run_dir: Path, td=None):
     return {}, None
 
 
-def build_checkpoint(run_dir: Path, transcript=None) -> Path:
-    """checkpoint.json: where every scope stands, from the workflow journal (every finished agent's return value).
-    Agents that were still running when the run stopped are lost; everything they built on is kept."""
+def _returned(run_dir: Path, transcript=None) -> tuple:
+    """(what the agents of a run returned, by label; who was started, by label; the newest transcript folder). Since v6 over
+    every launch of the run (an agent carries the record of its seat); before, from the one journal."""
+    import crucible_launch as cl
     meta = json.loads((run_dir / "run-meta.json").read_text()) if (run_dir / "run-meta.json").exists() else {}
-    td = transcript or meta.get("transcriptDir") or _locate_transcript(run_dir)[0]
     res, started = {}, {}
+    store = cl.collect(run_dir, [transcript])
+    if store:
+        for rec in store.values():      # in the order they finished: of two versions of one step the later one counts
+            lab = rec["k"].rsplit("|", 1)[0]
+            res[lab] = rec["r"]; started[lab] = rec["a"]
+        dirs = cl.launches_of(run_dir, [transcript])
+        for d in dirs:
+            for e in cl._events(d):
+                if e.get("type") == "started" and e.get("label"):
+                    started.setdefault(e["label"], e.get("agentId"))
+        return res, started, str(dirs[-1]) if dirs else transcript or meta.get("transcriptDir")
+    td = transcript or meta.get("transcriptDir") or _locate_transcript(run_dir)[0]
     if td and (Path(td) / "journal.jsonl").exists():
         for line in (Path(td) / "journal.jsonl").read_text(errors="replace").splitlines():
             try:
@@ -1052,6 +1105,48 @@ def build_checkpoint(run_dir: Path, transcript=None) -> Path:
                 lab = next((l for l, a in started.items() if a == e["agentId"]), None)
                 if lab:
                     res[lab] = e.get("result")
+    return res, started, td
+
+
+def _planned_units(plan: dict, res: dict) -> list:
+    """Every unit a run planned, in the plan's order, with the ids the engine gives them: the plan, the plans of later
+    layers, what the leads planned inside their teams, and what was added on the way."""
+    units = [dict(u) for u in plan.get("scopes", [])]
+    newest = {}      # the last version of each later plan
+    for lab, lp in res.items():
+        m = re.match(r"^(?:(L\d+):planner|lead:([^:]+))(?::v(\d+))?$", lab)
+        if m and isinstance(lp, dict) and lp.get("scopes") and int(m.group(3) or 1) >= newest.get(m.group(1) or m.group(2), (0,))[0]:
+            newest[m.group(1) or m.group(2)] = (int(m.group(3) or 1), lp, bool(m.group(1)))
+    for key in sorted(newest, key=lambda k: (not newest[k][2], k.count("."), k)):     # layers first, then teams from the top down
+        _, lp, layer = newest[key]
+        if not layer and len(lp["scopes"]) < 2:
+            continue      # the lead found one agent enough
+        pre, own = f"{key}-" if layer else f"{key}.", {u.get("id") for u in lp["scopes"]}
+        full = lambda i, pre=pre, own=own: i if i not in own or str(i).startswith(pre) else pre + i
+        for u in lp["scopes"]:
+            up = u.get("parent")
+            units.append(dict(u, id=full(u["id"]), parent=full(up) if up in own else ("" if layer else key),
+                              depends_on=[full(d) for d in u.get("depends_on") or [] if d in own or not layer]))
+    have = {u["id"] for u in units}
+    for lab, g in res.items():       # what the completeness critic and the look at the plan added
+        m = re.match(r"^(?:(L\d+):)?(?:completeness|rethink):(.*)$", lab)
+        if not m or not isinstance(g, dict):
+            continue
+        where = m.group(2).split(":")[0]
+        pre = f"{where}." if where in have else f"{m.group(1) or where}-" if (m.group(1) or re.fullmatch(r"L\d+", where)) else ""
+        for u in (g.get("new_scopes") or []) + (g.get("parts") or []):
+            i = u.get("id")
+            if i and i not in have and pre + i not in have:
+                units.append(dict(u, id=pre + i if not str(i).startswith(pre) else i, parent=u.get("parent") or (where if where in have else "")))
+                have.add(units[-1]["id"])
+    return units
+
+
+def build_checkpoint(run_dir: Path, transcript=None, write=True):
+    """checkpoint.json: where every unit stands, from what the run's agents returned.
+    Agents that were still running when the run stopped are lost; everything they built on is kept.
+    Returns the file's path, or with write=False the text without touching the file."""
+    res, started, td = _returned(run_dir, transcript)
     final = {}
     rj = run_dir / "result.json"
     plan, plan_path = _latest_plan(run_dir, td)
@@ -1060,33 +1155,32 @@ def build_checkpoint(run_dir: Path, transcript=None) -> Path:
             final = {r["id"]: r for r in json.loads(rj.read_text()).get("results", [])}
         except Exception:
             final = {}
-    scopes_all, layer_plans = list(plan.get("scopes", [])), {}
-    for lab, lp in res.items():  # later layers' plans, as their planners returned them (last revision wins)
-        m = re.match(r"^L(\d+):planner(?::v(\d+))?$", lab)
-        if m and isinstance(lp, dict) and int(m.group(2) or 1) >= layer_plans.get(int(m.group(1)), (0,))[0]:
-            layer_plans[int(m.group(1))] = (int(m.group(2) or 1), lp)
-    for k, (_, lp) in sorted(layer_plans.items()):  # ids as the engine runs them (engine :405-:409)
-        pre, own = (lambda i, k=k: i if str(i).startswith(f"L{k}-") else f"L{k}-{i}"), {s.get("id") for s in lp.get("scopes", [])}
-        scopes_all += [dict(s, id=pre(s["id"]), depends_on=[pre(d) for d in s.get("depends_on") or [] if d in own]) for s in lp.get("scopes", [])]
+    scopes_all = _planned_units(plan, res)
     ids = [s["id"] for s in scopes_all]
     for lab in list(started):
         p = lab.split(":")
-        if p[0] in ROLES and len(p) > 1 and p[1] not in ids:
+        if p[0] in SCOPE_ROLES and len(p) > 1 and p[1] not in ids:
             ids.append(p[1])   # gap, restructured and escalated scopes
     ids += [i for i in final if i not in ids]   # established results of this session
     by_plan = {s["id"]: s for s in scopes_all}
-    worked = {lab.split(":")[1] for lab in started if lab.split(":")[0] in ROLES and ":" in lab}
+    worked = {lab.split(":")[1] for lab in started if lab.split(":")[0] in SCOPE_ROLES and ":" in lab}
+    # what a unit submitted in a round: its solver's result, or the joined result of its parts or finders
+    made = lambda sid, r: res.get(f"solver:{sid}:r{r}") or res.get(f"join:{sid}:r{r}")
     scopes = []
     for sid in ids:
         sd = run_dir / "scopes" / sid
-        rounds = sorted({int(m.group(1)) for l in res for m in [re.match(rf"^solver:{re.escape(sid)}:r(\d+)$", l)] if m and f"critic:{sid}:r{m.group(1)}" in res})
+        rounds = sorted({int(m.group(1)) for l in res for m in [re.match(rf"^(?:solver|join):{re.escape(sid)}:r(\d+)$", l)] if m and f"critic:{sid}:r{m.group(1)}" in res})
         rec = {"id": sid, "title": by_plan.get(sid, {}).get("title", sid), "difficulty": by_plan.get(sid, {}).get("difficulty"),
                "depends_on": by_plan.get(sid, {}).get("depends_on", []), "dir": str(sd), "rounds": [], "contract_path": None}
+        if by_plan.get(sid, {}).get("parent"):
+            rec["parent"] = by_plan[sid]["parent"]
+        if any(u.get("parent") == sid for u in scopes_all):
+            rec["parts"] = [u["id"] for u in scopes_all if u.get("parent") == sid]
         if f"contract:{sid}" in res or (sd / "contract.md").exists():
             rec["contract_path"] = str(sd / "contract.md")
         best, best_rank, avenues, untried = None, -1, {}, []
         for r in rounds:
-            sv, cr = res[f"solver:{sid}:r{r}"] or {}, res[f"critic:{sid}:r{r}"] or {}
+            sv, cr = made(sid, r) or {}, res[f"critic:{sid}:r{r}"] or {}
             obs = (cr.get("objections") or []) + ((res.get(f"critic2:{sid}:r{r}") or {}).get("objections") or [])
             rec["rounds"].append({"round": r, "solver_status": sv.get("status"), "claim": (sv.get("claim") or "")[:600], "verdict": cr.get("verdict"),
                                   "blocking": sum(map(_blocking, obs)), "non_blocking": len(obs) - sum(map(_blocking, obs)),
@@ -1127,6 +1221,8 @@ def build_checkpoint(run_dir: Path, transcript=None) -> Path:
             rec["stage"] = "in_rounds"
             last = rec["rounds"][-1]
             rec["last_attack_blocking"] = last["blocking"]
+        elif any(l.split(":")[0] in ("seat", "sort", "verify", "look", "lead", "join") and l.split(":")[1] == sid for l in res if ":" in l) or any(p in worked for p in rec.get("parts") or []):
+            rec["stage"] = "gathering"
         elif rec["contract_path"]:
             rec["stage"] = "contract_only"
         else:
@@ -1169,10 +1265,13 @@ def build_checkpoint(run_dir: Path, transcript=None) -> Path:
     lost = [l for l, a in started.items() if l not in res]
     ck = {"runDir": str(run_dir), "problem_file": str(run_dir / "problem.md"), "plan_file": plan_path, "transcriptDir": td,
           "built": time.strftime("%Y-%m-%dT%H:%M:%S"), "agents_finished": len(res), "agents_lost_in_flight": lost,
-          "stages": {k: sum(1 for x in scopes if x["stage"] == k) for k in ("finished", "reviewed", "in_review", "in_rounds", "contract_only", "not_started")},
+          "stages": {k: sum(1 for x in scopes if x["stage"] == k) for k in ("finished", "reviewed", "in_review", "in_rounds", "gathering", "contract_only", "not_started")},
           "scopes": scopes,
           "how_to_read": "stage: finished (the run ended normally; final = its status), reviewed (attacker and review panel done), in_review (survived the attacker; review incomplete), "
-                         "in_rounds (best attempt so far; open_findings are from the last attack), contract_only, not_started. Blocking findings are what kept a scope from being accepted."}
+                         "in_rounds (best attempt so far; open_findings are from the last attack), gathering (its parts or finders have begun to report, nothing is joined yet: read the parts, or its files), "
+                         "contract_only, not_started. A unit with parts is a team; a part names its parent. Blocking findings are what kept a scope from being accepted."}
+    if not write:
+        return json.dumps(ck)
     out = run_dir / "checkpoint.json"
     out.write_text(json.dumps(ck, indent=1))
     return out
@@ -1188,28 +1287,33 @@ def _problem_text(run_dir: Path) -> str:
 
 
 def continue_info(path: Path) -> int:
+    """Which run a handoff belongs to, where it stands, and where the front desk puts what the user says now."""
     run_dir = path if path.is_dir() else path.parent  # <runDir>/crucible-handoff.md also after save set it aside
     if not (run_dir / "problem.md").exists():
         print(json.dumps({"error": f"no crucible run at {run_dir} (problem.md missing)"}))
         return 1
+    run_dir = run_dir.resolve()
     ck = run_dir / "checkpoint.json"
-    if not ck.exists():
-        ck = build_checkpoint(run_dir)
-    d = json.loads(ck.read_text())
+    d = json.loads(Path(ck if ck.exists() else build_checkpoint(run_dir)).read_text())
     ho = run_dir / "crucible-handoff.md"
-    flags = (run_dir / "problem.md").read_text(errors="replace")
-    depth = (re.search(r"depth chosen: (\w+)", flags) or re.search(r"--depth (\w+)", flags))
-    print(json.dumps({"runDir": str(run_dir), "problem": _problem_text(run_dir), "checkpoint": str(ck), "handoff": str(ho) if ho.exists() else None,
-                      "depth": depth.group(1) if depth else "standard", "stages": d.get("stages"), "dataFlag": data_flag(run_dir),
-                      "context_file": str(run_dir / "context.txt") if (run_dir / "context.txt").exists() else None,
-                      # context.txt, then each continuation's context-continue.txt, context-continue2.txt, ...: oldest first
-                      "context_files": [str(p) for p in sorted(run_dir.glob("context*.txt"), key=lambda p: (p.name != "context.txt", int(re.sub(r"\D", "", p.stem) or 1), p.name))]}, indent=1))
+    n = 1 + max([int(re.sub(r"\D", "", p.stem) or 1) for p in run_dir.glob("context-continue*")] or [0])
+    print(json.dumps({"runDir": str(run_dir), "problem": _problem_text(run_dir), "handoff": str(ho) if ho.exists() else None, "stages": d.get("stages"),
+                      "parts": [f"{s.get('title') or s['id']}: {s.get('final') or s['stage']}" for s in d.get("scopes", []) if not s.get("parent")],
+                      "write_what_is_new_to": str(run_dir / f"context-continue{n if n > 1 else ''}.md")}, indent=1, ensure_ascii=False))
     return 0
 
 
 def save(output_file: Path, run_dir: Path, transcript_arg=None, run_id_arg=None, session_arg=None, kind="run") -> int:
     run_dir.mkdir(parents=True, exist_ok=True)
+    run_dir = run_dir.resolve()
     result, transcript, wf_id = parse_output(output_file)
+    if result is not None and result.get("planOnly"):      # a plan that waits for the user's word
+        import crucible_launch as cl
+        print(cl.keep_plan(run_dir, result))
+        print(f"next: show the user the approach and its cost and ask (SKILL.md section 3). Changes go into approved-plan.json; then `launch {run_dir} --approved`")
+        return 0
+    if result is not None and result.get("paused"):
+        return _set_paused(run_dir, result)
     if not transcript_arg:  # a path in the output text may be an agent quoting another session's transcript (or none that
         # exists): the newest journal that names this run dir is this session's; the quoted path only if there is none
         quoted = transcript if transcript and (Path(transcript).expanduser() / "journal.jsonl").exists() else None
@@ -1235,24 +1339,25 @@ def save(output_file: Path, run_dir: Path, transcript_arg=None, run_id_arg=None,
         except Exception:
             pass
     (run_dir / "run-meta.json").write_text(json.dumps(meta, indent=1))
-    if not result.get("planOnly"):   # the run is over: a helper session still alive has no owner left to hand anything to
-        import crucible_helper as hp
-        try:
-            n = hp.reap(run_dir, "the run ended")
-            hs = hp.summary(run_dir)
-            if hs:
-                print(f"helpers: {hs['count']} started ({', '.join(f'{k} {v}' for k, v in hs['by_status'].items())}), {hs['weighted_agents']} of {hs['allowance']} weighted agents used, "
-                      f"deepest level {hs['max_depth']}, {hs['refused']} refused" + (f"; {n} still alive at the end, now stopped" if n else ""))
-        except Exception as e:      # bookkeeping must never block giving the user their answer
-            print(f"helpers not closed: {e}")
-    metrics = build_metrics(run_dir, meta) if not result.get("planOnly") else {}
+    # the run is over: a helper session still alive has no owner left to hand anything to
+    import crucible_helper as hp
+    try:
+        n = hp.reap(run_dir, "the run ended")
+        hs = hp.summary(run_dir)
+        if hs:
+            print(f"helpers: {hs['count']} started ({', '.join(f'{k} {v}' for k, v in hs['by_status'].items())}), {hs['weighted_agents']} of {hs['allowance']} weighted agents used, "
+                  f"deepest level {hs['max_depth']}, {hs['refused']} refused" + (f"; {n} still alive at the end, now stopped" if n else ""))
+    except Exception as e:      # bookkeeping must never block giving the user their answer
+        print(f"helpers not closed: {e}")
+    metrics = build_metrics(run_dir, meta)
     if result.get("closed"):
         print(f"closed run: the checkpoint it was closed from is kept: {run_dir / 'checkpoint.json'}")
-    elif not result.get("planOnly"):
+    else:
         try:
             print(f"checkpoint: {build_checkpoint(run_dir, transcript)}")
         except Exception as e:  # bookkeeping must never block giving the user their answer
             print(f"checkpoint not written: {e}")
+    use = _week_use(run_dir, result, metrics)
     st_path = None
     if session_arg:
         _h = sorted(Path.home().glob(f".claude/projects/*/{session_arg}.jsonl"))
@@ -1262,17 +1367,16 @@ def save(output_file: Path, run_dir: Path, transcript_arg=None, run_id_arg=None,
         print(f"self-review notes recorded: {PROPOSALS / (pid + '.md')}")
     if result.get("atlas") is not None:
         print(f"atlas: {build_atlas(run_dir)}")
-    if not result.get("planOnly"):
-        for f in write_outputs(run_dir, result):
-            print(f"written from the result: {f}")
-        rep_path = write_inline_report(run_dir, result)
-        if rep_path:
-            print(f"report written from the result (no synthesizer report found): {rep_path}")
+    for f in write_outputs(run_dir, result):
+        print(f"written from the result: {f}")
+    rep_path = write_inline_report(run_dir, result)
+    if rep_path:
+        print(f"report written from the result (no synthesizer report found): {rep_path}")
     idx = build_index(run_dir)
     problem = ""
-    pf = run_dir / "problem.md"
-    if pf.exists():
-        problem = pf.read_text(errors="replace").strip().splitlines()[0][:200] if pf.read_text().strip() else ""
+    pf = next((p for p in (run_dir / "request.md", run_dir / "problem.md") if p.exists()), None)
+    if pf:
+        problem = next((l.strip()[:200] for l in pf.read_text(errors="replace").splitlines() if l.strip() and not l.startswith("# ")), "")
     REGISTRY.parent.mkdir(parents=True, exist_ok=True)
     counts = {}
     for r in result.get("results", []):
@@ -1290,29 +1394,52 @@ def save(output_file: Path, run_dir: Path, transcript_arg=None, run_id_arg=None,
         st = st_path
         t = (metrics or {}).get("totals", {})
         fh.write(json.dumps({"runDir": str(run_dir), "kind": kind, "problem": problem, "savedAt": meta["savedAt"], "transcriptDir": transcript,
-                             "workflowRunId": wf_id, "sessionTranscript": st, "planOnly": bool(result.get("planOnly")), "counts": counts, "proposal": pid,
+                             "workflowRunId": wf_id, "sessionTranscript": st, "planOnly": False, "counts": counts, "proposal": pid, "meter": use, "org": {k: (result.get("org") or {}).get(k) for k in ("units", "teams", "tiers", "blindSeats")} if result.get("org") else None,
                              "metrics": {"agents": t.get("agents"), "output": t.get("output"), "context": t.get("context"),
                                          "paid_usd": round((metrics or {}).get("paid_calls", {}).get("cost_usd", 0), 4),
                                          "cache_hits": (metrics or {}).get("cache_hits", {}).get("count")} if metrics else None,
                              "efficiency": {k: ((metrics or {}).get("efficiency") or {}).get(k) for k in ("wall_s", "active_s", "mean_live", "peak_live", "low_live_share", "second_half_mean_live", "attempts", "budget", "loop_share_of_output", "parts_over_two_rounds", "slowest_part_span_share")} if (metrics or {}).get("efficiency", {}).get("wall_s") else None,
                              "routing": (result.get("routing") or {}).get("profile"), "engine": result.get("engineVersion")}) + "\n")
     print(f"saved {run_dir}/result.json and {idx}")
-    print("status counts: " + (", ".join(f"{k}={v}" for k, v in sorted(counts.items())) or ("closed from checkpoint" if result.get("closed") else "plan only")))
+    print("status counts: " + (", ".join(f"{k}={v}" for k, v in sorted(counts.items())) or ("closed from checkpoint" if result.get("closed") else "none")))
     # the user gets answer.md (written for them); report.md is the internal record and is never presented
-    if metrics and not result.get("planOnly"):
+    if metrics:
         pc = metrics.get("paid_calls", {})
+        if use:
+            print(f"share of a week drawn by this run: about {use['drawn']}%")
         if LEDGER:
             print(f"paid data calls in this run: {pc.get('calls', 0)}, ${pc.get('cost_usd', 0):.4f}, {pc.get('failed', 0)} failed")
     ans, syn, r0 = run_dir / "answer.md", result.get("synthesis") or {}, (result.get("results") or [{}])[0]
     if ans.exists():
-        print(f"next: read {ans} and give it to the user (SKILL.md section 5)")
-    elif result.get("planOnly") or (syn.get("inline") and r0.get("claimPath") and Path(r0["claimPath"]).exists()):
-        print("next: no answer.md; for a single-part run write the answer from the claim file (SKILL.md section 5)")
+        print(f"next: read {ans} and give it to the user (SKILL.md section 4)")
+    elif syn.get("inline") and r0.get("claimPath") and Path(r0["claimPath"]).exists():
+        print(f"next: no answer.md, this run had a single part: write the answer from its claim file {r0['claimPath']} (SKILL.md section 4)")
     elif syn.get("inline"):  # the part failed before any round, or its claim file was never written (engine :817)
-        print(f"next: no answer.md, and the single part (ended {r0.get('final')}) left no claim file: it was not solved; answer from {run_dir / 'report.md'} and {r0.get('dir')} (SKILL.md section 5)")
+        print(f"next: no answer.md, and the single part (ended {r0.get('final')}) left no claim file: it was not solved; answer from {run_dir / 'report.md'} and {r0.get('dir')} (SKILL.md section 4)")
     else:  # the synthesizer or closer failed or returned nothing
-        print(f"next: this session returned no answer (answer.md was not written): say so first, then answer from {run_dir / ('report.md' if result.get('results') else 'checkpoint.json')} and the claim files it lists (SKILL.md section 5)")
+        print(f"next: this session returned no answer (answer.md was not written): say so first, then answer from {run_dir / ('report.md' if result.get('results') else 'checkpoint.json')} and the claim files it lists (SKILL.md section 4)")
     return 0
+
+
+def _week_use(run_dir: Path, result: dict, metrics: dict):
+    """What the run drew of the week: expected by the engine, and drawn, from the tokens of all its agents or as the office
+    mod measured it. Later launches learn from it (crucible_launch.calibration)."""
+    m = result.get("meter") or {}
+    if not m.get("expected"):
+        return None
+    try:
+        import crucible_launch as cl
+        w, base = cl._weights(run_dir), cl.base_factor()
+        agents = (metrics or {}).get("agents") or []      # the engine's figure is for the last launch, so the tokens must be too
+        tokens = sum(cl.share_of_week(a, a.get("model"), w) for a in agents if a.get("launch") == agents[-1].get("launch")) * base
+        opts = cl._read(cl.lay(run_dir) / "options.json", {}) or {}
+        # the meter of the subscription itself, read by the mod, is the better figure; tokens need no mod
+        whole = sum(cl.share_of_week(a, a.get("model"), w) for a in agents) * base
+        return {"expected": m["expected"], "measured": round(m.get("measured") or tokens, 2), "drawn": round(whole, 2), "by": "office" if m.get("measured") else "tokens",
+                "factor_used": opts.get("factor") or base, "factor_base": base, "week_used": m.get("weekUsed")}
+    except Exception as e:      # bookkeeping must never block giving the user their answer
+        print(f"share of the week not computed: {e}")
+        return None
 
 
 def rsi(repo: Path, init=False) -> int:
@@ -1360,7 +1487,30 @@ def list_runs(n: int) -> int:
     return 0
 
 
+def tree_cmd(run_dir: Path) -> int:
+    import crucible_launch as cl
+    res = _read_json(run_dir / "result.json")
+    units = ((res.get("plan") or {}).get("scopes")) or _planned_units(_latest_plan(run_dir)[0], {})
+    finals = {r["id"]: r.get("final") for r in res.get("results") or []}
+    print(cl.tree(units, finals) or "no plan here yet")
+    for e in (res.get("org") or {}).get("edits") or []:
+        print(f"changed on the way ({e.get('at')}): {e.get('op')} {e.get('id')}{' from ' + ', '.join(e['from']) if e.get('from') else ''}: {e.get('why')}")
+    return 0
+
+
+def _read_json(p: Path) -> dict:
+    try:
+        return json.loads(p.read_text())
+    except Exception:
+        return {}
+
+
 def main(argv):
+    if argv and argv[0] in ("new", "launch", "plan", "status", "week"):
+        import crucible_launch as cl
+        return cl.main(argv)
+    if len(argv) >= 2 and argv[0] == "tree":
+        return tree_cmd(Path(argv[1]).expanduser())
     if len(argv) >= 3 and argv[0] == "save":
         opts = {argv[i]: argv[i + 1] for i in range(3, len(argv) - 1) if argv[i].startswith("--")}
         return save(Path(argv[1]).expanduser(), Path(argv[2]).expanduser(), opts.get("--transcript"), opts.get("--run-id"), opts.get("--session"), opts.get("--kind", "run"))
@@ -1371,45 +1521,18 @@ def main(argv):
         return list_proposals(len(argv) > 1 and argv[1] == "all")
     if len(argv) >= 3 and argv[0] == "evolve-save":
         return evolve_save(Path(argv[1]).expanduser(), Path(argv[2]).expanduser())
-    if len(argv) >= 2 and argv[0] == "stage":
-        # Workflow launches by name can resolve to a stale registry snapshot, and scriptPath must be readable by the
-        # session (inside the working directory): copy the installed engine into the run dir and launch that file.
-        rd = Path(argv[1]).expanduser()
+    if len(argv) >= 3 and argv[0] == "stage":
+        # a run is launched with `launch`; this is for the review workflow, whose script must be readable in the folder it works in
+        rd, src = Path(argv[1]).expanduser(), REPO / "engine" / argv[2]
+        if not src.exists() or argv[2] == "crucible-engine.js":
+            print(json.dumps({"error": f"{argv[2]} is not staged this way: a run is launched with `launch <runDir> --plan`"})); return 1
         rd.mkdir(parents=True, exist_ok=True)
-        so = {argv[i]: argv[i + 1] for i in range(2, len(argv) - 1) if argv[i].startswith("--")}
-        name = argv[2] if len(argv) > 2 and not argv[2].startswith("--") else "crucible-engine.js"
-        src = WORKFLOWS / name
-        if not src.exists() or "--source" in argv:   # no Claude Code install on this machine (a Codex host): the framework's own copy
-            src = REPO / "engine" / name
-        dst = rd / name
-        dst.write_text(src.read_text())
-        m = re.search(r"const ENGINE_VERSION = '([^']+)'", dst.read_text())
-        out = {"scriptPath": str(dst), "expectVersion": m.group(1) if m else None}
-        rj = REPO / "routing.json"
-        if name == "crucible-engine.js" and rj.exists():   # pass `routing` to the engine as args.routing
-            table = json.loads(rj.read_text())
-            prof = so.get("--profile") or table.get("default")
-            if prof not in table["profiles"]:
-                print(json.dumps({"error": f"unknown routing profile {prof!r}; choose one of {sorted(table['profiles'])}"})); return 1
-            out["routing"] = {k: v for k, v in table["profiles"][prof].items() if k != "about"}
-            # a profile with Codex or OpenRouter routes needs args.sessionId, so their relay agents can find their specs
-            out["externalRoutes"] = bool(re.search(r'"(codex|openrouter):', json.dumps(out["routing"]["roles"])))
-        if name == "crucible-engine.js":
-            # helper sessions under solvers: lift a stop left by an earlier end of this run, and pass the launcher's
-            # command as args.helpers (absent: this machine has no `claude` command, or the user said --no-helpers)
-            import crucible_helper as hp
-            hh = hp.open_run(rd)
-            if hh and "--no-helpers" not in argv and "--source" not in argv:
-                if so.get("--helper-depth", "").isdigit():
-                    hh["depthMax"] = int(so["--helper-depth"])
-                out["helpers"] = hh
-        print(json.dumps(out))
+        (rd / argv[2]).write_text(src.read_text())
+        print(json.dumps({"scriptPath": str(rd / argv[2])}))
         return 0
     if argv and argv[0] == "version":
         m = re.search(r"const ENGINE_VERSION = '([^']+)'", (REPO / "engine" / "crucible-engine.js").read_text())
-        inst = WORKFLOWS / "crucible-engine.js"
-        mi = re.search(r"const ENGINE_VERSION = '([^']+)'", inst.read_text()) if inst.exists() else None
-        print(m.group(1) if m else "unknown", "" if mi and m and mi.group(1) == m.group(1) else "(installed copy differs: run crucible_run.py install)")
+        print(m.group(1) if m else "unknown")
         return 0
     if len(argv) >= 2 and argv[0] in ("rsi", "rsi-init"):
         return rsi(Path(argv[1]).expanduser(), init=argv[0] == "rsi-init")

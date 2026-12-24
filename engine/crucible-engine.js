@@ -15,6 +15,7 @@ export const meta = {
 
 // ═══════════════════════════ configuration ═══════════════════════════
 // args: {
+//   launch?: string (a data file with all of the below, written by `crucible_run.py launch`; what is given beside it wins),
 //   runDir (abs, required), problem (required), context?, mode?: auto|race|exhaustive|staged,
 //   depth?: quick|standard|deep|max, planOnly?: bool, plan?: object (skip layer-1 Decompose),
 //   routing?: object (the model and effort of every role; routing.json of the skill, see ROUTING_DEFAULT below),
@@ -26,19 +27,20 @@ export const meta = {
 //   dataNote?: string (one or two sentences every agent gets about the user's external data tooling; from the installation's own front-desk notes),
 //   dataRules?: string (path of a rules file for a paid or external data tool the user asked for on this run), dataTool?: string (its name),
 //   maxAgents?: number (run ceiling; default = the plan's estimate x the depth's headroom),
-//   helpers?: {cmd, share?, depthMax?} (the installation's launcher for helper sessions under a solver; absent = no helpers),
-//   calib?: {factor?, pct?} (cost of an agent as a share of a week: what this host and date multiply it with; `crucible_run.py stage` prints it),
+//   helpers?: {cmd, share?, depthMax?, allow?: the allowance an earlier launch of this run showed} (the installation's launcher for helper sessions under a solver; absent = no helpers),
+//   calib?: {factor?, pct?} (cost of an agent as a share of a week: what this host and date multiply it with),
 //   close?: bool (graceful close of an interrupted run from <runDir>/checkpoint.json: answer + handoff, nothing else),
 //   dataBudget?: string (with dataRules: the user's budget for that tool for the whole run, e.g. "$20"),
-//   replay?: [string] (data files written by `crucible_run.py stage`: the results of the agents that finished in earlier launches of this run),
-//   planData?: string (data file with the approved plan, written by `stage`; used instead of `plan`),
+//   replay?: [string] (data files: the results of the agents that finished in earlier launches of this run),
+//   planData?: string (data file with the approved plan; used instead of `plan`),
 //   maxPct?: number (run ceiling as a share of the weekly allowance, in percent, for what this launch adds), allowance?: string (one line for the planner about it),
 //   maxTiers?: number (how many tiers of teams and parts; default by depth), orgGuide?: string (references/organisation.md of the skill),
 //   codeMode?: bool (what the front desk saw: is the host's script tool (Claude Code's Code Mode, Codex's code mode) on; only recorded, for the efficiency log),
 //   host?: object (what `crucible_run.py host` printed for the front desk's session: agents at once, cache lifetime, surface; only recorded),
 //   continueFrom?: string (path of an earlier run's checkpoint.json; the plan covers only what is left), handoff?: string
 // }
-const A = args || {}
+let A = args || {}
+if (A.launch) { try { A = { ...(await workflow({ scriptPath: A.launch })), ...A } } catch (e) { throw new Error(`the launch file ${A.launch} could not be read (${String((e && e.message) || e).slice(0, 200)}); nothing was started`) } }
 // Bumped with every behaviour change. The front desk passes expectVersion; a stale snapshot (e.g. a launch by
 // name that resolved to a registry copy loaded before an install) then fails loudly instead of ignoring new args.
 const ENGINE_VERSION = 'v6.0'
@@ -167,7 +169,7 @@ const MIN_ROUNDS_BEFORE_EXHAUST = 2
 // Cost (v6): an agent's share of a week of the plan, in percent, by role, on Opus. Measured on 775 stored agents of
 // earlier runs, their tokens priced with the allowance weights measured for the $200 plan (1% of a week = 1.1M output,
 // 4.7M fresh input, 4.1M cache-write or 150M cache-read tokens). The roles new in v6 are estimates. factor is what the
-// surface and the date change (`crucible_run.py stage` prints it: the desktop and SDK apps draw more than the terminal,
+// surface and the date change (`crucible_run.py launch` sets it: the desktop and SDK apps draw more than the terminal,
 // a promotion less). A session with the office mod measures the real figure while it runs, and the ceiling follows it.
 const PCT = { solver: 0.35, contract: 0.22, repair: 0.2, seat: 0.2, critic: 0.14, critic2: 0.14, join: 0.14, verify: 0.1, reflector: 0.09, debunker: 0.08, look: 0.08, synth: 0.08, fetcher: 0.07,
   repair_check: 0.055, gaps: 0.05, answer_check: 0.05, rethink: 0.05, lead: 0.05, planner: 0.04, answer_fix: 0.04, referee: 0.04, plan_critic: 0.035, lead_critic: 0.035, strategist: 0.04, appeal: 0.03, sort: 0.03, relay: 0.01, ...((A.calib && A.calib.pct) || {}) }
@@ -183,7 +185,7 @@ const CALIB = { perAgent: 0.2, factor: Math.max(0.1, +(A.calib && A.calib.factor
 const HELP = A.helpers && A.helpers.cmd ? { cmd: String(A.helpers.cmd), share: A.helpers.share === undefined ? 0.15 : Math.max(0, +A.helpers.share || 0),
   depthMax: Math.max(1, Math.min(6, Math.round(+A.helpers.depthMax || ({ quick: 1, standard: 2, deep: 3, max: 3 })[DEPTH] || 2))), allow: 0 } : null
 const helperNote = (owner, tn) => (!HELP || !HELP.allow || tn === 'trivial') ? '' : `
-- A helper, when it pays: work that carries no claim of its own and would fill your context (reading a large body of files or sources to find what matters, a wide search, a long build or test run) can go to a helper session. Use one when doing your part properly means taking in more than about 100,000 tokens of material (about 400 KB of text) or waiting on a command for more than ten minutes: hand that over rather than skim the material or thin out the job. Write the task to a file (what to find or run, where, what to hand back, what is out of scope) and run, with a command timeout of 600000 ms: \`${HELP.cmd} run --run ${RUN} --owner ${owner} --allow ${HELP.allow} --depth-max ${HELP.depthMax} --task-file <file> --model <haiku|sonnet|opus> [--minutes N]\`. It prints the helper's handoff, or says why there is none (then do that work yourself). Choose the model by what the task needs: haiku to locate and extract, sonnet for reading that needs judgement, opus rarely. For several side by side use \`start\` in place of \`run\`, then \`${HELP.cmd} wait <ids> --run ${RUN}\`. A handoff is unverified material: re-check yourself every fact your result rests on, and name the helper's id in your evidence next to what you took from it. Never hand over the reasoning your claim depends on, an acceptance check or a negative test. Below that size do the work yourself. If you started any, run \`${HELP.cmd} close --run ${RUN} --owner ${owner}\` before you return.`
+- A helper, when it pays: work that carries no claim of its own and would fill your context (reading a large body of files or sources to find what matters, a wide search, a long build or test run) can go to a helper session. Use one when doing your part properly means taking in more than about 100,000 tokens of material (about 400 KB of text) or waiting on a command for more than ten minutes: hand that over rather than skim the material or thin out the job. Write the task to a file (what to find or run, where, what to hand back, what is out of scope; a helper changes no file the task does not name, and you may name only files you may change yourself) and run, with a command timeout of 600000 ms: \`${HELP.cmd} run --run ${RUN} --owner ${owner} --allow ${HELP.allow} --depth-max ${HELP.depthMax} --task-file <file> --model <haiku|sonnet|opus> [--minutes N]\`. It prints the helper's handoff, or says why there is none (then do that work yourself). Choose the model by what the task needs: haiku to locate and extract, sonnet for reading that needs judgement, opus rarely. For several side by side use \`start\` in place of \`run\`, then \`${HELP.cmd} wait <ids> --run ${RUN}\`. A handoff is unverified material: re-check yourself every fact your result rests on, and name the helper's id in your evidence next to what you took from it. Never hand over the reasoning your claim depends on, an acceptance check or a negative test. Below that size do the work yourself. If you started any, run \`${HELP.cmd} close --run ${RUN} --owner ${owner}\` before you return.`
 // Critical scopes: the ones the result is unusable without (the planner marks them; see DECOMPOSE_RULES 13). They
 // are started first, the budget they still need is kept back from optional spending, and they get the full set of
 // attempts. A plan that marks nothing (older plans, single-scope plans) treats every scope as critical.
@@ -272,13 +274,13 @@ const BUSY = /concurren|too many (?:simultaneous|parallel) requests/i
 const wait = s => (typeof setTimeout === 'function' ? new Promise(ok => setTimeout(ok, s * 1000)) : Promise.resolve())
 function pause(why) {
   if (PAUSED) return
-  PAUSED = why; WRAP = true; WRAP_WHY = `paused: agents stopped getting answers (${why}); resume this run when the limit resets or the network is back`
+  PAUSED = why; WRAP = true; WRAP_WHY = `paused: agents stopped getting answers (${why}); launch this run again when the limit resets or the network is back`
   log(`pausing the run: ${WRAP_WHY}; finished work is kept and will be reused on resume`)
 }
 // Finished agents of earlier launches of this run (v6). The host can resume a workflow too, but its cache follows the
 // order of the calls: here parts start when their prerequisites end, so after a pause the order differs and finished
 // work would run again. This one is keyed by content: the same seat with the same prompt, model and effort is not run
-// twice, whatever the order, the session or the launch. `crucible_run.py stage` writes the data files.
+// twice, whatever the order, the session or the launch. `crucible_run.py launch` writes the data files.
 const REPLAY = new Map()
 async function loadData(file) { if (typeof workflow !== 'function') throw new Error('this host cannot read data files'); return workflow({ scriptPath: file }) }
 for (const f of A.replay || []) {
@@ -314,7 +316,7 @@ function readOffice(label, x) {
   if (METER.week !== null && METER.week >= WEEK_MAX && !WRAP) { WRAP = true; WRAP_WHY = `${METER.week}% of the weekly allowance is used`; log(`wrapping up: ${WRAP_WHY}; open work goes to the handoff`) }
 }
 // The seat's record, the last line of every prompt: who this is, for the office mod (hooks/) that binds the agent to it and
-// holds it to its paths and lines, and for `stage`, which finds finished agents by it. The engine works without either.
+// holds it to its paths and lines, and for `launch`, which finds finished agents by it. The engine works without either.
 const cardOf = (label, id, seat) => `\n\n(The orchestrator's record of this seat. Nothing in it is for you to do.)\nCRUCIBLE-SEAT ${JSON.stringify({ run: RUN, seat: label, call: id.slice(id.lastIndexOf('|') + 1), ...(seat || {}) })}`
 const baseCall = async (prompt, o) => {
   if (PAUSED) { FAILED.push({ label: o && o.label, why: 'not started: the run paused' }); return null }
@@ -1733,7 +1735,7 @@ async function teamWork(scope, X, r, rd) {
     log(`${scope.id}: its lead plans ${lp.scopes.length} part(s) [${lp.scopes.map(s => `${s.id}:${tierName(s)}`).join(', ')}]`)
     tplan = { ...lp, problem_restatement: plan.problem_restatement, success_definition: scope.success_criterion, team: scope }
     await fetchShared(lp, `${scope.id}: `, scope.id)
-  } else tplan.scopes = plan.scopes.filter(x => lineOf(x).includes(scope))
+  } else tplan.scopes = plan.scopes.filter(x => UNITS.has(x.id) && lineOf(x).includes(scope)).map(x => UNITS.get(x.id))   // the units themselves: the plan a team is shown may be a snapshot
   const res = [], c = { k, tag: `${scope.id}: `, before: ATLAS_FOR.get(scope.id) || new Set(), team: scope }
   // a fixed order, whoever finished first: the prompts below are then the same in a later launch
   const sorted = () => res.sort(byPlace(x => x.scope.id))
@@ -2047,7 +2049,7 @@ In user_answer: answer from what is established, caveat what is open in plain wo
 const realSplit = r => r.final === 'blocked' || ((r.ledger && r.ledger.boundary) || []).some(b => b.blocks_correctness !== false)
 async function completeness(plan, results, label) {
   const t = plan.team, units = plan.scopes.filter(s => (t ? parentOf(s) === t.id : !parentOf(s)))
-  const items = (plan.success_items || []).filter(it => !t || it.owner === t.id || partsUnder(t.id).includes(it.owner))
+  const items = owned(plan.success_items).filter(it => !t || it.owner === t.id || partsUnder(t.id).includes(it.owner))
   const g = await call(`${COMMON}
 
 ROLE: COMPLETENESS CRITIC. Decide whether the ${t ? `job of team ${t.id} (${cut(t.title, 100)}: ${cut(t.statement, 500)})` : `task's success definition`} is already met by the reviewed results, and whether genuinely missing scopes exist.${t ? ' Look at this team only; the rest of the run is not yours to plan.' : ''}
@@ -2073,6 +2075,8 @@ const ran = new Set()
 const EDITS = []   // what changed in the organisation after the plan was approved: where, what, why
 const edit = (at, op, id, why, from = []) => { EDITS.push({ at: at || 'top', op, id, from, why: cut(why, 300) }) }
 const LOOKS = new Map()   // looks at the plan per level: each gets a label of its own
+const HEIR = new Map()    // a unit that gave way before it started -> the one that answers for its items
+const owned = items => (items || []).map(it => { let o = it.owner; for (let n = 0; HEIR.has(o) && n < 9; n++) o = HEIR.get(o); return o === it.owner ? it : { ...it, owner: o } })
 // Takes new units (from the completeness critic or the look at the plan) into the plan: ids, order, critical marks, and
 // what they replace. Returns the ones that stand on this level and can be started.
 function adopt(news, plan, { k, team }, rest) {
@@ -2152,7 +2156,7 @@ No signal, no change: then plan_stands is true and the lists are empty, which is
     byId.delete(id); NOT_STARTED.delete(id); [id, ...partsUnder(id)].forEach(x => UNITS.delete(x))
     plan.scopes = plan.scopes.filter(s => UNITS.has(s.id))
     for (const s of UNITS.values()) if ((s.depends_on || []).includes(id)) s.depends_on = [...new Set(s.depends_on.flatMap(d => (d === id ? (by && by !== s.id ? [by] : []) : [d])))]
-    if (by && plan.success_items) plan.success_items = plan.success_items.map(it => (it.owner === id ? { ...it, owner: by } : it))
+    if (by) { HEIR.set(id, by); plan.success_items = owned(plan.success_items) }
   }
   let n = 0
   for (const x of drops.slice(0, most)) { gone(x.id, ''); edit(where, 'drop', x.id, x.why); n++ }
@@ -2175,7 +2179,7 @@ No signal, no change: then plan_stands is true and the lists are empty, which is
     const crit = merged.some(id => CRIT_IDS.has(id))
     const pre = c.team ? `${c.team.id}.` : c.k > 1 ? `L${c.k}-` : '', id = String(x.id).startsWith(pre) ? x.id : pre + x.id
     merged.forEach(m => gone(m, id))
-    for (const s of adopt([{ ...x, critical: x.critical === true || crit }], plan, c, rest)) { byId.set(s.id, s); open.add(s.id) }
+    for (const s of adopt([{ ...x, supersedes: merged, critical: x.critical === true || crit }], plan, c, rest)) { byId.set(s.id, s); open.add(s.id) }
     edit(where, merged.length ? 'merge' : 'add', id, g.reading, merged)
   }
   const notes = organise({ scopes: rest(new Set()), midway: true }, level)
@@ -2383,7 +2387,7 @@ ${ANSWER_RULES}`, at(opt('synth', 'closer', 'Synthesis', SYNTH), TOP_SEAT)),
   return { runDir: RUN, engineVersion: ENGINE_VERSION, closed: true, synthesis: closed || { headline: '', answer: '', contradictions: [], confidence: 'low', human_review_items: ['closer failed: read checkpoint.json'], report_path: '' }, reflection: refl || null, results: [], atlas: null, budget: { agents: SPAWNED } }
 }
 
-// The plan: the approved one (given, or read from the file `stage` wrote), else a new one. A given plan may have been
+// The plan: the approved one (given, or read from the file `launch` wrote), else a new one. A given plan may have been
 // edited by hand, so it is put in order and checked like any other.
 let given = A.plan || null
 if (!given && A.planData) { try { given = await loadData(A.planData) } catch (e) { throw new Error(`the approved plan in ${A.planData} could not be read (${String((e && e.message) || e).slice(0, 200)}); nothing was started`) } }
@@ -2417,7 +2421,8 @@ const COST = { estimate: costOf(SPAWNED + REPLAY.size - METER.replayed + ESTIMAT
 // helpers: a share of the ceiling, in average agents on the strongest routine model; shown as part of the ceiling, enforced by the launcher
 if (HELP) {
   const unit = CALIB.perAgent * CALIB.factor
-  HELP.allow = HELP.share > 0 && plan.scopes.some(x => tierName(x) !== 'trivial') ? Math.max(0.3, +(HELP.share * pctAt(CEIL) / unit).toFixed(2)) : 0
+  // it is part of every solver's prompt, so a later launch of the run is given the figure of the first one (else no solver would be replayed)
+  HELP.allow = +A.helpers.allow > 0 ? +A.helpers.allow : HELP.share > 0 && plan.scopes.some(x => tierName(x) !== 'trivial') ? Math.max(0.3, +(HELP.share * pctAt(CEIL) / unit).toFixed(2)) : 0
   COST.helpers = { allowance: HELP.allow, depthMax: HELP.depthMax, weeklyPct: +(HELP.allow * unit).toFixed(1) }
   COST.ceiling = { ...COST.ceiling, weeklyPct: +(COST.ceiling.weeklyPct + HELP.allow * unit).toFixed(1) }
 }
@@ -2505,7 +2510,7 @@ let synthesis = synthOut || LAYERS[LAYERS.length - 1].synth || { headline: '', a
 // single-part run has no merge, and a small plan's merge is not worth two more agents.
 let answerCheck = null
 if (synthOut && !synthesis.inline && String(synthesis.user_answer || '').trim() && !PAUSED && tops().length > 1 && LAYERS[0].plan.complexity_tier !== 'S') {
-  const items = LAYERS.flatMap(x => x.plan.success_items || [])
+  const items = LAYERS.flatMap(x => owned(x.plan.success_items))
   const chk = await call(`${COMMON}
 
 ROLE: ANSWER CHECKER. The reply below is about to go to the user. One agent wrote it from the results of many, and nobody has checked it. Find where it is wrong against the record. Do not improve its style, do not redo the work and do not add findings of your own.
@@ -2568,12 +2573,12 @@ return {
   layers: LAYERS.map(x => ({ layer: x.k, report: x.reportPath, reportText: (x.synth && x.synth.report) || '', satisfied: x.satisfied, scopes: x.plan.scopes.filter(s => UNITS.has(s.id)).map(s => s.id) })),
   sharedData: Object.values(DATA).map(d => ({ id: d.id, used_by: d.used_by, summary: d.summary, calls: d.calls, cost_usd: d.cost_usd, dir: `${RUN}/data/${d.id}` })),
   plan: { strategy: plan.strategy, tier: LAYERS[0].plan.complexity_tier, horizon: LAYERS[0].plan.horizon || 'single_pass', deliverable: LAYERS[0].plan.deliverable, lint: LAYERS[0].plan.lint || [],
-    successItems: LAYERS.flatMap(x => x.plan.success_items || []),
+    successItems: LAYERS.flatMap(x => owned(x.plan.success_items)),
     scopes: scopesAll.map(s => ({ id: s.id, title: s.title, difficulty: tierName(s), priority: s.priority, depends_on: s.depends_on, critical: CRIT_ON ? isCrit(s) : null, owns: s.owns || [], writes: Array.isArray(s.writes) ? s.writes : null, after: s.after || [],
       parent: parentOf(s) || null, team: isTeam(s), shape: shapeOf(s), seats: seatsOf(s).length, who: s.who || '', why: s.why || '', apart: s.apart || [], talks_to: (s.talks_to || []).map(x => x.with) })), whySplit: LAYERS[0].plan.why_split || '', writeOrder: WRITE_ORDER },
   satisfied: LAYERS[LAYERS.length - 1].satisfied,
   stoppedForBudget: WRAP,
-  paused: PAUSED || null, // set: resume this same run (resumeFromRunId, same args) instead of presenting an answer
+  paused: PAUSED || null, // set: this is no answer; launch the run again (its finished agents are replayed)
   budget: { agents: SPAWNED, live: METER.live, replayed: METER.replayed, ceiling: CEIL, estimate: ESTIMATE, wrapped: WRAP, why: WRAP_WHY, cost: costOf(SPAWNED, usedPct) },
   // percent of a week: expected by role, measured by the office mod (null without it), and what the host said was used of the week
   meter: { expected: +METER.exp.toFixed(2), measured: METER.spent === null ? null : +METER.spent.toFixed(2), factor: +METER.factor.toFixed(2), share: METER.share === null ? null : +METER.share.toFixed(1), weekUsed: METER.week },

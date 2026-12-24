@@ -472,12 +472,17 @@ await organisation(engine, check)
 // `node tests/run.mjs --engine` leaves them out.
 if (!process.argv.includes('--engine')) {
   const { spawn } = await import('child_process')
-  const py = (name, file) => new Promise(ok => { let err = ''; const c = spawn('python3', [path.join(here, file)], { stdio: ['ignore', 'ignore', 'pipe'] }); c.stderr.on('data', d => { err += d }); c.on('close', s => { check(name, s === 0, err.split('\n').slice(-12).join(' | ')); ok() }) })
+  const { readFileSync } = await import('fs')
+  const go = (name, cmd, ...args) => new Promise(ok => { let said = ''; const c = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }); for (const s of [c.stdout, c.stderr]) s.on('data', d => { said += d }); c.on('close', s => { check(name, s === 0, said.trim().split('\n').slice(-12).join(' | ')); ok() }) })
+  // a file whose tests wait for processes is split into its classes
+  const py = (name, file) => { const f = path.join(here, file), cls = [...readFileSync(f, 'utf8').matchAll(/^class (\w+)\(Base\):/gm)].map(m => m[1]); return cls.length ? cls.map(c => go(`${name}: ${file} ${c}`, 'python3', f, c)) : [go(`${name}: ${file}`, 'python3', f)] }
   await Promise.all([
-    py('review pack: tests/test_review.py passes', 'test_review.py'),
-    py('standalone runner and Codex adapter: tests/test_runner.py passes', 'test_runner.py'),
-    py('knowledge bundle about the host: tests/test_okf.py passes', 'test_okf.py'),
-    py('helper sessions, counted, capped and closed: tests/test_helper.py passes', 'test_helper.py'),
+    ...py('review pack', 'test_review.py'),
+    ...py('standalone runner and Codex adapter', 'test_runner.py'),
+    ...py('knowledge bundle about the host', 'test_okf.py'),
+    ...py('helper sessions, counted, capped and closed', 'test_helper.py'),
+    ...py('launches, whole runs, stops and resumes', 'test_launch.py'),
+    go('random organisations keep every rule and resume without redoing work: fuzz.mjs', 'node', path.join(here, 'fuzz.mjs'), engine, '400', '1'),
   ])
 }
 console.log(fails ? `\n${fails} FAILED` : '\nall passed')

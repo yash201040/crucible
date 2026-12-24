@@ -74,6 +74,11 @@ export async function seedRun(engine, seed) {
     say(new Set(ids).size === ids.length, `a unit has two results: ${ids.filter((y, i) => ids.indexOf(y) !== i)}`)
     const all = new Map(res.plan.scopes.map(s => [s.id, s]))
     for (const s of res.plan.scopes) say(!s.parent || all.has(s.parent), `${s.id} belongs to a team that does not exist: ${s.parent}`)
+    // nothing waits for itself, whatever was changed on the way
+    const comes = (a, b, seen = new Set()) => ((all.get(a) || {}).depends_on || []).filter(d => all.has(d) && all.get(d).parent === all.get(a).parent).some(d => d === b || (!seen.has(d) && (seen.add(d), comes(d, b, seen))))
+    for (const s of res.plan.scopes) say(!comes(s.id, s.id), `${s.id} waits for itself: ${res.plan.scopes.map(y => `${y.id}<${y.depends_on}`).join(' ')}`)
+    // what a part may change lies inside what its team registered
+    for (const s of res.plan.scopes) { const t = all.get(s.parent); if (t) for (const w of s.writes || []) { const k = y => { const i = y.search(/[*?[{]/); return (i >= 0 ? y.slice(0, y.lastIndexOf('/', i) + 1) : y).replace(/\/+$/, '') }; say((t.writes || []).some(v => k(w) === k(v) || k(w).startsWith(k(v) + '/')), `${s.id} may change ${w}, which its team ${t.id} did not register`) } }
     // a unit starts only when what it needs on its level has ended; its team's contract comes first; the joiner comes last
     const firstOf = id => calls.findIndex(c => { const q = c.split(':'); return q[1] === id && ['contract', 'solver', 'seat', 'lead', 'join'].includes(q[0]) })
     const lastOf = id => calls.reduce((n, c, i) => (c.split(':')[1] === id ? i : n), -1)

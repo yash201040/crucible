@@ -10,7 +10,7 @@
 //   node crucible-runner.mjs --status <runDir | state dir>      is it running, how far is it, where is the result
 //   node crucible-runner.mjs --stop <runDir | state dir>        stop it; finished agents are kept for a relaunch
 //
-//   args.json   the args object the script takes (for the engine: runDir, problem, context, depth, routing, planOnly, ...)
+//   args.json   the args object the script takes (for the engine: the file `crucible_run.py launch` writes, <runDir>/.launches/args.json)
 //   state       default <runDir>/.runner (for the evolve script: <historyPack>/.runner). It holds journal.jsonl (what every
 //               agent returned; also the replay cache), agent-<id>.jsonl (time and tokens), prompts/, progress.log, and
 //               output.json when the script returns. `crucible_run.py save <state>/output.json <runDir> --transcript <state>`
@@ -155,7 +155,12 @@ const pipeline = async (items, ...stages) => Promise.all(items.map(async (it, i)
 const phase = title => { PHASE = title; progress(`== ${title}`) }
 const log = m => progress(String(m))
 const budget = { total: null, spent: () => 0, remaining: () => Infinity }
-const workflow = async () => { throw new Error('workflow() is not available in the standalone runner') }
+// another script run inline: the engine reads its launch, plan and replay files this way (scripts that only return data)
+const compile = file => new Function('args', 'budget', 'agent', 'parallel', 'pipeline', 'phase', 'log', 'workflow', `return (async () => { ${fs.readFileSync(file, 'utf8').replace(/^export const meta/m, 'const meta')}\n })()`)
+const workflow = async (ref, a) => {
+  if (!ref || !ref.scriptPath) throw new Error('the standalone runner runs a script by its path only: workflow({ scriptPath })')
+  return compile(path.resolve(CWD, ref.scriptPath))(a, budget, agent, parallel, pipeline, phase, log, async () => { throw new Error('workflow() inside a script started by workflow() is not available') })
+}
 
 let stopping = false
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { if (stopping) return; stopping = true
@@ -164,8 +169,7 @@ for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { if (stopping) r
   try { fs.rmSync(path.join(STATE, 'runner.pid'), { force: true }) } catch {}
   process.exit(130) })
 
-const src = fs.readFileSync(ENGINE, 'utf8').replace(/^export const meta/m, 'const meta')
-const fn = new Function('args', 'budget', 'agent', 'parallel', 'pipeline', 'phase', 'log', 'workflow', `return (async () => { ${src}\n })()`)
+const fn = compile(ENGINE)
 progress(`runner: ${path.basename(ENGINE)} with ${PROVIDER} agents, up to ${JOBS} at once; ${cache.size} finished agent(s) from earlier launches can be replayed`)
 let result, error = null
 try { result = await fn(ARGS, budget, agent, parallel, pipeline, phase, log, workflow) } catch (e) { error = String((e && e.stack) || e) }

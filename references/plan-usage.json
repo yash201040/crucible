@@ -1,0 +1,10 @@
+{
+ "about": "What an agent's tokens draw on the weekly allowance of the largest personal subscription plan ($200 a month). Read by scripts/crucible_launch.py to state a run's cost as a share of the week before it starts; a session with the office mod (hooks/) then measures the real figure while the run works, and later runs learn from it. On a smaller plan set \"week_factor\" in ~/.crucible/local/local.json (about 4 when the plan holds a quarter of the allowance).",
+ "one_percent": { "output": 1100000, "input": 4700000, "cache_write": 4100000, "cache_read": 150000000 },
+ "one_percent_note": "tokens of the strongest routine model (Opus) that make up one percent of a week, used alone; other models are weighted by `weight` in routing.json. Two independent fits of the usage meter agree on them within a tenth, December 2026; the host publishes no formula.",
+ "surfaces": { "cli": 1.0, "other": 1.25 },
+ "surfaces_note": "sessions started from an app or an SDK, or with -p, draw more than a terminal session for the same work; 1.25 is what most measurements found, one found more and one no difference",
+ "promotions": [
+  { "what": "usage counts half", "from": "2026-12-21T19:00:00Z", "until": "2027-01-04T00:00:00Z", "factor": 0.5 }
+ ]
+}

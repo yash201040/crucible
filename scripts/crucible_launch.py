@@ -781,6 +781,9 @@ def plan_text(rd: Path) -> str:
     if d.get("plan") and _plan_key(rd / "approved-plan.json") != d["plan"]:
         out.append(f"cost: OUT OF DATE, the plan was changed after it was priced (it was {est.get('weeklyPct')}%, at most {top.get('weeklyPct')}%). `launch {rd} --check`, then Workflow and `save`, gives the new one; no agent runs")
         return "\n".join(out)
+    if not est:
+        out.append(f"cost: NOT PRICED YET. `launch {rd} --check`, then Workflow and `save`, gives the price; no agent runs")
+        return "\n".join(out)
     cost = f"about {est.get('weeklyPct')}% of a week expected, wraps up at {top.get('weeklyPct')}% ({est.get('agents')} agents expected, at most {top.get('agents')}; {org.get('units')} parts, {org.get('teams')} teams)"
     out.append(f"cost: {cost}" + (f"; this week {w['used']:g}% is used" + (f" and it resets in {w['hours_to_reset']:g} hours" if w.get("hours_to_reset") else "") if w else ""))
     if p.get("horizon") == "multi_layer":

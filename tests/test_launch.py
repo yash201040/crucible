@@ -489,6 +489,12 @@ class WholeRun(Base):
     def calls(self):
         return [json.loads(l) for l in self.log.read_text().splitlines()] if self.log.exists() else []
 
+    def test_a_plan_written_by_hand_says_that_it_has_no_price_yet(self):
+        rd = self.new()
+        (rd / "approved-plan.json").write_text(json.dumps({"deliverable": "d", "scopes": []}))
+        text = self.cr("plan", rd)
+        self.assertIn("NOT PRICED YET", text); self.assertNotIn("None%", text)
+
     def test_nothing_finished_is_done_twice_whatever_happens_in_between(self):
         rd = self.new()
         self.launch(rd, "--plan", "--no-helpers")

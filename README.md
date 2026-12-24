@@ -10,13 +10,13 @@ A run starts many agent sessions on your subscription or API account. You see it
 
 | The task | Agents | Share of a week |
 |---|---|---|
-| A narrow question with a checkable answer | 3 | under 1% |
-| One piece of work that fits one session | 7 to 15 | 1 to 3% |
-| Five or six parts | 60 to 90 | 8 to 12% |
-| Ten parts, a third of them hard, at `deep` | about 130 | 20% |
-| Four teams of five, half of it hard, at `deep` | about 300 | 50% |
+| A narrow question with a checkable answer | 2 to 4 | under 0.2% |
+| One piece of work that fits one session, from easy to hard | 7 to 15 | 0.3 to 4% |
+| Five or six parts | 60 to 95 | 6 to 12% |
+| Ten parts, a third of them hard, at `deep` | about 130 | 26% |
+| Four teams of five, half of it hard, at `deep` | about 310 | 70% |
 
-These are the engine's own estimates, from what 740 agents of earlier runs used. The two large runs so far (280 and 302 agents) come to about 64% and 88% of such a week.
+These are the engine's own estimates, from what 775 agents of earlier runs used, by role and by how hard their part was. Every run is measured, and the next estimate learns from it. The two large runs so far (280 and 302 agents) come to about 64% and 88% of such a week.
 
 What keeps this in hand:
 - **You approve the approach first**, with its price and a rough time, and can change it, ask for less or cancel. A changed plan is priced again. Where the work goes in stages, the price holds the later ones as far as they can be foreseen.

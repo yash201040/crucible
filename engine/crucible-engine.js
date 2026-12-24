@@ -1360,7 +1360,7 @@ function planMap(plan, sc) {
   const others = besides(plan, sc), line = lineOf(sc)
   const sits = line.length ? `WHERE THIS PART SITS. One organisation works on the whole task, and you are one part of it:
 ${line.slice().reverse().map((t, i) => `${'  '.repeat(i)}- team ${t.id}: ${cut(t.title, 90)}. ${cut(t.statement, 260)}${CONTRACTED.has(t.id) ? ` What its joined result will be judged by: ${scopeDir(t.id)}/contract.md.` : ''}`).join('\n')}
-${'  '.repeat(line.length)}- this part. A joiner puts the parts of team ${line[0].id} together: hand over what it needs, with every limit and condition stated.` : ''
+${'  '.repeat(line.length)}- this part. A joiner puts the parts of team ${line[0].id} together: hand over what it needs, with every limit and condition stated.${CONTRACTED.has(line[0].id) ? ` Read the contract of team ${line[0].id} before you start: what it fixes for every part (names, layout, units, formats) holds for this one from the first version on.` : ''}` : ''
   if (!others.length) return sits
   return `${sits ? sits + '\n\n' : ''}PLAN MAP (the other scopes of ${line.length ? `team ${line[0].id}` : 'this plan'} and what each owns; ${CRIT_ON ? 'critical = the result is unusable without it; ' : ''}their files: ${RUN}/scopes/<id>/):
 ${others.map(x => `- ${x.id}${CRIT_ON && isCrit(x) ? ' [critical]' : ''}${PLANNED_TEAMS.has(x.id) ? ' [a team]' : ''}: ${cut(x.title, 90)}${(x.owns || []).length ? `. Owns: ${cut(x.owns.join('; '), 260)}` : ''}${writesOf(x).length ? `. May change: ${cut(reals(x.writes).join('; '), 220)}` : ''}`).join('\n')}`

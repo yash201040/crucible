@@ -36,7 +36,7 @@ What must hold for Code Mode to start. Otherwise Claude Code starts without it a
 | Account | Claude subscription or Console account. Not through a gateway, Amazon Bedrock, Claude Platform on AWS, Google Cloud's Agent Platform, Microsoft Foundry or Claude Models on Google Cloud (Anthropic managed) |
 | Organization | Not the HIPAA configuration, not zero data retention |
 | Model | Claude Opus 5.5, Sonnet 5.5, Haiku 5.5 or Fable 5.2 |
-| Surface | Interactive `claude` in a terminal. Not `-p`, not the Agent SDK, VS Code panel, Desktop app or cloud sessions |
+| Surface | Interactive `claude` in a terminal. Not the VS Code panel, Desktop app or cloud sessions. `-p` and Agent SDK apps only through `--settings`, which the page does not mention: [tested on 2.1.358](/experiments/code-mode-reaches-workflow-agents.md) |
 | Agent teams | With agent teams on, v2.1.326 or later. Teammates run in Code Mode in the default in-process display mode; they start without it in split panes |
 | Installation | The native build |
 | Windows | Git for Windows installed |

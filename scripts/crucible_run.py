@@ -831,10 +831,11 @@ def build_efficiency(run_dir: Path, agents: list, returned: dict, write: bool = 
                             "cache_read_tokens": sum(r.get("cache_read") or 0 for r in rows)}
     turns = [r.get("turns") or 0 for r in rows]
     if sum(turns):   # how many model calls an agent needed, and how much of that went through scripts (Code Mode)
+        scripted = sum(1 for r in rows if r.get("script_calls"))      # who ran a script had it, whatever was said at launch
         extra["steps"] = {"turns": sum(turns), "turns_per_agent": round(sum(turns) / len(rows), 1), "turns_median": sorted(turns)[len(turns) // 2],
                           "tool_calls": sum(r.get("tool_calls") or 0 for r in rows), "script_calls": sum(r.get("script_calls") or 0 for r in rows),
-                          "agents_using_scripts": sum(1 for r in rows if r.get("script_calls")),
-                          "cache_read_per_agent_m": round(sum(r.get("cache_read") or 0 for r in rows) / len(rows) / 1e6, 2), "code_mode": res.get("codeMode")}
+                          "agents_using_scripts": scripted,
+                          "cache_read_per_agent_m": round(sum(r.get("cache_read") or 0 for r in rows) / len(rows) / 1e6, 2), "code_mode": bool(scripted) or res.get("codeMode")}
     cw = sum(r.get("cache_write") or 0 for r in rows)
     if cw:           # how much of what was written to the cache was written a second time because the cache had expired
         rb = sum(r.get("rebuild_tokens") or 0 for r in rows)

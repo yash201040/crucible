@@ -423,6 +423,15 @@ class HostMeasures(unittest.TestCase):
         self.assertEqual(st["script_calls"], 1)
         self.assertEqual(st["cache_write"], 30900)
 
+    def test_a_run_whose_agents_ran_scripts_had_code_mode_whatever_was_said_at_launch(self):
+        for name, said, scripts, want in (("said-no", False, 2, True), ("said-nothing", None, 1, True), ("without", False, 0, False), ("unknown", None, 0, None)):
+            d = TMP / f"code-mode-{name}"; d.mkdir()
+            (d / "result.json").write_text(json.dumps({"codeMode": said}))
+            row = {"agentId": "a", "label": "solver:s1:r1", "role": "solver", "model": "claude-sonnet-5-5", "first": "2026-12-25T10:00:00Z", "last": "2026-12-25T10:01:00Z",
+                   "turns": 3, "tool_calls": 4, "script_calls": scripts, "output": 10}
+            steps = cr.build_efficiency(d, [row], {}, write=False)["steps"]
+            self.assertEqual((steps["code_mode"], steps["agents_using_scripts"]), (want, 1 if scripts else 0), name)
+
     def test_a_cache_rebuild_is_a_call_after_a_long_silence_that_writes_its_context_again(self):
         st = cr._agent_stats(self.transcript([
             self.call("2026-11-20T10:00:00Z", "m1", write=40000, tools=["Bash"]),

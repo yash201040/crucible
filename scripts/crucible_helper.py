@@ -77,6 +77,8 @@ DEFAULTS = {
 }
 LIVE = ("queued", "running")
 STRIP_ENV = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE")
+# A headless session takes Code Mode only from --settings (Claude Code 2.1.358). It gets it when the user has it on.
+CODE_MODE = ["--settings", '{"env":{"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"1"}}']
 LIMIT_RE = re.compile(r"usage limit|rate limit|limit reached|out of extra usage|overloaded|credit balance|quota", re.I)
 
 
@@ -450,6 +452,8 @@ def supervise(run: Path, hid: str) -> int:
                 "--disallowedTools", "Agent,Workflow", "--max-turns", str(cfg["turns"])]
         if cfg.get("permission_mode"):
             argv += ["--permission-mode", str(cfg["permission_mode"])]
+        if os.environ.get("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE") == "1":
+            argv += CODE_MODE
         try:
             p = subprocess.Popen(argv, stdin=open(d / "prompt.md"), stdout=open(d / "out.json", "w"), stderr=open(d / "err.txt", "w"),
                                  cwd=rec["cwd"] if os.path.isdir(rec.get("cwd") or "") else None, env=env, start_new_session=True)

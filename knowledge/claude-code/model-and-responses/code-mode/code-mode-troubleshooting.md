@@ -43,6 +43,8 @@ When Claude Code starts without Code Mode it prints `Code Mode (experimental) is
 | `it only works directly with the Anthropic API` | Remove settings routing via a cloud provider, gateway or custom `ANTHROPIC_BASE_URL` |
 | `it doesn't work with an API key helper` | Remove `apiKeyHelper`, `ANTHROPIC_AUTH_TOKEN`, any `Authorization` or `X-Api-Key` header in `ANTHROPIC_CUSTOM_HEADERS`; sign in or set `ANTHROPIC_API_KEY` |
 | `it only works with Opus 5.5, Sonnet 5.5 and later models` | Use a supported model (for example `--model opus`); Haiku 5.5 and Fable 5.2 also work |
+| `claude -p and Agent SDK apps get it only when CLAUDE_CODE_EXPERIMENTAL_CODE_MODE is in the env block of --settings` (2.1.358, not in the documentation) | Pass it there |
+| `for now it only works in the terminal, with claude -p, and in Agent SDK apps` (2.1.358, not in the documentation) | The session, or the one it was started from, carries an app's name in `CLAUDE_CODE_ENTRYPOINT`; start it from a terminal of its own ([test](/experiments/code-mode-reaches-workflow-agents.md)) |
 | `it doesn't work in background jobs` | Start in the foreground, without `--remote-control`; for a teammate split pane use in-process display mode |
 | `it needs settings that Claude Code downloads from Anthropic` | Unset the variable that turns off feature-flag fetching, such as `DISABLE_TELEMETRY` |
 | `OpenTelemetry is on` | Unset `CLAUDE_CODE_ENABLE_TELEMETRY` and `ENABLE_BETA_TRACING_DETAILED` |

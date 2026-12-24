@@ -401,7 +401,7 @@ def digest_md(d: dict) -> str:
          "## Steps",
          f"- model calls per agent: mean {(d.get('steps') or {}).get('turns_per_agent')}, median {(d.get('steps') or {}).get('turns_median')}; cached tokens re-read per agent {(d.get('steps') or {}).get('cache_read_per_agent_m')} M",
          f"- cache: {(d.get('cache') or {}).get('write_m')} M tokens written, of which {(d.get('cache') or {}).get('rebuild_tokens_m')} M in {(d.get('cache') or {}).get('rebuilds')} rebuilds after the cache had expired (share {(d.get('cache') or {}).get('rebuild_share_of_writes')}); written with the one-hour lifetime: share {(d.get('cache') or {}).get('one_hour_share_of_writes')}",
-         f"- script tool (Code Mode): on at launch: {(d.get('steps') or {}).get('code_mode')}; agents that ran scripts: {(d.get('steps') or {}).get('agents_using_scripts')} of {d.get('agents')}; script calls {(d.get('steps') or {}).get('script_calls')} of {(d.get('steps') or {}).get('tool_calls')} tool calls", "",
+         f"- script tool (Code Mode): on: {(d.get('steps') or {}).get('code_mode')}; agents that ran scripts: {(d.get('steps') or {}).get('agents_using_scripts')} of {d.get('agents')}; script calls {(d.get('steps') or {}).get('script_calls')} of {(d.get('steps') or {}).get('tool_calls')} tool calls", "",
          "## Helpers",
          (lambda x: f"- none started (refused: {x.get('refused', 0)})" if not x.get("count") else
           f"- {x.get('count')} helper session(s) under {x.get('owners')} solver(s), deepest level {x.get('max_depth')}, by level {json.dumps(x.get('by_depth'))}, by model {json.dumps(x.get('by_model'))}; "

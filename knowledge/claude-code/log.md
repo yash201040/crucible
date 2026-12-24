@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-25
+* **Correction**: [Code Mode](/experiments/code-mode-reaches-workflow-agents.md) is open to headless sessions by now, through `--settings` only, and is refused in a session that carries the name of an app Claude Code does not accept. The pages on its requirements, on turning it on and on its error messages say so.
+
 ## 2026-12-24
 * **Creation**: Added a digest of the release notes from 2.1.329 to 2.1.357 (310 rows, one reader). The documentation pages were not read again: concepts outside `releases/`, `experiments/` and `playbooks/` still describe 2.1.328.
 * **Creation**: Added five experiments on 2.1.358: [hooks that see every agent](/experiments/mods-see-every-agent-of-a-run.md), [a skill folder as a plugin](/experiments/a-skill-folder-is-a-plugin.md), [data files and waiting](/experiments/workflow-scripts-load-data-and-wait.md), [the order a resume depends on](/experiments/resume-depends-on-the-order-of-agents.md). The fifth came out of the first live run of crucible 6.0: [what `parallel()` hands back](/experiments/parallel-hands-back-copies.md).

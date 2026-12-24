@@ -89,6 +89,14 @@ class Handoff(Base):
         self.assertEqual(got["env"]["CRUCIBLE_HELPER_ID"], "h001")
         self.assertNotIn("--permission-mode", a)
 
+    def test_a_helper_has_code_mode_when_the_user_has_it_on(self):
+        name = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
+        for hid, value in (("h001", "1"), ("h002", "0"), ("h003", None)):
+            env = {k: v for k, v in self.env.items() if k != name}
+            self.call("run", "--run", str(self.run_dir), "--owner", "solver:s1:r1", "--task-file", self.task("FAKE:ok"), env={**env, name: value} if value else env)
+            a = json.loads((self.run_dir / "helpers" / hid / "fake-argv.json").read_text())["argv"]
+            self.assertEqual([json.loads(a[i + 1]) for i, x in enumerate(a) if x == "--settings"], [{"env": {name: "1"}}] if value == "1" else [])
+
     def test_a_started_helper_is_collected_later_and_unread_ones_are_counted(self):
         a, _ = self.start("FAKE:ok")
         b, _ = self.start("FAKE:ok")

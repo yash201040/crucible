@@ -48,7 +48,7 @@ One row per host feature that bears on running many agents. "Evidence" links to 
 
 | Feature | Why only recorded | What would change it |
 | --- | --- | --- |
-| [Code Mode](/model-and-responses/code-mode/code-mode-overview.md) | It reaches a run's agents in a terminal session, breaks nothing, and saved nothing on five small tasks. `bin/crucible-claude` turns it on since v6.0, because the owner wants it; the office holds inside its scripts. | [a real run](/experiments/code-mode-model-calls-on-small-tasks.md) with fewer model calls per agent than one without it |
+| [Code Mode](/model-and-responses/code-mode/code-mode-overview.md) | It reaches a run's agents where the session that starts the run has it, breaks nothing, and saved nothing on five small tasks. `bin/crucible-claude` turns it on since v6.0, because the owner wants it, also with `-p`; helpers have it when the user's settings turn it on. The office holds inside its scripts. | [a real run](/experiments/code-mode-model-calls-on-small-tasks.md) with fewer model calls per agent than one without it |
 | [Waiting out a usage limit](/agents-and-parallel-work/workflows/workflow-usage-limit-pause.md) | The host does it only in a terminal session; elsewhere the engine pauses, keeps everything, and `launch --resume` goes on. | nothing: both paths stay |
 
 # Left out, with reasons

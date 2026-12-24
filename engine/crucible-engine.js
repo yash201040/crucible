@@ -788,7 +788,7 @@ const ANSWER_RULES = `ANSWER RULES for user_answer and answer.md. The user wants
 - Not solved, or only partly: say so plainly in the first line; what is established and what is not; why it could not be solved (the obstacle, the dead ends and what they showed); what would most likely unblock it.
 - Express certainty in plain language tied to evidence ("checked by running X", "consistent with Y but not confirmed", "one review found a problem with Z, so treat it as unsettled"). Anything not firmly established is clearly caveated in words, never presented as settled.
 - Never mention the orchestration: no scopes, pairs, solvers, attackers, critics, debunkers, panels, rounds, layers, agents, statuses or their labels (verified, contested, flawed, unconverged, exhausted, blocked, superseded, debunked), ids or run directories. File paths only for deliverables the user will use (code, data, documents).
-- Length follows the problem: a trivial question gets a sentence or two.`
+- Length follows the problem. A trivial question gets a sentence or two; a large one no more than they can take in at one go, about 500 words besides a text they asked for, because it is handed over as it stands. What they may want to look up (a full table, the method, instructions in detail) goes into a document beside it, which the reply names by its path and which is checked like it.`
 const REFLECTION = S({
   findings: { type: 'array', items: S({
     id: str('short kebab-case id'),
@@ -1393,7 +1393,7 @@ const replyNote = (sc, rd) => (SOLE(sc) ? `
 THE REPLY TO THE USER. This unit is the whole task, so you also write what its user will read: ${rd}/artifacts/answer.md, complete in every round, so that it can be handed over as it stands. It is checked like everything else you hand in.
 ${ANSWER_RULES}` : '')
 const replyCheck = (sc, rd) => (SOLE(sc) ? `
-THE REPLY TO THE USER is part of the submission: ${rd}/artifacts/answer.md, handed over as it stands. Hold it against the evidence and against what they asked for (in their words: ${RUN}/problem.md), as you do the claim: a statement firmer than its evidence; a limit, an assumption or an open point it leaves out; something they asked for that it neither answers nor says is open; an instruction that does not work. What would mislead them matters, wording does not.` : '')
+THE REPLY TO THE USER is part of the submission: ${rd}/artifacts/answer.md, handed over as it stands, with any document it names. Hold it against the evidence and against what they asked for (in their words: ${RUN}/problem.md), as you do the claim: a statement firmer than its evidence; a limit, an assumption or an open point it leaves out; something they asked for that it neither answers nor says is open; an instruction that does not work. What would mislead them matters, wording does not.` : '')
 const OWN_RECORD = `A claim.md is its maker's own record, closed to everyone who checked the work. What was checked is the claim as printed here and the files in artifacts/ beside it: use claim.md to find your way, and never pass on as settled what stands only there.`
 // The other way round, for whoever corrects a result (seen live: about half of them opened the reports, verdict and all).
 const TESTED = `The reports of those who tested it (critique.md, debunk/lens-*.md, referee/ruling.md) are closed to you: what they found stands here, each point with its check, and the scripts they ran are open.`
@@ -2785,7 +2785,7 @@ ROLE: ANSWER CHECKER. The reply below is about to go to the user. One agent wrot
 ${askText(0)}
 Success definition (the planner's reading): ${LAYERS[0].plan.success_definition}${items.length ? `\nItems of the success definition: ${items.map(it => `${it.id} (${it.owner}): ${cut(it.item, 160)}${real(it.quote) ? ` ["${cut(it.quote, 160)}"]` : ''}`).join(' | ')}` : ''}
 
-THE REPLY:
+THE REPLY (a document it names that lies beside it in ${RUN}/ was written with it and is part of it):
 <<<
 ${synthesis.user_answer}
 >>>
@@ -2808,7 +2808,7 @@ Report only what you can point to: the passage, the file and what it says, and t
     const before = String(synthesis.user_answer)
     const fix = await call(`${COMMON}
 
-ROLE: SYNTHESIZER (correction). A check of the reply below against the record found the points listed. Judge each on the record: open the file it names. Work in the points that hold; reject the ones that do not and say what the record shows instead. Change nothing else, and return the whole reply.
+ROLE: SYNTHESIZER (correction). A check of the reply below against the record found the points listed. Judge each on the record: open the file it names. Work in the points that hold; reject the ones that do not and say what the record shows instead. A point about a document the reply names is worked in there. Change nothing else, and return the whole reply.
 THE REPLY:
 <<<
 ${before}

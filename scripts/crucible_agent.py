@@ -353,7 +353,9 @@ def run_claude(model, effort, prompt, schema, cwd: Path, timeout, lean=False, to
         cmd += ["--safe-mode"]
     if not tools:
         cmd += ["--tools", ""]
-    # Code Mode works only in an interactive terminal session; asked for here it only prints a warning
+    elif not lean and os.environ.get("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE") == "1":
+        # Code Mode for the user who has it on: a headless session takes it only from --settings (Claude Code 2.1.358)
+        cmd += ["--settings", '{"env":{"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"1"}}']
     env = {k: v for k, v in os.environ.items() if k not in ("OPENROUTER_API_KEY", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE")}
     try:
         r = subprocess.run(cmd, input=prompt, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=timeout)

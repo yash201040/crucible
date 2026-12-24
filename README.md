@@ -136,7 +136,7 @@ Link `bin/crucible-claude` into a folder on your path, or put both into the `env
 
 **From a script** (`claude -p "/crucible --go …"`): such a session ends ten minutes after its last turn and stops a run that is still at work. `crucible-claude -p` waits for it (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`). A run that was stopped goes on where it was, in any session: `/crucible --continue <folder>`.
 
-**Code Mode**, in which an agent writes one script for many tool calls, exists only in an interactive `claude` in a terminal. `crucible-claude` turns it on, and the agents of every run started there have it. An app, an SDK and `claude -p` do not. crucible does not depend on it: on five small tasks it changed nothing (15 model calls without, 17 with). The office holds inside such scripts as well, and every run records whether it was on.
+**Code Mode**, in which an agent writes one script for many tool calls, reaches the agents of a run when the session that starts the run has it. `crucible-claude` turns it on, in a terminal and with `-p` (where Claude Code 2.1.358 takes it only from `--settings`, so the launcher passes it there). Helper sessions have it whenever your own settings turn it on. An app would have to pass it itself, and Claude Code refuses it to apps it does not know, such as T3 Code 0.1.17: there, start the run from a terminal if you want it. crucible does not depend on it: on five small tasks it changed nothing (15 model calls without, 17 with). The office holds inside such scripts as well, and every run records whether it was on.
 
 ## Helpers
 

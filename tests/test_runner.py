@@ -287,10 +287,6 @@ class Codex(unittest.TestCase):
         _, calls = self.call(cfg={"code_mode": False})
         self.assertNotIn("features.code_mode=true", calls[0])
 
-    def test_headless_claude_is_never_asked_for_code_mode(self):
-        import inspect
-        self.assertIn('"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE")}', inspect.getsource(ca.run_claude))
-
     def test_plain_text_reply(self):
         out, _ = self.call(schema=None)
         self.assertEqual(out["result"], "plain words")
@@ -307,6 +303,62 @@ class Install(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         text = (TMP / "skills" / "crucible" / "SKILL.md").read_text()
         self.assertTrue(text.startswith("---\nname: crucible\n")); self.assertNotIn("{{CRUCIBLE_DIR}}", text); self.assertIn(str(ROOT.resolve()), text)
+
+
+class HeadlessClaude(unittest.TestCase):
+    """The sessions crucible itself starts with `claude -p`: they have Code Mode exactly when the user has it on, asked for
+    in the one way such a session takes it (--settings), and carry nothing of the session they were started from."""
+    ON = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="headless-", dir=TMP)); (self.dir / "bin").mkdir(); self.seen = self.dir / "seen.json"
+        exe = self.dir / "bin" / "claude"
+        exe.write_text(f"""#!{sys.executable}
+import json, os, sys
+names = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS")
+open({str(self.seen)!r}, "w").write(json.dumps({{"argv": sys.argv[1:], "env": [n for n in names if n in os.environ]}}))
+print(json.dumps({{"type": "result", "result": "ok", "num_turns": 1}}))
+""")
+        exe.chmod(0o755)
+        self.keep = dict(os.environ)
+        os.environ.update({"PATH": f"{self.dir / 'bin'}:{os.environ['PATH']}", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "some-app", "CLAUDE_AGENT_SDK_VERSION": "0", "CLAUDE_CODE_CHILD_SESSION": "1"})
+        for n in (self.ON, "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"): os.environ.pop(n, None)
+
+    def tearDown(self):
+        os.environ.clear(); os.environ.update(self.keep)
+
+    def got(self):
+        d = json.loads(self.seen.read_text()); self.seen.unlink()
+        asked = [json.loads(d["argv"][i + 1]) for i, a in enumerate(d["argv"]) if a == "--settings"]
+        return d["argv"], d["env"], asked == [{"env": {self.ON: "1"}}]
+
+    def test_an_agent_of_the_runner_has_code_mode_when_the_user_has_it_on(self):
+        ask = lambda **k: self.assertTrue(ca.run_claude("sonnet", "high", "p", None, self.dir, 60, **k)["ok"])
+        ask(); argv, env, on = self.got()
+        self.assertFalse(on); self.assertNotIn("--settings", argv); self.assertNotIn("CLAUDE_CODE_ENTRYPOINT", env)
+        os.environ[self.ON] = "1"
+        ask(); self.assertTrue(self.got()[2])
+        ask(lean=True); self.assertNotIn("--settings", self.got()[0])       # a probe is compared with earlier ones
+        ask(tools=False); self.assertNotIn("--settings", self.got()[0])     # nothing to call from a script
+        os.environ[self.ON] = "0"
+        ask(); self.assertNotIn("--settings", self.got()[0])
+
+    def start(self, *args, **env):
+        r = subprocess.run([str(ROOT / "bin" / "crucible-claude"), *args], env={**os.environ, **env}, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return self.got()
+
+    def test_the_launcher_asks_for_code_mode_where_the_variable_alone_is_not_enough(self):
+        argv, env, on = self.start("-p", "/crucible --go a question")
+        self.assertTrue(on); self.assertEqual(argv[-2:], ["-p", "/crucible --go a question"])
+        self.assertEqual(env, ["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"])      # and nothing of the session it was started from
+        self.assertEqual(self.start("--resume")[0], ["--resume"])            # a terminal session takes the variable
+        self.assertNotIn("--settings", self.start("--print", "x", **{self.ON: "0"})[0])
+
+    def test_settings_of_your_own_are_left_alone(self):
+        mine = json.dumps({"model": "opus"})
+        self.assertEqual(self.start("-p", "--settings", mine, "x")[0], ["-p", "--settings", mine, "x"])
+        self.assertEqual(self.start("-p", f"--settings={mine}", "x")[0], ["-p", f"--settings={mine}", "x"])
 
 
 if __name__ == "__main__":

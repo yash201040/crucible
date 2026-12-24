@@ -9,18 +9,28 @@
 #   CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL        how long an agent's cached context lives. The default for agents is
 #       five minutes; after a build or test run that takes longer an agent pays for its whole context again. On the
 #       first large run that was 57% of everything written to the cache. Here 1h.
-#   CLAUDE_CODE_EXPERIMENTAL_CODE_MODE           agents write one script for many tool calls. Only a terminal session has
-#       it, and the agents of its runs get it too. In small tests it changed neither cost nor results; the office holds
-#       inside it. Here 1; start with CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 to leave it off. A session started with it can
-#       only be resumed with it, so resume with crucible-claude as well.
+#   CLAUDE_CODE_EXPERIMENTAL_CODE_MODE           agents write one script for many tool calls. The agents of every run
+#       started in such a session have it too. In small tests it changed neither cost nor results; the office holds
+#       inside it. Here 1; start with CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 to leave it off. Resume such a session with
+#       crucible-claude as well: without it, it goes on with the ordinary tools. A `-p` session takes it only from
+#       --settings, so it is passed there too, unless you pass --settings yourself.
 #   CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS         only for `-p`: such a session ends ten minutes after its last turn and
 #       stops a run that is still working. Here 0: it waits until the run is done.
 #
 # A value you have already set wins over these, and one in the `env` block of ~/.claude/settings.json wins over both.
-# Everything you add is passed to claude (for example: crucible-claude --resume).
+# Everything you add is passed to claude (for example: crucible-claude --resume). Started from inside another Claude
+# session, it is a session of its own: the marks of that one (which can turn Code Mode off) are not handed on.
 : "${CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS:=64}"
 : "${CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL:=1h}"
 : "${CLAUDE_CODE_EXPERIMENTAL_CODE_MODE:=1}"
 : "${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS:=0}"
 export CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL CLAUDE_CODE_EXPERIMENTAL_CODE_MODE CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS
+unset CLAUDECODE CLAUDE_CODE_ENTRYPOINT CLAUDE_AGENT_SDK_VERSION CLAUDE_CODE_CHILD_SESSION
+print= own=
+for a in "$@"; do
+  case "$a" in -p|--print) print=1 ;; --settings|--settings=*) own=1 ;; esac
+done
+if [ -n "$print" ] && [ -z "$own" ] && [ "$CLAUDE_CODE_EXPERIMENTAL_CODE_MODE" = 1 ]; then
+  set -- --settings '{"env":{"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"1"}}' "$@"
+fi
 exec claude "$@"

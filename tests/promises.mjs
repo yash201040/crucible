@@ -77,6 +77,19 @@ export async function promises(engine, check) {
     const [easy, hard] = [await go(of('easy')), await go(of('hard'))].map(x => x.res.meter.expected / x.calls.length)
     check('price: while a run goes on its agents are counted at the price of their part', hard > 3 * easy, JSON.stringify([easy, hard])) }
 
+  // ── much to think is not much to read (live on 2026-12-24: shown at 4% and four to twelve hours, took 0.33% and 20 minutes) ──
+  { const of = (...marks) => planOf(marks.map((light, i) => unit('abc'[i], { difficulty: 'hard', ...(light === undefined ? {} : { light }) }))), many = { host: { max_live: 64 } }
+    const [full, few, mixed] = [await priced(of(false, false, false), 'standard', many), await priced(of(true, true, true), 'standard', many), await priced(of(true, true, undefined), 'standard', many)].map(x => x.cost)
+    check('price: tricky parts with little to go through are shown cheap and quick', few.estimate.weeklyPct < full.estimate.weeklyPct / 4 && few.minutes[1] < full.minutes[1] / 4 && few.estimate.agents === full.estimate.agents, JSON.stringify([full, few]))
+    check('price: one part with a lot to go through is priced as such, whatever the others are', mixed.estimate.weeklyPct > 2 * few.estimate.weeklyPct && mixed.estimate.weeklyPct < full.estimate.weeklyPct / 2 && mixed.minutes[1] > 3 * few.minutes[1], JSON.stringify([mixed, few]))
+    check('price: the mark moves what is shown and nothing else: the ceiling stays', JSON.stringify([few.ceiling, mixed.ceiling]) === JSON.stringify([full.ceiling, full.ceiling]), JSON.stringify([full.ceiling, few.ceiling, mixed.ceiling]))
+    const teams = [], team = light => planOf([unit('t', { team: true, difficulty: 'hard', why: 'w', expected_parts: 4, ...(light ? { light } : {}) }), unit('u', { difficulty: 'hard', ...(light ? { light } : {}) })])
+    for (const light of [false, true]) teams.push((await priced(team(light), 'standard', many)).cost)
+    check('price: the parts a team will be given count as light when the team does', teams[1].estimate.weeklyPct < teams[0].estimate.weeklyPct / 3 && teams[1].minutes[1] < teams[0].minutes[1] / 4, JSON.stringify(teams))
+    const dear = await go(of(true, true, true), [], 'standard', { office: (l, n) => ({ spent: n * 0.25, n, week: 30 }) }), plain = await go(of(false, false, false))
+    check('price: a mark that was wrong ends no run early', !dear.res.budget.wrapped && ['a', 'b', 'c'].every(i => dear.calls.includes(`debunk:${i}:1`)) && dear.calls.includes('synthesizer'), JSON.stringify([dear.res.budget, dear.calls.length]))
+    check('price: the mark changes no agent and no model', JSON.stringify(dear.models) === JSON.stringify(plain.models), JSON.stringify([dear.models, plain.models])) }
+
   // ── how long ──
   { const side = planOf(['a', 'b', 'c', 'd'].map(i => unit(i, { difficulty: 'moderate' }))), chain = planOf(['a', 'b', 'c', 'd'].map((i, n, all) => unit(i, { difficulty: 'moderate', depends_on: n ? [all[n - 1]] : [] })))
     const many = { host: { max_live: 64 } }, s = (await priced(side, 'standard', many)).cost.minutes, c = (await priced(chain, 'standard', many)).cost.minutes, few = (await priced(side, 'standard', { host: { max_live: 1 } })).cost.minutes

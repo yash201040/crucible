@@ -220,19 +220,32 @@ const fan2 = (T, sc) => Math.max(0, isCrit(sc) ? T.fan - 1 : Math.min(T.fan - 1,
 // material flaws costs a repair and its check: 12 of 14 reviewed scopes on the first v5.0 run.
 const tally = () => ({ n: 0, pct: 0, min: 0 })
 const plus = (t, u, f = 1) => { t.n += u.n * f; t.pct += u.pct * f; t.min += (u.min || 0) * f; return t }
-const pctOf = (role, tn) => byTier(PCT, role, tn, 0.1) * wOf(eff(role, tn)) * CALIB.factor
-const more = (t, role, k, tn) => (k > 0 ? plus(t, { n: 1, pct: pctOf(role, tn), min: minOf(role, tn) }, k) : t)
+// How hard a part is and how much there is to go through are two things. The tables above and below come from agents with a
+// lot to go through. With a few pages an agent draws and takes about the same however tricky its part is: [percent of a week,
+// minutes] by role, the averages of 257 agents of the small live runs of 24 Dec 2026. The planner says which parts are light.
+// Before it could, a question on ten short papers was shown at 4% and four to twelve hours, and took 0.33% and 20 minutes.
+// Only what is shown follows the mark. The ceiling is made at the full price, so a mark that was wrong cuts no run off.
+const LIGHT = { solver: [0.046, 2.5], contract: [0.038, 2.5], critic: [0.038, 2.2], debunker: [0.025, 1.4], repair: [0.04, 2], repair_check: [0.02, 1], referee: [0.014, 0.6], seat: [0.02, 1.1], join: [0.045, 3], verify: [0.013, 0.7],
+  sort: [0.007, 0.2], lead: [0.015, 0.9], planner: [0.01, 0.7], rethink: [0.018, 0.8], gaps: [0.018, 0.6], synth: [0.027, 1.5], answer_check: [0.025, 1.2], answer_fix: [0.021, 1.1], appeal: [0.02, 1], strategist: [0.011, 0.2], reflector: [0.066, 2] }
+LIGHT.critic2 = LIGHT.critic; LIGHT.look = LIGHT.verify
+let MARKS = true, ALL_LIGHT = false   // ALL_LIGHT: every part is, and then so are the agents that serve the whole
+const isLight = sc => MARKS && !!sc && (sc.light === true || (isTeam(sc) && kidsOf(sc.id).length > 0 && kidsOf(sc.id).every(isLight)))
+const rated = (table, i, role, tn, other, light) => { const v = byTier(table, role, tn, other); return light && LIGHT[role] ? Math.min(v, LIGHT[role][i]) : v }
+const pctOf = (role, tn, light = MARKS && ALL_LIGHT) => rated(PCT, 0, role, tn, 0.1, light) * wOf(eff(role, tn)) * CALIB.factor
+const more = (t, role, k, tn, light) => (k > 0 ? plus(t, { n: 1, pct: pctOf(role, tn, light), min: minOf(role, tn, light) }, k) : t)
 // Minutes an agent works, by role and by how hard its part is (trivial, easy, moderate, hard, frontier): the averages of 440
 // agents of earlier runs. The frontier column and the roles new in v6 are guesses. Only for the "takes about ..." at approval.
 const MIN = { solver: [1, 8, 26, 65, 90], contract: [5, 10, 22, 34, 45], critic: [2, 8, 13, 22, 30], debunker: [2, 5, 9, 9, 12], repair: [2, 10, 24, 50, 70], repair_check: [1, 3, 12, 12, 15], referee: [1, 2, 2, 6, 8],
   seat: [1, 6, 15, 30, 40], join: [1, 5, 10, 18, 25], verify: [1, 4, 8, 12, 15], sort: 3, lead: 4, planner: 4, rethink: 4, gaps: 3, synth: 8, answer_check: 5, fetcher: 8, reflector: 7 }
 MIN.critic2 = MIN.critic; MIN.look = MIN.verify
-const minOf = (role, tn) => byTier(MIN, role, tn, 5)
+const minOf = (role, tn, light = MARKS && ALL_LIGHT) => rated(MIN, 1, role, tn, 5, light)
+// a part of a team whose lead has not planned it yet
+const unplanned = sc => ({ id: `${sc.id}.?`, parent: sc.id, difficulty: 'moderate', light: sc.light })
 // the time a unit takes when nothing has to queue: its steps one after the other, a team's parts by their longest chain;
 // again = 0 when everything is accepted at the first try, 1 with the rounds and repairs such a part usually needs
 function timeOf(sc, again) {
-  const T = tierOf(sc), tn = tierName(sc), m = r => minOf(r, tn), once = m('solver') + m('critic'), kids = isTeam(sc) ? kidsOf(sc.id) : []
-  const first = isTeam(sc) ? (kids.length ? chainOf(kids, again) : MIN.lead + 1.5 * timeOf({ id: `${sc.id}.?`, parent: sc.id, difficulty: 'moderate' }, again)) + m('join') + m('critic')
+  const T = tierOf(sc), tn = tierName(sc), m = r => minOf(r, tn, isLight(sc)), once = m('solver') + m('critic'), kids = isTeam(sc) ? kidsOf(sc.id) : []
+  const first = isTeam(sc) ? (kids.length ? chainOf(kids, again) : m('lead') + 1.5 * timeOf(unplanned(sc), again)) + m('join') + m('critic')
     : seatsOf(sc).length ? m('seat') + (shapeOf(sc) === 'find' ? m('sort') + m('verify') : 0) + m('join') + m('critic') : once
   return (T.contract && !sc.contract_path ? m('contract') : 0) + first + (T.panel ? m('debunker') : 0)
     + again * (Math.max(0, T.exp - 1) * once + (T.panel ? 0.75 * (m('repair') + m('repair_check')) : 0) + (T.fan ? P_OPEN[tn] * (m('referee') + 1.5 * T.branchDepth * once) : 0))
@@ -244,21 +257,21 @@ const chainOf = (xs, again) => {
   return Math.max(0, ...ys.map(at))
 }
 function expect(sc) {
-  const T = tierOf(sc), tn = tierName(sc), t = tally()
-  if (T.contract && !sc.contract_path) more(t, 'contract', 1, tn)
-  more(t, isTeam(sc) || seatsOf(sc).length ? 'join' : 'solver', T.exp, tn); more(t, 'critic', T.exp + (routeOf('critic2', tn) ? 1 : 0), tn)
-  if (T.panel) { more(t, 'debunker', T.panel, tn); more(t, 'repair', 0.75, tn); more(t, 'repair_check', 0.75, tn) }
-  if (T.fan) { const x = P_OPEN[tn] * T.branchDepth * (1 + 0.5 * fan2(T, sc) * 0.75); more(t, 'referee', P_OPEN[tn], tn); more(t, 'solver', x, tn); more(t, 'critic', x, tn) }
+  const T = tierOf(sc), tn = tierName(sc), t = tally(), add = (role, k) => more(t, role, k, tn, isLight(sc))
+  if (T.contract && !sc.contract_path) add('contract', 1)
+  add(isTeam(sc) || seatsOf(sc).length ? 'join' : 'solver', T.exp); add('critic', T.exp + (routeOf('critic2', tn) ? 1 : 0))
+  if (T.panel) { add('debunker', T.panel); add('repair', 0.75); add('repair_check', 0.75) }
+  if (T.fan) { const x = P_OPEN[tn] * T.branchDepth * (1 + 0.5 * fan2(T, sc) * 0.75); add('referee', P_OPEN[tn]); add('solver', x); add('critic', x) }
   return plus(t, within(sc, expect))
 }
 // what works inside a unit besides its own maker and checkers: the parts of a team (planned, or as many as its lead is
 // expected to plan), or the seats of a part that looks for things, collects evidence or estimates
 function within(sc, f) {
-  const t = tally(), tn = tierName(sc), kids = isTeam(sc) ? kidsOf(sc.id) : []
+  const t = tally(), tn = tierName(sc), kids = isTeam(sc) ? kidsOf(sc.id) : [], add = (role, k) => more(t, role, k, tn, isLight(sc))
   if (kids.length) kids.forEach(x => plus(t, f(x)))
-  else if (isTeam(sc)) { more(t, 'lead', 1, tn); plus(t, f({ id: `${sc.id}.?`, parent: sc.id, difficulty: 'moderate' }), sc.expected_parts || 3) }
+  else if (isTeam(sc)) { add('lead', 1); plus(t, f(unplanned(sc)), sc.expected_parts || 3) }
   const n = seatsOf(sc).length
-  if (n) { more(t, 'seat', n, tn); if (shapeOf(sc) === 'find') { more(t, 'sort', 0.5, tn); more(t, 'verify', 2 * n, tn); more(t, 'look', 0.5, tn); if (D.sweeps > 1) { more(t, 'seat', 0.7, tn); more(t, 'verify', 0.7, tn) } } }
+  if (n) { add('seat', n); if (shapeOf(sc) === 'find') { add('sort', 0.5); add('verify', 2 * n); add('look', 0.5); if (D.sweeps > 1) { add('seat', 0.7); add('verify', 0.7) } } }
   return t
 }
 const scopeCost = sc => expect(sc).n
@@ -361,7 +374,7 @@ const baseCall = async (prompt, o) => {
   if (mute) prompt = prompt.replace(ASK_AT, MUTE_AT)
   SPAWNED++; if (HELD > 0) HELD--
   const id = `${rest.label}|${ckOf([prompt, rest.model || '', rest.effort || ''])}`
-  const exp = byTier(PCT, role, tn, 0.1) * (rest.model && RT.weight[rest.model] !== undefined ? RT.weight[rest.model] : 1) * CALIB.factor
+  const exp = rated(PCT, 0, role, tn, 0.1, seat0 && UNITS.has(seat0.unit) ? isLight(UNITS.get(seat0.unit)) : ALL_LIGHT) * (rest.model && RT.weight[rest.model] !== undefined ? RT.weight[rest.model] : 1) * CALIB.factor
   let r = null, why = ''
   if (REPLAY.has(id)) { METER.replayed++; if (METER.own) { CEIL--; METER.share -= exp } r = JSON.parse(JSON.stringify(REPLAY.get(id))); if (r && r._office) { const { _office, ...own } = r; r = own } }
   else {
@@ -561,6 +574,7 @@ const SCOPE = S({
   writes: strs('the files and folders OUTSIDE the run directory that this scope may create, change or delete, as absolute paths (a folder covers everything under it; keep each as narrow as the work allows). Empty when the scope only reads and keeps what it produces inside the run directory (research, analysis, a proof of concept, a check). Two scopes that register the same path never run at the same time'),
   critical: { type: 'boolean', description: 'true when the result is unusable without this scope: the thin end-to-end chain, its proof, and what the user named as the main point or the main risk. False for hardening, extra breadth, alternatives and optional extras. Critical scopes are funded first and get every retry; if more than about half are critical, you have not chosen' },
   difficulty: { type: 'string', enum: ['trivial', 'easy', 'moderate', 'hard', 'frontier'], description: 'trivial: one lookup or computation settles it; easy: a few steps, one obvious method; moderate: real investigation, several methods; hard: open-ended, several avenues may fail; frontier: no known solution, long search. Sets this scope\'s model, effort and review panel.' },
+  light: { type: 'boolean', description: 'true when its agents have little to go through, however tricky it is: a few pages, files or sources, no long build, search or data. Only the price and the time the user is shown at approval follow it' },
   supersedes: strs('restructuring only: ids of earlier scopes this one replaces (merged or re-split); their results become its inputs'),
   resume_from_round: { type: 'integer', description: 'continuation only: the last round this scope completed in the interrupted run; it continues from the next round' },
   contract_path: str('continuation only: the existing contract.md of this scope; it is reused, not rewritten'),
@@ -818,7 +832,7 @@ const decomposeRules = (unit, layered) => `How to design it (a scope is one unit
 1. Understand the problem well enough to split it (read the files it names, skim key sources). Do not solve it. Scale this to the problem: a trivial question needs no investigation.
 2. Split by what context each worker needs, not by job role (never "planner / implementer / tester" scopes). Good axes: sub-question, component, competing hypothesis or line of attack, data source. Scopes must be mutually exclusive and together cover the success definition. Each must be narrow enough to go deep and have a success criterion a skeptic can check.
 3. Start from one scope: one agent with one checker. On work that one agent can do alone, a team does worse and costs more (measured on single bug fixes: 83% solved by one agent, 59% with sub-agents, at up to three times the tokens), and work whose every step needs the step before it gains nothing from more hands. Split only where the whole is more than one working session can hold, or where parts are independent and each has a claim of its own, and say which in why_split. Count: every scope costs a solver/attacker pair plus a review (about 3-4 agents for an easy scope, 6-7 for a moderate one, 9+ for a hard one, and several more when it does not converge), so a scope must earn its pair: it has its own claim that can be wrong in a way a separate checker can find, and that no sibling scope would catch. For questions and research prefer fewer, larger scopes (for a build, see rule 12). Merge scopes that read the same evidence or answer parts of the same question. Lookups and context gathering that several scopes need go under shared_data (fetched once); summarising or combining other scopes' results is the synthesizer's job (integration_notes), never a scope. A trivial or narrow question (arithmetic, a lookup, one fact, one small fix) is ONE scope: do not split or pad it. A broad question typically needs 3-8 scopes; go beyond that only for parts that are truly independent and each matter to the answer. Inherently sequential work belongs in one scope (or in staged scopes), not split in parallel.
-4. Rate each scope's difficulty separately and honestly (trivial / easy / moderate / hard / frontier). A broad problem usually mixes trivial and hard parts. Each scope's model, effort and review panel follow its rating (easy and moderate work runs on a faster model, hard and frontier work on the strongest): under-rating hard work gives it a weaker model and review, over-rating easy work burns the strongest model for nothing. An open-ended problem is not automatically hard: prefer splitting it into more, narrower scopes that are moderate or easy (many medium-effort agents beat a few high-effort ones). Use hard only for a scope that stays deep after splitting, and frontier only for one with no known solution path.
+4. Rate each scope's difficulty separately and honestly (trivial / easy / moderate / hard / frontier). A broad problem usually mixes trivial and hard parts. Each scope's model, effort and review panel follow its rating (easy and moderate work runs on a faster model, hard and frontier work on the strongest): under-rating hard work gives it a weaker model and review, over-rating easy work burns the strongest model for nothing. An open-ended problem is not automatically hard: prefer splitting it into more, narrower scopes that are moderate or easy (many medium-effort agents beat a few high-effort ones). Use hard only for a scope that stays deep after splitting, and frontier only for one with no known solution path. How much there is to go through is another matter: mark a scope light when that is little (a few pages, files or sources; no long build, search or data), however tricky it is.
 5. Pin each scope's statement: the exact intended reading. Ambiguity resolved toward what the user needs, never toward the easiest reading.
 6. For each scope give verification_oracles (prefer executable), domain_checks (what goes wrong in this kind of work and how it is caught${A.domainChecklist ? `; ${A.domainChecklist} has a section per field: name the section that applies instead of copying it` : ''}), 2-4 distinct debunk_lenses, and a distinct loose starting_angle so parallel pairs explore different directions. Keep these short for trivial and easy scopes.
 7. Strategy: race (any one sound solution suffices; scopes are alternative approaches ordered by priority), exhaustive (all parts needed), staged (later scopes need earlier results; use depends_on, no cycles).
@@ -2556,6 +2570,7 @@ if (given) {
   plan.fixes = notes; plan.lint = planLint(plan, A.problem)
 }
 enroll(plan); markCritical(plan)
+ALL_LIGHT = topOf(plan).every(isLight) && !laterOf(plan).length
 // What earlier launches of this run finished, per unit: only the rest is still to be paid for.
 const doneOf = new Map(), reviewedOf = new Set()
 for (const key of REPLAY.keys()) { const at0 = key.slice(0, key.lastIndexOf('|')).split(':'); for (const id of at0) if (UNITS.has(id)) doneOf.set(id, (doneOf.get(id) || 0) + 1); if (at0[0] === 'debunk') reviewedOf.add(at0[1]) }
@@ -2563,6 +2578,7 @@ const openShare = x => { if (!REPLAY.size) return 1; if (reviewedOf.has(x.id)) r
 const LATER = laterOf(plan), FIRST = planCost(plan, openShare, false), WHOLE = planCost(plan)   // FIRST: the stage planned here
 const REST = planCost(plan, openShare), ESTIMATE = Math.ceil(REST.n), multi = plan.horizon === 'multi_layer' && MAX_LAYERS > 1
 METER.mean = REST.pct / Math.max(1, REST.n)   // an average agent of this plan, in percent of a week
+MARKS = false; const FULL = planCost(plan); MARKS = true   // the whole plan at the full price, for the ceiling
 // the ceiling: the plan's estimate with headroom (more when it names no size for its later stages), unless the user set one.
 // The headroom is room for scopes that do not converge: never less than the referee and every attempt of the
 // costliest scope (trivial runs keep their small ceiling, tests/run.mjs). It is made for the whole plan, whatever is finished.
@@ -2574,13 +2590,13 @@ const UNIT = CALIB.perAgent * CALIB.factor, HELPS = !!HELP && (+A.helpers.allow 
 const TYPED = +A.maxPct > 0 && !+A.maxAgents ? +A.maxPct : 0, FOR_HELP = !TYPED || !HELPS ? 0 : Math.min(TYPED / 3, +A.helpers.allow > 0 ? +A.helpers.allow * UNIT : TYPED * HELP.share / (1 + HELP.share))
 CEIL = Math.round(+A.maxAgents) || (TYPED ? METER.live + Math.max(3, Math.floor((TYPED - FOR_HELP - METER.exp) / METER.mean)) : withRoom(Math.ceil(WHOLE.n)))
 METER.own = !TYPED && !+A.maxAgents
-const pctAt = n => METER.exp + Math.max(0, n - METER.live) * WHOLE.pct / Math.max(1, WHOLE.n)
+const pctAt = n => METER.exp + Math.max(0, n - METER.live) * FULL.pct / Math.max(1, FULL.n)
 // a ceiling typed as a number of agents is a promise about agents; any other is a promise about the share of the week
 METER.share = +A.maxAgents ? null : TYPED ? TYPED - FOR_HELP : pctAt(CEIL)
 // how long it takes: the longest chain of steps, or all the work shared among as many agents as this session runs at once;
 // from "everything holds at the first try" to somewhat more than such parts usually need
 const SLOTS = Math.max(1, +(A.host && A.host.max_live) || 6), LEFT = Math.max(0.2, Math.min(1, FIRST.n / Math.max(1, planCost(plan, () => 1, false).n)))
-const takes = again => CALIB.pace * Math.max(REST.min / SLOTS * (again ? 1.2 : 0.6), chainOf(topOf(plan), again) * LEFT + LATER.reduce((n, x) => n + MIN.planner + timeOf(x, again) + MIN.synth, 0) + (plan.complexity_tier === 'S' ? 0 : MIN.gaps * (again ? D.gapIters : 1) + MIN.synth + MIN.answer_check))
+const takes = again => CALIB.pace * Math.max(REST.min / SLOTS * (again ? 1.2 : 0.6), chainOf(topOf(plan), again) * LEFT + LATER.reduce((n, x) => n + minOf('planner') + timeOf(x, again) + minOf('synth'), 0) + (plan.complexity_tier === 'S' ? 0 : minOf('gaps') * (again ? D.gapIters : 1) + minOf('synth') + minOf('answer_check')))
 const COST = { estimate: costOf(METER.live + ESTIMATE, METER.exp + REST.pct), ...(LATER.length ? { first: costOf(METER.live + Math.ceil(FIRST.n), METER.exp + FIRST.pct) } : {}), minutes: [Math.round(takes(0)), Math.round(takes(1) * 1.2)], ceiling: costOf(CEIL, METER.share || pctAt(CEIL)), calibration: CALIB, routing: RT.profile, finished: REPLAY.size,
   critical: CRIT_ON ? topOf(plan).filter(isCrit).map(x => x.id) : null, criticalAgents: CRIT_ON ? Math.ceil(topOf(plan).filter(isCrit).reduce((n, x) => n + scopeCost(x), 0)) : null }
 // helpers: a share of the ceiling, in average agents on the strongest routine model; shown as part of the ceiling, enforced by the launcher

@@ -44,9 +44,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-DATA_MAX = 450_000        # bytes; the host refuses a script file over 512 KB
+DATA_MAX, LAUNCH_MAX = 450_000, 500_000        # bytes; the host refuses a script file over 512 KB
+FRESH = 60                # minutes: a reading of the week older than this says too little about what is left
 METER = Path(os.environ.get("CRUCIBLE_METER", Path.home() / ".crucible" / "meter.json"))
-KEPT = ("depth", "mode", "profile", "maxAgents", "maxPct", "allowance", "noReflect", "noHelpers", "helperDepth", "codeMode", "prior", "flags", "dataBudget", "set", "session")
 
 
 def lay(rd: Path) -> Path:
@@ -62,7 +62,7 @@ def _read(p: Path, default=None):
 
 def _write(p: Path, obj):
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".tmp")
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")      # two commands may write at the same moment
     tmp.write_text(json.dumps(obj, indent=1, ensure_ascii=False))
     os.replace(tmp, p)
 
@@ -109,7 +109,7 @@ def new(name: str, session=None, cwd=None) -> int:
                     f.write_text(have + ("" if not have or have.endswith("\n") else "\n") + ".crucible/\n")
         except Exception:
             pass
-    _write(lay(rd) / "options.json", {"created": _now(), "cwd": str(here), **({"session": session} if session else {})})
+    _write(lay(rd) / "options.json", {"created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "cwd": str(here), **({"session": session} if session else {})})
     print(json.dumps({"runDir": str(rd), "request": str(rd / "request.md"), "context": str(rd / "context.md"), "earlier_runs": earlier(here)}, indent=1, ensure_ascii=False))
     return 0
 
@@ -121,10 +121,11 @@ def _now() -> str:
 def earlier(cwd: Path, most=12) -> list:
     """Runs made under this directory, newest first: a plan may build on what they settled (--prior <atlas>)."""
     import crucible_run as cr
-    out = []
+    out, home = [], os.environ.get("CRUCIBLE_HOME")
+    places = [cwd] + ([Path(home).expanduser().resolve()] if home else [])
     for r in reversed(cr._registry_rows()):
         a = Path(r.get("runDir", "")) / "atlas.md"
-        if a.exists() and (str(r["runDir"]).startswith(str(cwd)) or (os.environ.get("CRUCIBLE_HOME") or "\0") in r["runDir"]):
+        if a.exists() and any(a.is_relative_to(p) for p in places):
             out.append({"atlas": str(a), "date": str(r.get("savedAt"))[:10], "problem": str(r.get("problem", ""))[:160]})
     return out[:most]
 
@@ -150,28 +151,52 @@ def _first_prompt(d: Path, agent: str) -> str:
     return p.read_text(errors="replace") if p.exists() else ""
 
 
+# the two lines the engine puts at the end of every prompt (engine: cardOf; the office reads them in the same way). A record
+# that is merely quoted, without the line above it, is nobody's seat.
+SEAT = re.compile(r"\(The orchestrator's record of this seat\.[^\n]*\)\s*\n\s*CRUCIBLE-SEAT (?=\{)")
+
+
 def card(prompt: str) -> dict:
     """The seat record every agent of a run carries as the last line of its prompt."""
-    i = prompt.rfind("CRUCIBLE-SEAT {")
-    if i < 0:
-        return {}
+    at = None
+    for at in SEAT.finditer(prompt):
+        pass
     try:
-        return json.JSONDecoder().raw_decode(prompt[i + len("CRUCIBLE-SEAT "):])[0]
-    except Exception:
+        return json.JSONDecoder().raw_decode(prompt[at.end():])[0] if at else {}
+    except ValueError:
         return {}
 
 
 def _events(d: Path) -> list:
+    out = []
     try:
-        return [json.loads(l) for l in (d / "journal.jsonl").read_text(errors="replace").splitlines() if l.strip()]
-    except Exception:
-        return []
+        for l in (d / "journal.jsonl").read_text(errors="replace").splitlines():
+            try:
+                out.append(json.loads(l))
+            except ValueError:      # a line cut by a crash, or read while it is written
+                continue
+    except OSError:
+        pass
+    return out
+
+
+def _born(rd: Path) -> float:
+    """When the run began. Its files say too little: every launch writes them again."""
+    t = _iso((_read(lay(rd) / "options.json", {}) or {}).get("created"))
+    m = re.match(r"(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)-", rd.name)      # the name of a run folder begins with its start, in UTC
+    if t is None and m:
+        t = _iso("{}-{}-{}T{}:{}:{}Z".format(*m.groups()))
+    return t if t is not None else min([p.stat().st_mtime for p in (rd / "problem.md", rd / "request.md", rd) if p.exists()] or [0])
+
+
+def _cards(d: Path) -> list:
+    return [c for a in [e.get("agentId") for e in _events(d) if e.get("type") == "started"][:3] for c in [card(_first_prompt(d, a))] if c]
 
 
 def launches_of(rd: Path, more=()) -> list:
     """The transcript folders of every launch of this run, oldest first. An agent's record says which run it belongs to."""
     rd, out = Path(rd), []
-    born = min([p.stat().st_mtime for p in (lay(rd) / "options.json", rd / "problem.md", rd / "request.md", rd) if p.exists()] or [0])
+    born = _born(rd)
     for j in _projects().glob("*/*/subagents/workflows/wf_*/journal.jsonl"):
         try:
             if j.stat().st_mtime >= born - 120:
@@ -184,8 +209,8 @@ def launches_of(rd: Path, more=()) -> list:
         if d in seen or not (d / "journal.jsonl").exists():
             continue
         seen.add(d)
-        started = [e.get("agentId") for e in _events(d) if e.get("type") == "started"]
-        if d in known or any(card(_first_prompt(d, a)).get("run") == str(rd) for a in started[:3]):
+        of = {c.get("run") for c in _cards(d)}
+        if str(rd) in of or (d in known and not of):      # a folder somebody named counts too, unless its agents say they are another run's
             mine.append(d)
     return sorted(mine, key=lambda d: (d / "journal.jsonl").stat().st_mtime)
 
@@ -220,7 +245,7 @@ def collect(rd: Path, more=()) -> dict:
             store[k] = {"k": k, "a": a, "t": d.name, "r": results[a], **({"allow": float(m.group(1))} if m else {})}
     if len(store) != before:
         f.parent.mkdir(parents=True, exist_ok=True)
-        tmp = f.with_name(f.name + ".tmp")
+        tmp = f.with_name(f"{f.name}.{os.getpid()}.tmp")
         tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in store.values()))
         os.replace(tmp, f)
     return store
@@ -307,16 +332,25 @@ def calibration() -> dict:
     return {"factor": round(b * learned, 3), "base": round(b, 3), "runs_measured": len(seen)}
 
 
+def factor_of(rd: Path, d: Path) -> float:
+    """What the agents of one launch (its transcript folder) are priced with: the surface and the promotion of that launch."""
+    n = next((c.get("launch") for c in _cards(d)), None)
+    f = ((_read(lay(rd) / "office.json", {}) or {}).get("factors") or {}).get(str(n))
+    j = d / "journal.jsonl"
+    return float(f) if f else base_factor(at=j.stat().st_mtime if j.exists() else None)
+
+
 def drawn(rd: Path, more=()) -> float:
     """Percent of a week the agents of this run have drawn so far, from their tokens."""
     import crucible_run as cr
     w, t = _weights(rd), 0.0
     for d in launches_of(rd, more):
+        f = factor_of(rd, d)
         for e in _events(d):
             if e.get("type") == "started":
                 st = cr._agent_stats(d / f"agent-{e.get('agentId')}.jsonl")
-                t += share_of_week(st, st.get("model"), w)
-    return t * base_factor()
+                t += share_of_week(st, st.get("model"), w) * f
+    return t
 
 
 def _weights(rd: Path) -> dict:
@@ -474,7 +508,8 @@ def launch(rd: Path, argv: list) -> int:
     if not problem:
         print(json.dumps({"error": f"write the user's request, in their own words, to {rd / 'request.md'} first"})); return 1
 
-    store = collect(rd)
+    store, asked = collect(rd), phase
+    typed, worked = "maxPct" in given or "maxAgents" in given, o.get("last") in ("go", "approved", "replan", "close")
     # which launch this is really
     plan_file = rd / "approved-plan.json"
     if phase == "resume" and o.get("last") in ("plan", "go", "approved", "replan", "close"):
@@ -501,6 +536,7 @@ def launch(rd: Path, argv: list) -> int:
     args = {"runDir": str(rd), "problem": problem, "context": context, "mode": o.get("mode") or "auto", "depth": o.get("depth") or "standard",
             "domainChecklist": _ref("domain-checks.md"), "orgGuide": _ref("organisation.md"), "routing": engine["routing"], "expectVersion": engine["version"],
             "calib": {"factor": calib["factor"]}, "host": {**cr.host_info(), "week": used or None}, "codeMode": bool(o.get("codeMode"))}
+    args.update({"home": str(Path.home()), "cwd": o.get("cwd") or (str(rd.parents[2]) if rd.parent.name == "runs" else os.getcwd())})      # how agents read "~/x" and "src/x"
     args = {k: v for k, v in args.items() if v is not None}
     args.update(_local_args(o, o.get("session")))
     if o.get("prior"):
@@ -513,25 +549,28 @@ def launch(rd: Path, argv: list) -> int:
         args["sessionId"] = current      # the relay agents of other providers find their task through the session that started them
     args.update(o.get("set") or {})
 
-    # the ceiling
+    # the ceiling. One typed before the work starts is for the whole run, one typed later counts from there. The engine
+    # takes agents over all launches, and a share of the week for this launch alone.
+    say = None
+    if typed:
+        o["before"] = {"agents": len(store), "pct": round(drawn(rd), 2)} if worked else {}
     if o.get("maxAgents"):
-        args["maxAgents"] = int(o["maxAgents"])
-        if o.get("continued") and "maxAgents" in given:
-            args["maxAgents"] += len(store)                    # typed for a continuation: on top of what is finished
-    elif o.get("maxPct") == "rest" or o.get("maxPct"):
-        if o["maxPct"] == "rest":
-            if not used:
-                notes.append("what is left of the week is not known in this session, so the plan's own ceiling holds; name a share to set one")
-            else:
-                left = max(0.5, round(97 - float(used["used"]), 1))
-                args["maxPct"] = left
-                args["allowance"] = (f"The user wants this task done as thoroughly as it deserves and gives it what is left of this week's allowance: about {left:g}% of a week"
-                                     + (f", which lapses in {used['hours_to_reset']:g} hours" if used.get("hours_to_reset") else "") + ". That is room, not a target.")
+        args["maxAgents"] = int(o["maxAgents"]) + (o.get("before") or {}).get("agents", 0)
+    elif o.get("maxPct") == "rest":
+        if not used or used["minutes_old"] > FRESH:
+            notes.append("what is left of the week is not known in this session" + (f" (the last reading is {used['minutes_old'] // 60} hours old)" if used else "") + ", so the plan's own ceiling holds; name a share to set one")
         else:
-            args["maxPct"] = float(o["maxPct"])
-            if store and "maxPct" not in given and phase == "approved":      # the same launch again: what was drawn already counts
-                args["maxPct"] = max(0.5, round(float(o["maxPct"]) - drawn(rd), 1))
-            args["allowance"] = f"The user set a ceiling of about {float(o['maxPct']):g}% of a week for this run."
+            args["maxPct"] = left = max(0.5, round(97 - float(used["used"]), 1))
+            say = (f"The user wants this task done as thoroughly as it deserves and gives it what is left of this week's allowance: about {left:g}% of a week"
+                   + (f", which lapses in {used['hours_to_reset']:g} hours" if used.get("hours_to_reset") else "") + ". That is room, not a target.")
+    elif o.get("maxPct"):
+        args["maxPct"] = max(0.5, round(float(o["maxPct"]) - (drawn(rd) - (o.get("before") or {}).get("pct", 0)), 1))
+        say = f"The user set a ceiling of about {float(o['maxPct']):g}% of a week for this run."
+    # the sentence about it is part of the planner's prompt: said in other words, nothing that is finished could be used again
+    if not store or "allowance" not in o or (asked == "continue" and phase == "replan") or (typed and (phase == "plan" or not worked)):
+        o["allowance"] = say
+    if o["allowance"]:
+        args["allowance"] = o["allowance"]
 
     # helper sessions under solvers: their allowance is part of a solver's prompt, so it stays what the first launch said
     hh = {} if o.get("noHelpers") or phase == "close" else hp.open_run(rd)
@@ -575,12 +614,16 @@ def launch(rd: Path, argv: list) -> int:
     if busy is not None and busy < 90:
         notes.append(f"an agent of this run was active {busy:.0f} seconds ago: make sure its earlier launch has ended (stop it first), or two launches change the same files")
 
-    _problem_md(rd, problem, context, o)
     lf = lay(rd) / f"launch-{n}.js"
-    write_data(lf, args, "the arguments of one launch of this run")
+    size = write_data(lf, args, "the arguments of one launch of this run")
+    if size > LAUNCH_MAX:
+        lf.unlink()
+        print(json.dumps({"error": f"the request and its context come to {size // 1000} KB and the host takes about 500 at most: put long material into files (for example {rd / 'material'}/) and name them in context.md; agents read them there"})); return 1
+    _problem_md(rd, problem, context, o)
     small = {"runDir": str(rd), "launch": str(lf)}
     _write(lay(rd) / "args.json", small)         # for the standalone runner (--args)
-    _write(lay(rd) / "office.json", {"one_percent": USAGE.get("one_percent"), "weight": _weights(rd), "factor": calib["base"]})      # what the office mod counts with
+    of_launch = (_read(lay(rd) / "office.json", {}) or {}).get("factors") or {}      # launches of one run may be priced differently (surface, promotion)
+    _write(lay(rd) / "office.json", {"one_percent": USAGE.get("one_percent"), "weight": _weights(rd), "factor": calib["base"], "factors": {**of_launch, str(n): calib["base"]}})      # what the office mod counts with
     o["last"], o["factor"] = phase, calib["factor"]
     _write(of, o)
     print(json.dumps({"workflow": {"scriptPath": str(rd / "crucible-engine.js"), "args": small}, "launch": phase, "finished_agents_reused": len(store) if phase != "close" else 0,
@@ -649,6 +692,14 @@ def keep_plan(rd: Path, result: dict) -> str:
     f = rd / "approved-plan.json"
     if f.exists():
         cr._set_aside(f)
+    # a part that is kept from before keeps what was still open on it: the planner names the part, the record knows the rest
+    was = {s.get("id"): s for s in (_read(rd / "checkpoint.json", {}) or {}).get("scopes") or []}
+    for e in result["plan"].get("established") or []:
+        s = was.get(e.get("id"))
+        if s:
+            e["open"] = [{"id": x.get("id"), "severity": x.get("severity"), "class": x.get("class"), "blocks_acceptance": bool(x.get("blocking")), "issue": x.get("issue"), "failing_check": x.get("failing_check")}
+                         for x in s.get("open_findings") or []]
+            e["caveats"] = s.get("caveats") or list(dict.fromkeys(str(x) for v in s.get("review") or [] for k in ("material_flaws", "fixable_flaws") for x in v.get(k) or []))
     f.write_text(json.dumps(result["plan"], indent=1, ensure_ascii=False))
     _write(lay(rd) / "planned.json", {"cost": result.get("cost"), "org": result.get("org"), "at": _now()})
     return plan_text(rd)

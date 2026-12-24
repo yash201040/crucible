@@ -14,7 +14,6 @@
                                                           finished one (result.json, atlas.md, index.md, registry); says what is next
   crucible_run.py index <runDir>                          rebuild index.md from result.json + the files on disk
   crucible_run.py list  [N]                               list the last N runs from ~/.crucible/registry.jsonl
-  crucible_run.py atlases [cwd]                           print atlas.md paths of earlier runs (for priorAtlases)
   crucible_run.py metrics <runDir> [--transcript DIR]     write metrics.json for a run (finds the journal itself)
   crucible_run.py proposals [all]                         list self-improvement proposals (pending by default)
   crucible_run.py evolve-save <workflow-output-file> <dir>  record a periodic crucible-evolve result
@@ -79,8 +78,6 @@ def _set_paused(run_dir: Path, result: dict) -> int:
     """A paused run is no answer: its agents stopped getting replies. What finished is kept for the next launch."""
     import crucible_launch as cl
     n = len(cl.collect(run_dir))
-    (run_dir / ".launches").mkdir(exist_ok=True)
-    (run_dir / ".launches" / "paused.json").write_text(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "why": result.get("paused"), "finished": n, "meter": result.get("meter")}, indent=1))
     print(f"PAUSED, not finished: {result.get('paused')}. {n} finished agent(s) are kept and will not run again.\n"
           f"next: tell the user in one line that the work paused, why, and that nothing is lost. When the limit has reset or the network is back, run `launch {run_dir} --resume` and pass its output to the Workflow tool")
     return 0
@@ -178,6 +175,8 @@ def build_index(run_dir: Path) -> Path:
                   f"satisfied={result.get('satisfied')}, stoppedForBudget={result.get('stoppedForBudget')}"]
         if result.get("skipped"):
             lines.append(f"skipped scopes: {', '.join(result['skipped'])}")
+        if result.get("spare"):
+            lines.append(f"not needed, because another approach was enough: {', '.join(result['spare'])}")
     counts = {}
     for r in result.get("results", []):
         counts[r["final"]] = counts.get(r["final"], 0) + 1
@@ -431,26 +430,15 @@ def build_atlas(run_dir: Path) -> Path:
     return out
 
 
-def prior_atlases(cwd: str | None) -> int:
-    if not REGISTRY.exists():
-        return 0
-    cwd = str(Path(cwd or os.getcwd()).resolve())
-    for l in REGISTRY.read_text().splitlines():
-        try:
-            r = json.loads(l)
-        except Exception:
-            continue
-        a = Path(r["runDir"]) / "atlas.md"
-        if a.exists() and (r["runDir"].startswith(cwd) or os.environ.get("CRUCIBLE_HOME", "\0") in r["runDir"]):
-            print(f"{a}\t{r.get('savedAt')}\t{r.get('problem', '')}")
-    return 0
-
-
 def _locate_transcript(run_dir: Path):
-    """Fallback: find the workflow transcript dir whose journal mentions this run dir (newest first)."""
-    base = Path.home() / ".claude" / "projects"
+    """The transcript folder of a run's newest launch: since v6 by the record its agents carry, before by the newest journal
+    that mentions the run folder (which may also be one of a later run that quotes it)."""
+    import crucible_launch as cl
+    if (cl.lay(run_dir) / "options.json").exists():
+        ds = cl.launches_of(run_dir)
+        return (str(ds[-1]), ds[-1].name) if ds else (None, None)
     needle = str(run_dir)
-    hits = sorted(base.glob("*/*/subagents/workflows/wf_*/journal.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    hits = sorted(cl._projects().glob("*/*/subagents/workflows/wf_*/journal.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
     for j in hits[:200]:
         try:
             if needle in j.read_text(errors="replace"):
@@ -567,7 +555,7 @@ def build_metrics(run_dir: Path, meta: dict, write: bool = True) -> dict:
     for td in dirs:
         if not (Path(td) / "journal.jsonl").exists():
             continue
-        started = []
+        started, factor = [], cl.factor_of(run_dir, Path(td))
         for line in (Path(td) / "journal.jsonl").read_text(errors="replace").splitlines():
             try:
                 e = json.loads(line)
@@ -582,7 +570,7 @@ def build_metrics(run_dir: Path, meta: dict, write: bool = True) -> dict:
             st = _agent_stats(Path(td) / f"agent-{e.get('agentId')}.jsonl")
             label = e.get("label") or "?"
             role = re.sub(r"^L\d+:", "", label).split(":")[0]
-            agents.append({"label": label, "role": role, "phase": e.get("phase"), "agentId": e.get("agentId"), "launch": Path(td).name,
+            agents.append({"label": label, "role": role, "phase": e.get("phase"), "agentId": e.get("agentId"), "launch": Path(td).name, "factor": round(factor, 3),
                            "returned": results.get(e.get("agentId"), False), **st})
     td = str(dirs[-1]) if dirs else None
     tot = lambda xs, k: sum(a[k] for a in xs)
@@ -650,14 +638,20 @@ SIDE = {**{r: "making" for r in MAKERS | {"repair", "synthesizer", "final-synthe
         **{r: "arranging" for r in ("planner", "lead", "rethink", "strategist", "reflector")}, "fetch": "fetching"}
 
 
+def _drew(a: dict, weights: dict) -> float:
+    """Percent of a week one agent of a run drew, priced as its launch was (an old record: as the day it ran)."""
+    import crucible_launch as cl
+    return cl.share_of_week(a, a.get("model"), weights) * (a.get("factor") or cl.base_factor(at=cl._iso(a.get("first"))))
+
+
 def week_split(run_dir: Path, agents: list) -> dict | None:
     """Percent of a week the agents drew, from their tokens: in all, per side (making, checking, arranging) and per role."""
     try:
         import crucible_launch as cl
-        w, base = cl._weights(run_dir), cl.base_factor()
+        w = cl._weights(run_dir)
         side, role, model, total = {}, {}, {}, 0.0
         for a in agents:
-            x = cl.share_of_week(a, a.get("model"), w) * base
+            x = _drew(a, w)
             total += x
             m = re.search(r"(haiku|sonnet|opus|fable)", a.get("model") or "")
             for d, k in ((side, SIDE.get(a["role"], "other")), (role, a["role"]), (model, m.group(1) if m else "?")):
@@ -857,6 +851,24 @@ def _group(xs, key):
     return out
 
 
+class _registry_lock:
+    """One command at a time writes the list of runs: two saves in two sessions would write over each other."""
+    def __enter__(self):
+        import fcntl
+        REGISTRY.parent.mkdir(parents=True, exist_ok=True)
+        self.f = open(REGISTRY.with_name(REGISTRY.name + ".lock"), "w")
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+
+    def __exit__(self, *_):
+        self.f.close()
+
+
+def _registry_write(lines: list):
+    tmp = REGISTRY.with_name(f"{REGISTRY.name}.{os.getpid()}.tmp")
+    tmp.write_text("".join(l + "\n" for l in lines))
+    os.replace(tmp, REGISTRY)
+
+
 def _registry_rows():
     rows = []
     if REGISTRY.exists():
@@ -869,11 +881,12 @@ def _registry_rows():
 
 
 def _registry_update(run_dir: str, **fields):
-    rows = _registry_rows()
-    for r in rows:
-        if r.get("runDir") == run_dir:
-            r.update(fields)
-    REGISTRY.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    with _registry_lock():
+        rows = _registry_rows()
+        for r in rows:
+            if r.get("runDir") == run_dir:
+                r.update(fields)
+        _registry_write([json.dumps(r) for r in rows])
 
 
 def _proposals(status=None):
@@ -991,8 +1004,7 @@ def evolve_save(output_file: Path, out_dir: Path) -> int:
         summary["expectationFile"] = {"error": str(e)}
     summary["engineChanged"] = bool(res.get("engineChanged"))
     if not any(r.get("runDir") == str(out_dir) for r in _registry_rows()):   # a review without its own crucible run still counts as the last review
-        REGISTRY.parent.mkdir(parents=True, exist_ok=True)
-        with REGISTRY.open("a") as fh:
+        with _registry_lock(), REGISTRY.open("a") as fh:
             fh.write(json.dumps({"runDir": str(out_dir), "kind": "review", "problem": "periodic self-review", "savedAt": summary["at"], "planOnly": False, "counts": {}}) + "\n")
     summary["next"] = (f"the engine changed: run `crucible_run.py probe-check {out_dir}` in the background and report its verdict" if summary["engineChanged"]
                        else "the engine did not change: no probes needed")
@@ -1240,7 +1252,7 @@ def build_checkpoint(run_dir: Path, transcript=None, write=True):
         last_c = res.get(f"critic:{sid}:r{best or rounds[-1]}") if rounds else None
         ruled = {x.get("id"): x for x in ((res.get(f"referee:{sid}") or {}).get("rulings") or []) if isinstance(x, dict)}
         cleared = lambda o: (ruled.get(o.get("id")) or {}).get("ruling") == "caveat" or ((ruled.get(o.get("id")) or {}).get("ruling") == "rejected" and (ruled.get(o.get("id")) or {}).get("check_executed"))
-        rec["open_findings"] = [{"id": o.get("id"), "blocking": _blocking(o) and not cleared(o), "severity": o.get("severity"), "issue": o.get("issue"), "failing_check": o.get("failing_check")}
+        rec["open_findings"] = [{"id": o.get("id"), "blocking": _blocking(o) and not cleared(o), "severity": o.get("severity"), "class": o.get("class"), "issue": o.get("issue"), "failing_check": o.get("failing_check")}
                                 for o in (last_c or {}).get("objections") or []]
         if ruled:
             rec["referee"] = {"upheld": sum(1 for o in rec["open_findings"] if o["blocking"]), "ruled": len(ruled)}
@@ -1257,6 +1269,11 @@ def build_checkpoint(run_dir: Path, transcript=None, write=True):
             rec["best_claim_file"] = str(sd / "debunk" / "repair" / "claim.md")
         if sid in final:
             rec["stage"], rec["final"] = "finished", final[sid].get("final")
+            if final[sid].get("open") is not None:      # the engine's own list: a repair may have settled some of the last attack's findings
+                full = {o["id"]: o for o in rec["open_findings"]}
+                rec["open_findings"] = [{**{"id": o.get("id"), "severity": o.get("severity"), "class": o.get("class"), "issue": o.get("issue"), "failing_check": o.get("check")}, **full.get(o.get("id"), {}), "blocking": bool(o.get("blocking"))}
+                                        for o in final[sid]["open"]]
+                rec["caveats"] = final[sid].get("caveats") or []
         elif votes and len(votes) == len(deb_started) and (not repair_started or repair_done):
             rec["stage"] = "reviewed"
             rec["final"] = "debunked" if any(v.get("core_verdict") == "core_refuted" for v in votes) and f"appeal:{sid}" not in res else (
@@ -1287,7 +1304,7 @@ def build_checkpoint(run_dir: Path, transcript=None, write=True):
             if o and rec["id"] not in worked:  # no agent of this session worked on it: the earlier record stands, with this plan's
                 # title / difficulty / depends_on and this session's final; an earlier "finished" of a re-planned scope is not one
                 new = {k: rec[k] for k in ("title", "difficulty", "depends_on")} if rec["id"] in by_plan else {}
-                new.update({k: rec[k] for k in ("stage", "final")} if rec["id"] in final else {})
+                new.update({k: rec[k] for k in ("stage", "final", "caveats") if k in rec} if rec["id"] in final else {})
                 rec = {**o, **new}
                 if rec.get("stage") == "finished" and rec["id"] not in final:
                     rec["earlier_final"], rec["stage"] = rec.pop("final", None), "in_rounds" if rec.get("rounds") else "contract_only" if rec.get("contract_path") else "not_started"
@@ -1339,8 +1356,7 @@ def continue_info(path: Path) -> int:
         print(json.dumps({"error": f"no crucible run at {run_dir} (problem.md missing)"}))
         return 1
     run_dir = run_dir.resolve()
-    ck = run_dir / "checkpoint.json"
-    d = json.loads(Path(ck if ck.exists() else build_checkpoint(run_dir)).read_text())
+    d = json.loads(build_checkpoint(run_dir).read_text())      # always anew: a later launch may have gone on since the last one
     ho = run_dir / "crucible-handoff.md"
     n = 1 + max([int(re.sub(r"\D", "", p.stem) or 1) for p in run_dir.glob("context-continue*")] or [0])
     print(json.dumps({"runDir": str(run_dir), "problem": _problem_text(run_dir), "handoff": str(ho) if ho.exists() else None, "stages": d.get("stages"),
@@ -1350,9 +1366,13 @@ def continue_info(path: Path) -> int:
 
 
 def save(output_file: Path, run_dir: Path, transcript_arg=None, run_id_arg=None, session_arg=None, kind="run") -> int:
-    run_dir.mkdir(parents=True, exist_ok=True)
     run_dir = run_dir.resolve()
     result, transcript, wf_id = parse_output(output_file)
+    whose = Path(str((result or {}).get("runDir") or run_dir)).expanduser().resolve()
+    if whose != run_dir and whose.is_dir():
+        print(f"nothing was saved: this is the result of another run. Run `save {output_file} {whose}`")
+        return 1
+    run_dir.mkdir(parents=True, exist_ok=True)
     if result is not None and result.get("planOnly"):      # a plan that waits for the user's word
         import crucible_launch as cl
         print(cl.keep_plan(run_dir, result))
@@ -1362,8 +1382,13 @@ def save(output_file: Path, run_dir: Path, transcript_arg=None, run_id_arg=None,
         return _set_paused(run_dir, result)
     if not transcript_arg:  # a path in the output text may be an agent quoting another session's transcript (or none that
         # exists): the newest journal that names this run dir is this session's; the quoted path only if there is none
-        quoted = transcript if transcript and (Path(transcript).expanduser() / "journal.jsonl").exists() else None
-        transcript = _locate_transcript(run_dir)[0] or (str(Path(quoted).expanduser()) if quoted else None)
+        quoted = Path(transcript).expanduser() if transcript and (Path(transcript).expanduser() / "journal.jsonl").exists() else None
+        if quoted and (run_dir / ".launches" / "options.json").exists():      # since v6 the agents' own record tells whose it is
+            import crucible_launch as cl
+            quoted = quoted if quoted in cl.launches_of(run_dir, [quoted]) else None
+            transcript = str(quoted) if quoted else _locate_transcript(run_dir)[0]
+        else:
+            transcript = _locate_transcript(run_dir)[0] or (str(quoted) if quoted else None)
     else:
         transcript = transcript_arg
     wf_id = run_id_arg or (Path(transcript).name if transcript else wf_id)  # the transcript dir is named after its run
@@ -1423,29 +1448,20 @@ def save(output_file: Path, run_dir: Path, transcript_arg=None, run_id_arg=None,
     pf = next((p for p in (run_dir / "request.md", run_dir / "problem.md") if p.exists()), None)
     if pf:
         problem = next((l.strip()[:200] for l in pf.read_text(errors="replace").splitlines() if l.strip() and not l.startswith("# ")), "")
-    REGISTRY.parent.mkdir(parents=True, exist_ok=True)
     counts = {}
     for r in result.get("results", []):
         counts[r["final"]] = counts.get(r["final"], 0) + 1
-    keep = []
-    if REGISTRY.exists():  # upsert: one line per run dir
-        for l in REGISTRY.read_text().splitlines():
-            try:
-                if json.loads(l).get("runDir") != str(run_dir):
-                    keep.append(l)
-            except Exception:
-                keep.append(l)
-    REGISTRY.write_text("".join(k + "\n" for k in keep))
-    with REGISTRY.open("a") as fh:
-        st = st_path
-        t = (metrics or {}).get("totals", {})
-        fh.write(json.dumps({"runDir": str(run_dir), "kind": kind, "problem": problem, "savedAt": meta["savedAt"], "transcriptDir": transcript,
-                             "workflowRunId": wf_id, "sessionTranscript": st, "planOnly": False, "counts": counts, "proposal": pid, "meter": use, "org": {k: (result.get("org") or {}).get(k) for k in ("units", "teams", "tiers", "blindSeats")} if result.get("org") else None,
-                             "metrics": {"agents": t.get("agents"), "output": t.get("output"), "context": t.get("context"),
-                                         "paid_usd": round((metrics or {}).get("paid_calls", {}).get("cost_usd", 0), 4),
-                                         "cache_hits": (metrics or {}).get("cache_hits", {}).get("count")} if metrics else None,
-                             "efficiency": {k: ((metrics or {}).get("efficiency") or {}).get(k) for k in ("wall_s", "active_s", "mean_live", "peak_live", "low_live_share", "second_half_mean_live", "attempts", "budget", "loop_share_of_output", "parts_over_two_rounds", "slowest_part_span_share")} if (metrics or {}).get("efficiency", {}).get("wall_s") else None,
-                             "routing": (result.get("routing") or {}).get("profile"), "engine": result.get("engineVersion")}) + "\n")
+    m, eff, org = metrics or {}, (metrics or {}).get("efficiency") or {}, result.get("org") or {}
+    tot = m.get("totals", {})
+    row = {"runDir": str(run_dir), "kind": kind, "problem": problem, "savedAt": meta["savedAt"], "transcriptDir": transcript,
+           "workflowRunId": wf_id, "sessionTranscript": st_path, "planOnly": False, "counts": counts, "proposal": pid, "meter": use,
+           "org": {k: org.get(k) for k in ("units", "teams", "tiers", "blindSeats")} if org else None,
+           "metrics": {"agents": tot.get("agents"), "output": tot.get("output"), "context": tot.get("context"),
+                       "paid_usd": round(m.get("paid_calls", {}).get("cost_usd", 0), 4), "cache_hits": m.get("cache_hits", {}).get("count")} if metrics else None,
+           "efficiency": {k: eff.get(k) for k in ("wall_s", "active_s", "mean_live", "peak_live", "low_live_share", "second_half_mean_live", "attempts", "budget", "loop_share_of_output", "parts_over_two_rounds", "slowest_part_span_share")} if eff.get("wall_s") else None,
+           "routing": (result.get("routing") or {}).get("profile"), "engine": result.get("engineVersion")}
+    with _registry_lock():      # one line per run folder
+        _registry_write([json.dumps(r) for r in _registry_rows() if r.get("runDir") != str(run_dir)] + [json.dumps(row)])
     print(f"saved {run_dir}/result.json and {idx}")
     print("status counts: " + (", ".join(f"{k}={v}" for k, v in sorted(counts.items())) or ("closed from checkpoint" if result.get("closed") else "none")))
     # the user gets answer.md (written for them); report.md is the internal record and is never presented
@@ -1475,12 +1491,12 @@ def _week_use(run_dir: Path, result: dict, metrics: dict):
         return None
     try:
         import crucible_launch as cl
-        w, base = cl._weights(run_dir), cl.base_factor()
-        agents = (metrics or {}).get("agents") or []      # the engine's figure is for the last launch, so the tokens must be too
-        tokens = sum(cl.share_of_week(a, a.get("model"), w) for a in agents if a.get("launch") == agents[-1].get("launch")) * base
-        opts = cl._read(cl.lay(run_dir) / "options.json", {}) or {}
-        # the meter of the subscription itself, read by the mod, is the better figure; tokens need no mod
-        whole = sum(cl.share_of_week(a, a.get("model"), w) for a in agents) * base
+        w, agents = cl._weights(run_dir), (metrics or {}).get("agents") or []
+        tokens = sum(_drew(a, w) for a in agents if a.get("launch") == agents[-1].get("launch"))      # the engine's figure is for the last launch, so the tokens must be too
+        opts, rates = (cl._read(cl.lay(run_dir) / x, {}) or {} for x in ("options.json", "office.json"))
+        base = float(rates.get("factor") or cl.base_factor())      # as that launch was priced: a promotion may have ended since
+        # what the office mod summed up while they worked is the better figure; tokens need no mod
+        whole = sum(_drew(a, w) for a in agents)
         return {"expected": m["expected"], "measured": round(m.get("measured") or tokens, 2), "drawn": round(whole, 2), "by": "office" if m.get("measured") else "tokens",
                 "factor_used": opts.get("factor") or base, "factor_base": base, "week_used": m.get("weekUsed")}
     except Exception as e:      # bookkeeping must never block giving the user their answer
@@ -1619,13 +1635,11 @@ def main(argv):
     if len(argv) >= 2 and argv[0] == "index":
         print(build_index(Path(argv[1]).expanduser()))
         return 0
-    if argv and argv[0] == "atlases":
-        return prior_atlases(argv[1] if len(argv) > 1 else None)
     if len(argv) >= 2 and argv[0] == "checkpoint":
-        o = {argv[i]: argv[i + 1] for i in range(2, len(argv) - 1) if argv[i].startswith("--")}
+        o, rd = {argv[i]: argv[i + 1] for i in range(2, len(argv) - 1) if argv[i].startswith("--")}, Path(argv[1]).expanduser().resolve()
         import crucible_helper as hp
-        n = hp.reap(Path(argv[1]).expanduser(), "the run was stopped")   # a stopped run leaves no helper session behind
-        print(build_checkpoint(Path(argv[1]).expanduser(), o.get("--transcript")))
+        n = hp.reap(rd, "the run was stopped")   # a stopped run leaves no helper session behind
+        print(build_checkpoint(rd, o.get("--transcript")))
         if n:
             print(f"helper sessions stopped: {n}")
         return 0

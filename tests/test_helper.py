@@ -254,6 +254,19 @@ class Closing(Base):
         self.assertTrue(self.until(lambda: not alive(rec["pid"]), 10))
 
 
+    def test_a_number_that_belongs_to_another_program_by_now_is_left_alone(self):
+        other, dead = subprocess.Popen(["sleep", "60"], start_new_session=True), subprocess.Popen(["true"]); dead.wait()
+        try:
+            for i, sup in ((1, dead.pid), (2, other.pid)):       # after a crash and a restart: its supervisor is gone, or that number too is another program's
+                d = self.run_dir / "helpers" / f"h00{i}"; d.mkdir()
+                (d / "record.json").write_text(json.dumps({"id": f"h00{i}", "owner": "solver:s1:r1", "status": "running", "created": time.time() - 9e4, "session": "0000-1111", "sup_pid": sup, "pid": other.pid, "model": "sonnet", "effort": "low"}))
+            self.call("status", str(self.run_dir))
+            self.assertEqual([self.rec(f"h00{i}")["status"] for i in (1, 2)], ["orphaned", "orphaned"])
+            self.assertIsNone(other.poll())
+        finally:
+            other.kill(); other.wait()
+
+
 class Failures(Base):
     cfg = {"per_owner": 9}
 

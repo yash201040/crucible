@@ -68,7 +68,12 @@ export async function nothingLost(engine, check) {
     const y = await go(plan, [rounds, [/^debunk:w/, () => ({ ...reviewed, material_flaws: ['f'], fixable_flaws: ['f'] })], [/^repair:w/, () => claim('REPAIRED', { files_changed: ['/repo/src/b.js'] })], [/^repair-check:w/, () => ({ repaired: false, core_still_holds: false, remaining_flaws: [], remaining_material: [], note: 'broken' })]])
     check('files: the same after a repair that was not kept', /hold the work of \S*debunk\/repair, which is not the version/.test(y.prompts['solver:after:r1']) && of(y, 'w').filesChanged.includes('/repo/src/b.js'))
     const z = await go(plan, [rounds])
-    check('files: nothing is said when they hold the kept version', !/hold the work of/.test(z.prompts['solver:after:r1'] + z.prompts.synthesizer)) }
+    check('files: nothing is said when they hold the kept version', !/hold the work of/.test(z.prompts['solver:after:r1'] + z.prompts.synthesizer))
+    // one file, however it is written: from the project, from the home folder, or as a Mac spells its temporary folder
+    const here = { home: '/home/u', cwd: '/repo' }
+    const s = await go(planOf([unit('w', { writes: ['~/site', '/tmp/shared/', '/repo/src'] }), unit('v', { writes: ['/home/u/site/a.html'] })]), [[/^solver:w/, () => claim('done', { files_changed: ['src/p.js', './src/../src/q.js', '/home/u/site/b.html', '/private/tmp/shared/x', 'other/r.js'] })]], 'standard', here)
+    check('files: one path is one path, however an agent spells it', of(s, 'w').writeBreaches.join() === '/repo/other/r.js' && of(s, 'w').filesChanged.includes('/repo/src/p.js'), of(s, 'w').writeBreaches.join(' '))
+    check('files: two spellings of one path are seen as an overlap', s.res.plan.scopes.some(x => x.after.length), JSON.stringify(s.res.plan.writeOrder)) }
 
   // ── what is open goes with the version that is kept ──
   { const x = await go(planOf([unit('a'), unit('b')]), [

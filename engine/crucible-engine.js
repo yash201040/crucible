@@ -17,6 +17,7 @@ export const meta = {
 // args: {
 //   launch?: string (a data file with all of the below, written by `crucible_run.py launch`; what is given beside it wins),
 //   runDir (abs, required), problem (required), context?, mode?: auto|race|exhaustive|staged,
+//   home?, cwd?: string (the user's home folder and the project's: how "~/x" and "src/x" in a list of files are read),
 //   depth?: quick|standard|deep|max, planOnly?: bool, plan?: object (skip layer-1 Decompose),
 //   routing?: object (the model and effort of every role; routing.json of the skill, see ROUTING_DEFAULT below),
 //   effort?: {planner, solver, critic, debunker, synth}  (overrides the routing table's efforts),
@@ -951,7 +952,16 @@ function organise(p, under = '') {
 // attempts at a writing scope run one at a time, and a change reported outside a scope's paths is held against it.
 // What code cannot do is stop an agent that ignores its brief: that is found afterwards, not prevented. A plan made
 // before v5.7 has no writes lists and runs as it did.
-const pathKey = p => { let x = String(p || '').trim().replace(/^\.\//, ''); const i = x.search(/[*?[{]/); if (i >= 0) x = x.slice(0, x.lastIndexOf('/', i) + 1); return x.replace(/\/+$/, '') }
+// One spelling for one path: "~/x", "src/x" and "/private/tmp/x" on a Mac are read as `launch` says the agents read them.
+const pathKey = p => {
+  let x = String(p || '').trim(); const i = x.search(/[*?[{]/)
+  if (i >= 0) x = x.slice(0, x.lastIndexOf('/', i) + 1)
+  if (A.home && /^~(?:\/|$)/.test(x)) x = A.home + x.slice(1)
+  else if (A.cwd && !/^[/~]/.test(x)) x = `${A.cwd}/${x}`
+  const out = []
+  for (const s of x.split('/')) { if (!s || s === '.') continue; if (s === '..' && out.length) out.pop(); else out.push(s) }
+  return `${x.startsWith('/') ? '/' : ''}${out.join('/')}`.replace(/^\/private(?=\/(?:tmp|var|etc)(?:\/|$))/, '').replace(/^\/$/, '')
+}
 const covers = (w, f) => w === '' || f === w || f.startsWith(w + '/')
 const writesOf = sc => [...new Set(reals(sc && sc.writes).map(pathKey))]
 const overlapOf = (a, b) => { for (const x of writesOf(a)) for (const y of writesOf(b)) if (covers(x, y) || covers(y, x)) return (x.length >= y.length ? x : y) || '/'; return '' }
@@ -1094,7 +1104,7 @@ ${decomposeRules(!!team, !team && k < MAX_LAYERS)}
 
 Write ${pdir}/plan-v1.json and a readable ${pdir}/plan-v1.md, then return the plan.`,
     at(opt(team ? 'lead' : 'planner', nameOf(1), 'Decompose', PLAN), seat))
-  if (!plan || !(plan.scopes || []).length) { if (team || k > 1) return null; throw new Error('planner returned nothing') }
+  if (!plan || !(plan.scopes || []).length) { if (team || k > 1 || PAUSED) return null; throw new Error('planner returned nothing') }
   tidy(plan)
 
   // Plan review is skipped for single small plans and kept short for medium ones; a team's plan is reviewed when a wrong
@@ -2467,6 +2477,8 @@ ${ANSWER_RULES}`, at(opt('synth', 'closer', 'Synthesis', SYNTH), TOP_SEAT)),
 let given = A.plan || null
 if (!given && A.planData) { try { given = await loadData(A.planData) } catch (e) { throw new Error(`the approved plan in ${A.planData} could not be read (${String((e && e.message) || e).slice(0, 200)}); nothing was started`) } }
 let plan = given ? JSON.parse(JSON.stringify(given)) : await decompose(1, A.problem, '')
+// a limit or an outage while the plan was made: no answer and no plan to approve either (its review may be missing)
+if (PAUSED) return { runDir: RUN, engineVersion: ENGINE_VERSION, paused: PAUSED, results: [], failedAgents: FAILED, budget: { agents: SPAWNED, wrapped: true, why: WRAP_WHY } }
 if (!(plan.scopes || []).length) throw new Error('the plan has no scopes; nothing was started')
 if (given) {
   const notes = organise(plan)

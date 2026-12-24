@@ -19,10 +19,10 @@
 import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
-import { spawn } from 'child_process'
+import { spawn, spawnSync } from 'child_process'
 import { fileURLToPath } from 'url'
 
-const HERE = path.dirname(fileURLToPath(import.meta.url))
+const SELF = fileURLToPath(import.meta.url), HERE = path.dirname(SELF)
 const AGENT = path.join(HERE, '..', 'scripts', 'crucible_agent.py')
 // tests replace the agent command with a stand-in: CRUCIBLE_AGENT_CMD='["python3","/path/stub.py"]'
 const AGENT_CMD = process.env.CRUCIBLE_AGENT_CMD ? JSON.parse(process.env.CRUCIBLE_AGENT_CMD) : ['python3', AGENT]
@@ -32,15 +32,25 @@ const has = name => argv.includes(name)
 const stateOf = p => { const d = path.resolve(p); return path.basename(d) === '.runner' || fs.existsSync(path.join(d, 'journal.jsonl')) ? d : path.join(d, '.runner') }
 const alive = pid => { try { process.kill(pid, 0); return true } catch { return false } }
 const readPid = st => { try { return Number(fs.readFileSync(path.join(st, 'runner.pid'), 'utf8').trim()) || null } catch { return null } }
+// A number left by a crash may belong to another program by now: only a process whose command names this script is a runner.
+const commandOf = pid => {
+  try { return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ') } catch {}
+  const r = spawnSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8' })
+  return r.error ? '' : r.stdout
+}
+const working = pid => !!pid && alive(pid) && commandOf(pid).includes(path.basename(SELF))
+const pause = ms => new Promise(ok => setTimeout(ok, ms))
 const jsonl = f => fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l) } catch { return null } }).filter(Boolean) : []
 
 if (has('--status') || has('--stop')) {
   const st = stateOf(opt(has('--status') ? '--status' : '--stop'))
-  const pid = readPid(st), running = !!pid && alive(pid)
+  const pid = readPid(st), running = working(pid)
   if (has('--stop')) {
     if (running) process.kill(pid, 'SIGTERM')
-    console.log(JSON.stringify({ state: st, stopped: running, note: running ? 'stopping: agents that were mid-flight are lost, finished ones are kept' : 'no runner is running for this run' }))
-    process.exit(0)
+    for (let i = 0; running && i < 100 && working(pid); i++) await pause(100)      // it ends its agents first
+    const still = running && working(pid)
+    console.log(JSON.stringify({ state: st, stopped: running && !still, note: still ? `the runner (process ${pid}) did not end within 10 seconds` : running ? 'stopped: agents that were mid-flight are lost, finished ones are kept' : 'no runner is running for this run' }))
+    process.exit(still ? 1 : 0)
   }
   const j = jsonl(path.join(st, 'journal.jsonl'))
   const started = j.filter(e => e.type === 'started'), done = j.filter(e => e.type === 'result')
@@ -65,17 +75,27 @@ const CWD = path.resolve(opt('--cwd', process.cwd()))
 const STATE = path.resolve(opt('--state', path.join(ARGS.runDir || ARGS.historyPack || '.', '.runner')))
 fs.mkdirSync(path.join(STATE, 'prompts'), { recursive: true })
 
+// One runner per run: whoever creates the file first. One started in the background takes over the place of its starter.
+const PIDFILE = path.join(STATE, 'runner.pid'), HANDED = process.env.CRUCIBLE_RUNNER_STARTED_BY
+delete process.env.CRUCIBLE_RUNNER_STARTED_BY
+for (let i = 0; !HANDED; i++) {
+  try { fs.writeFileSync(PIDFILE, String(process.pid), { flag: 'wx' }); break } catch (e) { if (e.code !== 'EEXIST' || i > 20) throw e }
+  const other = readPid(STATE)
+  if (working(other)) { console.log(JSON.stringify({ error: `a runner is already running for this run (pid ${other}); stop it first with --stop` })); process.exit(1) }
+  await pause(100)
+  if (readPid(STATE) === other) fs.rmSync(PIDFILE, { force: true })      // still that number and nobody behind it: left by a crash (another one: it was just handed on)
+}
+
 if (has('--detach')) {   // start the same command in the background and return at once
-  const old = readPid(STATE)
-  if (old && alive(old)) { console.log(JSON.stringify({ error: `a runner is already running for this run (pid ${old}); stop it first with --stop` })); process.exit(1) }
   const logFd = fs.openSync(path.join(STATE, 'runner.log'), 'a')
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...argv.filter(a => a !== '--detach')], { detached: true, stdio: ['ignore', logFd, logFd], cwd: CWD })
+  const child = spawn(process.execPath, [SELF, ...argv.filter(a => a !== '--detach')], { detached: true, stdio: ['ignore', logFd, logFd], cwd: CWD, env: { ...process.env, CRUCIBLE_RUNNER_STARTED_BY: String(process.pid) } })
+  if (child.pid) fs.writeFileSync(PIDFILE, String(child.pid)); else fs.rmSync(PIDFILE, { force: true })
   child.unref()
-  console.log(JSON.stringify({ started: true, pid: child.pid, state: STATE, log: path.join(STATE, 'runner.log'), status: `node ${fileURLToPath(import.meta.url)} --status ${STATE}` }))
+  console.log(JSON.stringify({ started: true, pid: child.pid, state: STATE, log: path.join(STATE, 'runner.log'), status: `node ${SELF} --status ${STATE}` }))
   process.exit(0)
 }
 
-fs.writeFileSync(path.join(STATE, 'runner.pid'), String(process.pid))
+if (HANDED) fs.writeFileSync(PIDFILE, String(process.pid))
 try { fs.rmSync(path.join(STATE, 'output.json'), { force: true }) } catch {}
 const JOURNAL = path.join(STATE, 'journal.jsonl')
 const journal = e => fs.appendFileSync(JOURNAL, JSON.stringify(e) + '\n')
@@ -85,15 +105,13 @@ const progress = m => { const line = `${new Date().toISOString().slice(0, 19)}Z 
 const sha = s => crypto.createHash('sha256').update(s).digest('hex')
 const stable = v => Array.isArray(v) ? `[${v.map(stable).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',')}}` : JSON.stringify(v === undefined ? null : v)
 const cache = new Map()
-{ const labelOf = {}
-  for (const e of jsonl(JOURNAL)) {
-    if (e.type === 'started') labelOf[e.agentId] = e
-    if (e.type === 'result' && e.result !== null && e.result !== undefined && e.key) cache.set(e.key, e.result) } }
+for (const e of jsonl(JOURNAL)) if (e.type === 'result' && e.result !== null && e.result !== undefined && e.key) cache.set(e.key, e.result)
 let seq = jsonl(JOURNAL).filter(e => e.type === 'started').length, live = 0, replayed = 0, ran = 0, failed = 0, PHASE = ''
 const waiting = []
 const acquire = () => live < JOBS ? (live++, Promise.resolve()) : new Promise(r => waiting.push(r))
 const release = () => { const next = waiting.shift(); if (next) next(); else live-- }
 const children = new Set()
+let stopping = false
 
 function runOnce(id, o, promptFile, schemaFile) {
   return new Promise(resolve => {
@@ -102,11 +120,12 @@ function runOnce(id, o, promptFile, schemaFile) {
     if (o.model) a.push('--model', o.model)
     if (o.effort) a.push('--effort', o.effort)
     if (schemaFile) a.push('--schema-file', schemaFile)
-    const c = spawn(AGENT_CMD[0], a, { stdio: ['ignore', 'ignore', 'pipe'], cwd: CWD })
+    const c = spawn(AGENT_CMD[0], a, { stdio: ['ignore', 'ignore', 'pipe'], cwd: CWD, detached: true })      // a group of its own, so that a stop also ends what the agent started
     children.add(c)
     let err = ''
     c.stderr.on('data', d => { err = (err + d).slice(-2000) })
     c.on('close', () => { children.delete(c)
+      if (stopping) return      // no answer, no failure either: the script must not go on
       let r = null
       try { r = JSON.parse(fs.readFileSync(out, 'utf8')) } catch {}
       resolve(r || { ok: false, kind: 'provider', error: `the agent process returned nothing${err ? ': ' + err.replace(/\s+/g, ' ').slice(-300) : ''}` }) })
@@ -162,18 +181,21 @@ const workflow = async (ref, a) => {
   return compile(path.resolve(CWD, ref.scriptPath))(a, budget, agent, parallel, pipeline, phase, log, async () => { throw new Error('workflow() inside a script started by workflow() is not available') })
 }
 
-let stopping = false
-for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { if (stopping) return; stopping = true
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, async () => { if (stopping) return; stopping = true
   progress(`stopped (${sig}): ${children.size} agent(s) were mid-flight and are lost; finished ones are kept`)
-  for (const c of children) { try { c.kill('SIGTERM') } catch {} }
-  try { fs.rmSync(path.join(STATE, 'runner.pid'), { force: true }) } catch {}
+  const groups = [...children].map(c => c.pid).filter(Boolean)
+  const tell = s => groups.filter(p => { try { process.kill(-p, s); return true } catch (e) { return e.code === 'EPERM' } }).length
+  tell('SIGTERM')
+  for (let i = 0; i < 60 && tell(0); i++) await pause(50)
+  tell('SIGKILL')
+  try { fs.rmSync(PIDFILE, { force: true }) } catch {}
   process.exit(130) })
 
 const fn = compile(ENGINE)
 progress(`runner: ${path.basename(ENGINE)} with ${PROVIDER} agents, up to ${JOBS} at once; ${cache.size} finished agent(s) from earlier launches can be replayed`)
 let result, error = null
 try { result = await fn(ARGS, budget, agent, parallel, pipeline, phase, log, workflow) } catch (e) { error = String((e && e.stack) || e) }
-try { fs.rmSync(path.join(STATE, 'runner.pid'), { force: true }) } catch {}
+try { fs.rmSync(PIDFILE, { force: true }) } catch {}
 if (error) { progress(`the script failed: ${error.split('\n')[0]}`); console.error(error); process.exit(1) }
 const OUT = path.join(STATE, 'output.json')
 fs.writeFileSync(OUT, JSON.stringify({ result, transcriptDir: STATE }))

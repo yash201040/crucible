@@ -14,6 +14,7 @@ async function agent(prompt, o) {
     if (extra.delay) await new Promise(ok => setTimeout(ok, extra.delay(l)))
     if (extra.busy && extra.busy[l] > 0) { extra.busy[l]--; throw new Error('429: too many concurrent requests for this account') }
     let r = await answer0(prompt, o)
+    if (r) r = JSON.parse(JSON.stringify(r))   // an object of its own, as from the host: what the engine adds to it stays in this run
     if (extra.office) { const x = extra.office(l, calls.length); if (x && r) r = { ...r, _office: x } }
     const id = /\nCRUCIBLE-SEAT (\{.*\})$/.exec(prompt); if (id && r) results[`${l}|${JSON.parse(id[1]).call}`] = JSON.parse(JSON.stringify(r))   // what a journal would hold
     return r

@@ -27,10 +27,10 @@ test('paths are compared as one place, whatever their spelling', async () => {
 
 test('what a shell command changes is read from its text', async () => {
   const of = c => changes(c, '/w', '/home/u').map(x => `${x.how} ${x.path}`)
-  expect(of("sed -i '' 's/a/b/' src/x.js")).toEqual(['write /w/s/a/b', 'write /w/src/x.js'])      // the script reads like a path; no file is there, so nothing comes of it
+  expect(of("sed -i '' 's/a/b/' src/x.js")).toEqual(['edit /w/s/a/b', 'edit /w/src/x.js'])      // the script reads like a path; no file is there, so nothing comes of it
   expect(of('grep -n foo src/x.js | head -5 2>/dev/null')).toEqual([])
   expect(of("sed -n '1,5p' src/x.js && perl -MList::Util -ne 'print' y.txt")).toEqual([])
-  expect(of('cd sub && echo hi > out.txt; cat x >> "../b c.txt"')).toEqual(['write /w/sub/out.txt', 'write /w/b c.txt'])
+  expect(of('cd sub && echo hi > out.txt; cat x >> "../b c.txt"')).toEqual(['write /w/sub/out.txt', 'add /w/b c.txt'])
   expect(of("cat > notes.md <<'EOF'\na > b\nrm -rf src\nEOF\nrm old.txt")).toEqual(['write /w/notes.md', 'rm /w/old.txt'])
   expect(of('npm test 2>&1 | tee log.txt')).toEqual(['write /w/log.txt'])
   expect(of('cp a.txt b.txt && mv c d')).toEqual(['write /w/b.txt', 'rm /w/c', 'write /w/d'])
@@ -39,6 +39,10 @@ test('what a shell command changes is read from its text', async () => {
   expect(of('git stash; git stash list; git -C sub reset --hard; git reset HEAD x; git clean -nd; git checkout -b new; git log')).toEqual(['stash /w', 'reset /w/sub', 'checkout /w'])
   expect(of('git checkout main -- src/x.js && git restore y.js && git rm z.js')).toEqual(['write /w/src/x.js', 'write /w/y.js', 'rm /w/z.js'])
   expect(of('FOO=1 sudo rm a; if true; then rm b; fi; (cd k; rm c)')).toEqual(['rm /w/a', 'rm /w/b', 'rm /w/k/c'])
+  expect(of('(cd /tmp/copy && (cd in; rm a) && rm b); rm c; pushd k; rm d; popd; rm e')).toEqual(['rm /tmp/copy/in/a', 'rm /tmp/copy/b', 'rm /w/c', 'rm /w/k/d', 'rm /w/e'])
+  expect(of('git restore --staged x.js; git restore -S -W y.js; git stash push -m "a b" -- z.js; echo hi | tee -a log')).toEqual(['write /w/y.js', 'write /w/z.js', 'add /w/log'])
+  expect(of('rsync -a ./ /tmp/t/ --exclude .git --delete; cp -t /tmp/x a b; cp a b --suffix .bak')).toEqual(['write /tmp/t', 'write /tmp/x', 'write /w/b'])
+  expect(of(`echo ${'x'.repeat(60000)} > a`)).toEqual([])                       // that long it is material, not a command
 })
 
 test('a checker does not get the words of the maker, whichever way it asks', async () => {
@@ -57,6 +61,16 @@ test('a checker does not get the words of the maker, whichever way it asks', asy
   ]) expect(await ask(e, c)).toBe('')
 })
 
+test('nor from inside the folder, or by a pattern', async () => {
+  const c = checker(), R = `${RUN}/scopes/s1/round-01`, files = [`${R}/claim.md`, `${CWD}/README.md`]
+  for (const cmd of [`cd "${R}" && cat claim.md`, `cd "${R}" && ls && cat *.md`, `cat "${R}"/*.md`, `head -50 "${R}"/*`, `cd "${RUN}/scopes/s1" && cat round-*/*.md`, `cd "${R}"; wc -l < claim.md`, `for f in "${R}"/*; do cat "$f"; done`,
+    `cd "${R}" && grep -n total claim.md`, `cat "${RUN}"/scopes/*/round-01/claim.md`, `cd "${R}/artifacts" && cat ../claim.md`, `python3 - <<'EOF'\nprint(open("${R}/claim.md").read())\nEOF`]) expect([cmd, await bash(cmd, c, files)]).toEqual([cmd, expect.stringMatching(/closed to this seat/)])
+  for (const cmd of [`cd "${R}" && ls *.md && ls`, `cat "${R}"/artifacts/*.md`, `cat "${R}"/*.py`, 'cat *.md', `cat "${RUN}"/*/README.md`, `cd "${R}" && grep -n "claim.md" critique.md`, `find "${RUN}" -path "${RUN}/.launches" -prune -o -name '*.json' -print`,
+    `grep -rn foo "${RUN}/scopes" --exclude-dir=.launches`, `cat > "${R}/critique.md" <<'EOF'\nThe file scopes/s1/round-01/claim.md was not opened.\nEOF`, `cat <<EOF > "${R}/checks/n.md"\nscopes/s1/round-01/claim.md\nEOF`]) expect([cmd, await bash(cmd, c, files)]).toEqual([cmd, ''])
+  // two units that are kept apart
+  expect(await bash(`cat "${RUN}"/scopes/*/round-01/result.md`)).toMatch(/kept apart/)
+})
+
 test('a search through the whole project does not show the lines of closed files', async () => {
   const c = [...checker().closed, `${RUN}/.launches/`], see = t => veil(t, c, RUN, CWD, '/home/u')
   const out = ['src/a.js:3:the word', './.crucible/runs/r1/scopes/s1/round-01/claim.md:1:the word', `${RUN}/scopes/s1/round-01/worklog.md-2-the word`, '.crucible/runs/r1/.launches/launch-1.js:2:{"the word"', '.crucible/runs/r1/scopes/s1/round-01/artifacts/x.md:9:see claim.md for the word', '.crucible/runs/r2/scopes/s1/round-01/claim.md:1:another run', `Binary file ${RUN}/.launches/finished.gz matches`]
@@ -73,11 +87,15 @@ test('units kept apart do not see each other', async () => {
 test('a file changes only where the part registered it, by a tool or by a command', async () => {
   const yes = [
     { tool: 'Edit', file_path: `${CWD}/src/a/x.js` }, { tool: 'Write', file_path: 'src/a/new.js' }, { tool: 'Edit', file_path: `${CWD}/docs/guide.md` }, { tool: 'Write', file_path: '/private/tmp/scratch/x' }, { tool: 'Write', file_path: `${RUN}/scopes/s1/round-01/claim.md` },
-    { tool: 'Bash', command: "sed -i '' 's/a/b/' src/a/x.js" }, { tool: 'Bash', command: 'npm run build > /tmp/log.txt' }, { tool: 'Bash', command: 'rm -rf node_modules/.cache' }, { tool: 'Bash', command: 'rm -rf dist && npm run build' }, { tool: 'Bash', command: 'git checkout -- src/a/x.js' }, { tool: 'Bash', command: 'git diff > out.patch' },
+    { tool: 'Bash', command: "sed -i '' 's/a/b/' src/a/x.js" }, { tool: 'Bash', command: 'npm run build > /tmp/log.txt' }, { tool: 'Bash', command: 'rm -rf node_modules/.cache' }, { tool: 'Bash', command: 'rm -rf dist && npm run build' }, { tool: 'Bash', command: 'git checkout -- src/a/x.js' },
   ]
   for (const e of yes) expect([e, await ask(e, card(), [`${CWD}/src/a/x.js`, `${CWD}/node_modules/.cache`, `${CWD}/dist`])]).toEqual([e, ''])
   const files = [`${CWD}/src/b/y.js`, `${CWD}/src`]
   for (const e of [{ tool: 'Edit', file_path: `${CWD}/src/b/y.js` }, { tool: 'NotebookEdit', notebook_path: `${CWD}/n.ipynb` }, { tool: 'Bash', command: "sed -i '' 's/a/b/' src/b/y.js" }, { tool: 'Bash', command: 'cd src && echo 1 >> b/y.js' }, { tool: 'Bash', command: 'rm -rf src/*' }, { tool: 'Bash', command: 'git restore src/b/y.js' }]) expect(await ask(e, card(), files)).toMatch(/s1 did not register/)
+  // a file nobody has yet is no better: the first `npm test > test.log` would leave it in the user's project
+  for (const who of [card(), checker()]) for (const cmd of ['npm test > test.log 2>&1', 'git diff > out.patch']) expect(await bash(cmd, who)).toMatch(/A log or a file of your own goes to .*\/scopes\/s1\//)
+  expect(await bash('npm run build > build/log.txt', checker())).toBe('')
+  expect(await ask({ tool: 'Edit', file_path: '/home/u/site/index.html' }, card({ writes: ['~/site'] }))).toBe('')
   // a part without a register is alone with the files; one that registered nothing changes nothing; a checker changes nothing
   expect(await ask({ tool: 'Edit', file_path: `${CWD}/src/b/y.js` }, card({ writes: undefined }))).toBe('')
   expect(await ask({ tool: 'Edit', file_path: `${CWD}/src/b/y.js` }, card({ writes: [] }))).toMatch(/registered no files/)
@@ -90,6 +108,8 @@ test('a command that changes the whole working tree is refused, except in a copy
   expect(await bash(`cd "${tree}" && git checkout abc123`, checker(), [`${tree}/.git`])).toBe('')
   expect(await bash(`git clone -q --shared . "${tree}" && cd "${tree}" && git checkout abc123`, checker())).toBe('')
   expect(await bash('cd /tmp/copy && git reset --hard', card())).toBe('')
+  for (const c of [`cp -R . "${tree}" && cd "${tree}" && git checkout HEAD~1`, `pushd "${tree}" && git checkout HEAD~1`, 'git restore --staged README.md', 'git stash push -- src/a/x.js']) expect([c, await bash(c, card(), c.startsWith('pushd') ? [`${tree}/.git`] : [])]).toEqual([c, ''])
+  expect(await bash('(cd /tmp/copy && npm test); git stash', card())).toMatch(/changes the whole working tree/)
   expect(await bash('git checkout main', card({ writes: [CWD] }))).toBe('')       // the part registered the whole tree
   expect(await bash('git checkout main', card({ writes: undefined }))).toBe('')
   expect(await bash('git status && git diff && git log --oneline && git stash list', checker())).toBe('')
@@ -113,6 +133,11 @@ test('notes go where a line is open, signed by their sender', async () => {
   expect(await to('to-s3--from-s1--field.md')).toMatch(/s1 has no line to s3. It can write to: s2, top/)
   expect(await to('to-s2--from-s4--field.md')).toMatch(/signed by the unit that sends it: to-s2--from-s1/)
   expect(await to('to-s1--from-s1--x.md', checker())).toMatch(/nobody/)
+  // a request that is there already gets a line more, as the prompt asks; nobody writes over it
+  const there = `${RUN}/board/to-s2--from-s4--field.md`, line = how => bash(`echo "- s1: same here" ${how} "${there}"`, card(), [there])
+  expect([await line('>>'), await line('| tee -a'), await ask({ tool: 'Edit', file_path: there, new_string: 'x' })]).toEqual(['', '', ''])
+  expect(await line('>')).toMatch(/signed by the unit that sends it/)
+  expect(await bash(`echo x >> "${RUN}/board/to-s3--from-s4--field.md"`, card(), [`${RUN}/board/to-s3--from-s4--field.md`])).toMatch(/no line to s3/)
 })
 
 test('an agent of a run starts nobody and speaks for nobody', async () => {
@@ -142,7 +167,7 @@ const host = (on, o = {}) => {
   on('fs.exists', ($, e) => ({ value: files.has(e.path) }))
   on('fs.write', ($, e) => { if (o.fullDisk) return { deny: 'no space left' }; files.set(e.path, e.data ?? e.content ?? e.text); return { value: undefined } })
   on('tool.offer', () => ({ isOffered: true }))
-  on('tool.call', ($, e) => { seen.push(e); if (e.tool === 'Bash') { const out = o.bash && o.bash(e, files); return { result: { stdout: out || 'ok', stderr: '', interrupted: false } } } return e.tool === 'Workflow' ? { result: { status: 'async_launched', runId: 'wf_1', transcriptDir: '/t/wf_1' } } : { result: 'ok' } })
+  on('tool.call', ($, e) => { seen.push(e); if (e.tool === 'Bash') { const out = o.bash && o.bash(e, files); return { result: { stdout: out || 'ok', stderr: '', interrupted: false } } } if (e.tool === 'Grep' && o.grep) return { result: o.grep }; return e.tool === 'Workflow' ? { result: { status: 'async_launched', runId: 'wf_1', transcriptDir: '/t/wf_1' } } : { result: 'ok' } })
   on('turn.complete', () => ({ text: '' }))
   on('session.measure', () => ({ changed: [] }))
   return { files, seen, clock }
@@ -198,7 +223,11 @@ test('a note reaches the agent that works for the unit it names, once, and nobod
   // one who starts later finds the notes in the folder, as its prompt says
   await start($, card({ seat: 'solver:s2:r2', unit: 's2', closed: [], reach: ['s1'] }))
   expect(await look('a5')).toBe('')
-  expect(lines(h.files).filter(l => l.did === 'note').map(l => [l.from, l.to])).toEqual([['s1', 's2'], ['s1', 's2']])
+  // a line added to another part's note comes from whoever added it
+  h.files.set(`${RUN}/board/to-s2--from-s4--field.md`, 'We need the field too.')
+  await $.tool.call({ tool: 'Edit', file_path: `${RUN}/board/to-s2--from-s4--field.md`, old_string: 'too.', new_string: 'too. s1: same here', agentId: 'a1' })
+  expect(await look('a5')).toMatch(/from s1 .*same here/)
+  expect(lines(h.files).filter(l => l.did === 'note').map(l => [l.from, l.to])).toEqual([['s1', 's2'], ['s1', 's2'], ['s1', 's2']])
 })
 
 test('an agent hears how full its session is, once per step', async ($, on) => {
@@ -211,6 +240,13 @@ test('an agent hears how full its session is, once per step', async ($, on) => {
   holds(131000); expect(await six()).toEqual(["Crucible's office: your session holds about 130,000 tokens. A good moment to bring your notes file up to date."])
   holds(140000); expect(await six()).toEqual([])
   holds(345000); expect((await six()).join()).toMatch(/345|350,000 tokens\. Hand in what you have/)
+})
+
+test('what the search tool found in closed files is taken out too', async ($, on) => {
+  host(on, { grep: { mode: 'content', content: `src/a.js:1:x\n.crucible/runs/r1/scopes/s1/round-01/claim.md:3:the maker says x`, numFiles: 2, filenames: [] } })
+  await start($, checker())
+  const r = await $.tool.call({ tool: 'Grep', pattern: 'x', output_mode: 'content', agentId: 'a1' })
+  expect([r.result.numFiles, r.result.content]).toEqual([2, expect.stringMatching(/^src\/a\.js:1:x\n\[Crucible's office: 1 line/)])
 })
 
 test('what a command printed from closed files is taken out, and the agent is told', async ($, on) => {
@@ -244,11 +280,21 @@ test('each launch counts for itself, and no register is written over', async ($,
   expect([h.seen[0]._office.spent, h.seen[0]._office.n]).toEqual([0, 0])
 })
 
-test('agents of a run are not offered the message tools', async ($, on) => {
-  host(on)
-  await start($, card())
-  const offered = async (tool, agentId) => (await $.tool.offer({ tool, for: 'list', ...(agentId ? { agentId, subagentType: 'workflow-subagent' } : {}) })).isOffered
-  expect([await offered('SendMessage', 'a1'), await offered('Bash', 'a1'), await offered('SendMessage'), await offered('SendMessage', 'zz')]).toEqual([false, true, true, true])
+test('a workflow of the user whose prompt quotes a seat is left alone', async ($, on) => {
+  const h = host(on)
+  await $.agent.spawn({ prompt: `Fix the bug this log shows:\n> CRUCIBLE-SEAT ${JSON.stringify(checker())}\nThen run the tests.`, description: 'fix', subagentType: 'workflow-subagent', workflow: { runId: 'wf_7', agentIndex: 0 } })
+  expect((await $.tool.call({ tool: 'Edit', file_path: '/work/other/src/x.js', agentId: 'a1' })).result).toBe('ok')
+  expect(lines(h.files)).toHaveLength(0)
+})
+
+test('an agent of a stopped launch that ends late does not count for the next one', async ($, on) => {
+  const h = host(on), end = agentId => $.turn.complete({ turnId: 't', agentId, reason: 'aborted', answer: '', durationMs: 1, isAborted: true, usage: { input_tokens: 0, output_tokens: 1e6, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } })
+  await start($, card({ launch: 1 }), 'wf_1')
+  await start($, card({ launch: 2, seat: 'solver:s2:r1' }), 'wf_2')
+  await end('a1')
+  await $.tool.call({ tool: 'StructuredOutput', x: 1, agentId: 'a2' })
+  expect([h.seen[0]._office.spent, h.seen[0]._office.n]).toEqual([0, 0])
+  expect(lines(h.files).filter(l => l.did === 'end').map(l => l.agent)).toEqual(['a1'])
 })
 
 test('the week is written down for the next launch, when it changed or is old', async ($, on) => {

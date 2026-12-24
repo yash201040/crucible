@@ -152,16 +152,18 @@ def update(run: Path, hid: str, **fields) -> dict:
         return r
 
 
-def alive(pid) -> bool:
+def alive(pid, *marks) -> bool:
+    """Is this process there? With marks: and is it the one we started. A number left by a crash or a restart may belong to
+    another program by now, and that one must neither be ended nor taken for a helper."""
     if not pid:
         return False
     try:
         os.kill(int(pid), 0)
-        return True
+        return all(m in _command(pid) for m in marks)
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True
+        return not marks
     except Exception:
         return False
 
@@ -169,6 +171,14 @@ def alive(pid) -> bool:
 def spent(recs: list, cfg: dict) -> float:
     """Weighted agents used by finished helpers plus what is held for the ones still working."""
     return sum((r.get("eq") if r.get("status") not in LIVE else None) or (cfg["reserve"] if r.get("status") in LIVE else 0) for r in recs)
+
+
+def _command(pid) -> str:
+    try:
+        return Path(f"/proc/{int(pid)}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+    except OSError:
+        r = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(int(pid))], capture_output=True, text=True, timeout=10)
+        return r.stdout
 
 
 def anchor_pid():
@@ -514,8 +524,8 @@ def cmd_wait(run: Path, ids: list, wait_minutes: float) -> int:
 def _sweep(run: Path, recs: list):
     """A helper whose supervisor died without closing it: end its session and say so."""
     for r in recs:
-        if r and r.get("status") in LIVE and r.get("sup_pid") and not alive(r["sup_pid"]) and now() - r.get("created", 0) > 3:
-            if r.get("pid") and alive(r["pid"]):
+        if r and r.get("status") in LIVE and r.get("sup_pid") and not alive(r["sup_pid"], "_supervise", r["id"]) and now() - r.get("created", 0) > 3:
+            if alive(r.get("pid"), r.get("session") or "-"):
                 _kill(r["pid"])
             _settle(run, r["id"], None, "orphaned", "its supervisor was gone", config(run))
 
@@ -530,9 +540,9 @@ def _stop(run: Path, recs: list, why: str, wait: float = 25):
     for r in live:                                 # a supervisor that did not act: end the session directly
         cur = record(run, r["id"]) or {}
         if cur.get("status") in LIVE:
-            if cur.get("pid") and alive(cur["pid"]):
+            if alive(cur.get("pid"), cur.get("session") or "-"):
                 _kill(cur["pid"])
-            if cur.get("sup_pid") and alive(cur["sup_pid"]):
+            if alive(cur.get("sup_pid"), "_supervise", cur["id"]):
                 _kill(cur["sup_pid"])
             _settle(run, r["id"], None, "stopped", why, config(run))
     return len(live)

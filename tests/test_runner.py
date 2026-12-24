@@ -131,6 +131,64 @@ class Runner(unittest.TestCase):
         self.assertEqual(json.loads(r.stdout.strip().splitlines()[-1])["replayed"], done)
 
 
+class Processes(unittest.TestCase):
+    """What a stop, a crash and a second start do to processes; the agent script is the real one."""
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp(dir=TMP)).resolve(); self.rd = self.d / "run"; self.rd.mkdir(); self.pids = self.d / "pids"
+        (self.d / "bin").mkdir(); c = self.d / "bin" / "codex"
+        c.write_text(f"#!/bin/sh\ntrap '' TERM\necho $$ >> '{self.pids}'\nwhile :; do sleep 1; done\n"); c.chmod(0o755)       # works on, and does not listen
+        (self.d / "one.js").write_text("export const meta = { name: 's', description: 'd' }\nreturn { runDir: args.runDir, results: [await agent('work', { label: 'work' }), await agent('more', { label: 'more' })] }\n")
+        (self.d / "args.json").write_text(json.dumps({"runDir": str(self.rd)}))
+        self.env = {**{k: v for k, v in os.environ.items() if k != "CRUCIBLE_AGENT_CMD"}, "PATH": f"{self.d / 'bin'}:{os.environ['PATH']}"}
+        self.cmd = ["node", str(RUNNER), "--args", str(self.d / "args.json"), "--engine", str(self.d / "one.js"), "--provider", "codex"]
+
+    def tearDown(self):
+        subprocess.run(["node", str(RUNNER), "--stop", str(self.rd)], capture_output=True)
+        for p in self.at_work():
+            os.kill(p, 9)
+
+    def at_work(self):
+        def there(p):
+            try:
+                os.kill(p, 0); return True
+            except ProcessLookupError:
+                return False
+        return [p for p in map(int, self.pids.read_text().split()) if there(p)] if self.pids.exists() else []
+
+    def until(self, cond, seconds=15):
+        end = time.time() + seconds
+        while time.time() < end and not cond():
+            time.sleep(0.05)
+        return cond()
+
+    def test_a_stop_ends_what_the_agents_started_and_starts_no_other(self):
+        json.loads(subprocess.run(self.cmd + ["--detach"], capture_output=True, text=True, env=self.env).stdout)
+        self.assertTrue(self.until(self.at_work))
+        self.assertTrue(json.loads(subprocess.run(["node", str(RUNNER), "--stop", str(self.rd)], capture_output=True, text=True).stdout)["stopped"])
+        self.assertEqual((self.at_work(), len(self.pids.read_text().split())), ([], 1))
+        self.assertEqual([e["type"] for e in lines(self.rd / ".runner" / "journal.jsonl")], ["started"])       # lost, not failed: a relaunch runs it again
+
+    def test_a_number_left_by_a_crash_ends_nobody_elses_program_and_blocks_no_start(self):
+        other = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        try:
+            (self.rd / ".runner").mkdir(); (self.rd / ".runner" / "runner.pid").write_text(str(other.pid))
+            for flag, key in (("--stop", "stopped"), ("--status", "running")):
+                self.assertFalse(json.loads(subprocess.run(["node", str(RUNNER), flag, str(self.rd)], capture_output=True, text=True).stdout)[key])
+            self.assertTrue(json.loads(subprocess.run(self.cmd + ["--detach"], capture_output=True, text=True, env=self.env).stdout)["started"])
+            self.assertIsNone(other.poll())
+        finally:
+            other.kill(); other.wait()
+
+    def test_of_two_starts_at_once_one_works(self):
+        ps = [subprocess.Popen(self.cmd + ["--detach"], stdout=subprocess.PIPE, text=True, env=self.env) for _ in range(3)]
+        said = [json.loads(p.communicate(timeout=30)[0]) for p in ps]
+        self.assertEqual(sum(1 for s in said if s.get("started")), 1, said)
+        self.assertTrue(self.until(self.at_work)); time.sleep(0.5)
+        self.assertEqual(len(self.pids.read_text().split()), 1)
+        r = subprocess.run(self.cmd, capture_output=True, text=True, env=self.env, timeout=30)      # in the foreground too
+        self.assertEqual((r.returncode, "already running" in r.stdout), (1, True))
+
+
 # a stand-in `codex`: records its arguments, then answers as told by the test
 FAKE = TMP / "bin" / "codex"
 FAKE.parent.mkdir()

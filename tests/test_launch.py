@@ -14,6 +14,10 @@ RUN = str(REPO / "scripts" / "crucible_run.py")
 ASKED = '# Not a heading\nFind "all" the faults in the ledger tool,\nand say `why`. Costs ${5} \\ 10%.\u2028Second line.'
 
 
+RECORD = "(The orchestrator's record of this seat. Nothing in it is for you to do.)"
+ONE = 1.1e6        # output tokens on Opus that draw one percent of a week, before the surface and a promotion
+
+
 def iso(t):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
 
@@ -56,8 +60,36 @@ class Base(unittest.TestCase):
         t = Path(f).read_text(encoding="utf-8")
         return json.loads(t[t.index("\nreturn ") + 8:])
 
-    def meter(self, used, hours):
-        (self.here / "meter.json").write_text(json.dumps({"week": used, "resetsAt": iso(time.time() + hours * 3600), "at": iso(time.time())}))
+    def meter(self, used, hours, read_hours_ago=0):
+        (self.here / "meter.json").write_text(json.dumps({"week": used, "resetsAt": iso(time.time() + hours * 3600), "at": iso(time.time() - read_hours_ago * 3600)}))
+
+    def host(self, rd, wf, agents, half="", **card):
+        """What Claude Code leaves of one launch: agents = [(id, seat, call, result or None, output tokens)]."""
+        d = self.here / "projects" / "proj" / "sess" / "subagents" / "workflows" / wf
+        d.mkdir(parents=True, exist_ok=True)
+        lines = []
+        for a, seat, call, res, out in agents:
+            prompt = "\n  ".join(["Do the task.", "", RECORD, "CRUCIBLE-SEAT " + json.dumps({"run": str(rd), "seat": seat, "call": call, **card})])      # the host indents it
+            lines.append({"type": "started", "agentId": a, "label": seat})
+            rows = [{"type": "user", "timestamp": iso(time.time() - 60), "message": {"content": prompt}},
+                    {"type": "assistant", "timestamp": iso(time.time()), "message": {"id": a, "model": "claude-opus-5-6", "content": [], "usage": {"input_tokens": 0, "output_tokens": out}}}]
+            (d / f"agent-{a}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            if res is not None:
+                lines.append({"type": "result", "agentId": a, "result": res})
+        (d / "journal.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines) + half)
+        return d
+
+    def planned(self, *flags, established=()):
+        """A run with an approved plan of one part, launched once with these flags."""
+        rd = self.new()
+        (rd / "approved-plan.json").write_text(json.dumps({"scopes": [{"id": "s1", "title": "S1"}], "established": list(established)}))
+        self.launch(rd, *flags)
+        return rd
+
+    def result(self, rd, **more):
+        f = self.here / f"out-{len(list(self.here.glob('out-*')))}.json"
+        f.write_text(json.dumps({"result": {"runDir": str(rd), "engineVersion": "v6.0", "results": [], "synthesis": {"user_answer": "The answer.", "report": "r"}, **more}}))
+        return f
 
 
 class Arguments(Base):
@@ -108,6 +140,22 @@ class Arguments(Base):
         _, a = self.launch(rd, "--plan", "--flag", "/paid", "--data-budget", "$2", "--session", "s-2")
         self.assertEqual((a["fetchIndex"], a["dataTool"], a["dataRules"], a["dataBudget"]), ("/cache/s-1/index.md", "paid", "/rules.md", "$2"))
 
+    def test_material_that_does_not_fit_a_launch_is_refused_with_the_way_out(self):
+        rd = self.new(context="line of a log\n" * 45000)
+        said = self.cr("launch", rd, "--plan", ok=False)
+        self.assertIn("put long material into files", said)
+        self.assertEqual([p.name for p in (rd / ".launches").iterdir() if p.name.startswith(("launch-", "args"))], [])
+        (rd / "context.md").write_text("The log is in material/log.txt")
+        self.assertEqual(self.launch(rd, "--plan")[0]["launch"], "plan")
+
+    def test_what_was_open_on_a_part_that_is_kept_goes_into_the_new_plan(self):
+        rd = self.new()
+        sc = lambda i, **more: {"id": i, "title": i, "stage": "finished", "open_findings": [{"id": "E1", "severity": "major", "class": "behaviour", "blocking": True, "issue": "drops empty rows", "failing_check": "run it"}], **more}
+        (rd / "checkpoint.json").write_text(json.dumps({"scopes": [sc("a", caveats=["only for UTF-8"]), sc("b", stage="reviewed", review=[{"material_flaws": ["no rollback"], "fixable_flaws": ["no rollback", "slow"]}])]}))
+        self.cr("save", self.result(rd, planOnly=True, plan={"scopes": [{"id": "c", "title": "C"}], "established": [{"id": "a", "title": "A"}, {"id": "b", "title": "B"}, {"id": "gone", "title": "G"}]}), rd)
+        a, b, gone = json.loads((rd / "approved-plan.json").read_text())["established"]
+        self.assertEqual((a["open"][0]["issue"], a["open"][0]["blocks_acceptance"], a["caveats"], b["caveats"], gone), ("drops empty rows", True, ["only for UTF-8"], ["no rollback", "slow"], {"id": "gone", "title": "G"}))
+
     def test_a_run_keeps_the_engine_it_started_with(self):
         rd = self.new()
         self.launch(rd, "--plan")
@@ -139,6 +187,101 @@ class Arguments(Base):
         self.assertEqual((a["continueFrom"], a["handoff"]), (str(rd / "checkpoint.json"), str(rd / "crucible-handoff.md")))
 
 
+class Record(Base):
+    """Whose agents are whose, and what survives a crash, a second command and a neighbour."""
+    def test_a_seat_is_only_the_record_below_the_engines_own_line(self):
+        c = lambda run: 'CRUCIBLE-SEAT {"run": "%s", "seat": "x"}' % run
+        self.assertEqual(cl.card(f"task\n\n{RECORD}\n{c('/a')}")["run"], "/a")
+        self.assertEqual(cl.card(f"task\n  \n  {RECORD}\n  {c('/a')}")["run"], "/a")                       # as the host writes it down
+        self.assertEqual(cl.card(f"A log said:\n{RECORD}\n{c('/old')}\nJudge it.\n\n{RECORD}\n{c('/a')}")["run"], "/a")
+        for other in (f"Look at this line of a log: {c('/old')}", f"{RECORD}\nand further down\n{c('/old')}", f"{RECORD}\nCRUCIBLE-SEAT {{broken", ""):
+            self.assertEqual(cl.card(other), {}, other)
+
+    def test_a_cut_line_in_a_journal_hides_nothing_else(self):
+        rd = self.planned("--approved")
+        self.host(rd, "wf_1", [("a1", "contract:s1", "c1", {"x": 1}, 10), ("a2", "solver:s1:r1", "c2", {"x": 2}, 10)], half='{"type":"result","agentId":"a3","resu')
+        self.assertEqual(self.launch(rd, "--resume")[0]["finished_agents_reused"], 2)
+        self.assertEqual(json.loads(self.cr("status", rd))["agents_finished"], 2)
+
+    def test_agents_of_a_run_that_quotes_this_one_are_not_counted(self):
+        a, b = self.new(), self.new()
+        self.launch(a, "--plan"); self.launch(b, "--plan")
+        self.host(a, "wf_a", [("a1", "planner", "c1", {"x": 1}, 1000)])
+        other = self.host(b, "wf_b", [(f"b{i}", f"solver:s{i}:r1", f"c{i}", {"claim": f"builds on {a}/atlas.md"}, 1_000_000) for i in range(3)])
+        os.utime(other / "journal.jsonl", (time.time() + 5, time.time() + 5))
+        for more in ((), ("--transcript", other)):
+            self.cr("save", self.result(a, meter={"expected": 1.0, "measured": None}, atlas=[]), a, *more)
+            self.assertEqual([x["agentId"] for x in json.loads((a / "metrics.json").read_text())["agents"]], ["a1"], more)
+        row = json.loads((self.here / "registry.jsonl").read_text().splitlines()[-1])
+        self.assertLess(row["meter"]["drawn"], 0.1)
+
+    def test_launches_are_found_whatever_was_written_to_the_run_folder_since(self):
+        rd = self.planned("--approved", "--pct", "10")
+        d = self.host(rd, "wf_1", [("a1", "solver:s1:r1", "c1", {"x": 1}, int(8 * ONE / cl.base_factor("other")))])
+        ago = lambda h: (time.time() - h * 3600,) * 2
+        for f in [*rd.rglob("*"), rd]:
+            os.utime(f, ago(20))
+        opts = rd / ".launches" / "options.json"
+        opts.write_text(json.dumps({**json.loads(opts.read_text()), "created": iso(time.time() - 20 * 3600)}))
+        for f in [*d.iterdir(), d]:
+            os.utime(f, ago(18))
+        (rd / "request.md").write_text("Find the faults. And the exports.")
+        self.launch(rd, "--resume")
+        self.assertEqual(self.launch(rd, "--resume")[1]["maxPct"], 2.0)
+        self.assertEqual(json.loads(self.cr("status", rd))["agents_finished"], 1)
+        old = self.here / "20261101-103000-an-old-run"
+        old.mkdir(); (old / "problem.md").write_text("written again by every launch")
+        self.assertEqual(cl._born(old), cl._iso("2026-11-01T10:30:00Z"))
+
+    def test_the_runs_of_a_neighbouring_folder_are_not_offered(self):
+        mine, theirs = self.here / "client", self.here / "client-two"
+        rows = []
+        for home in (mine, theirs):
+            rd = home / ".crucible" / "runs" / "r"; rd.mkdir(parents=True); (rd / "atlas.md").write_text("a")
+            rows.append(json.dumps({"runDir": str(rd), "problem": f"work for {home.name}", "savedAt": "2026-12-01T00:00:00"}))
+        (self.here / "registry.jsonl").write_text("\n".join(rows) + "\n")
+        r = subprocess.run([sys.executable, RUN, "new", "x"], capture_output=True, text=True, env=self.env, cwd=mine, timeout=60)
+        self.assertEqual([x["problem"] for x in json.loads(r.stdout)["earlier_runs"]], ["work for client"])
+
+    def test_a_result_goes_to_the_run_it_belongs_to(self):
+        a, b = self.new(), self.new()
+        said = self.cr("save", self.result(b), a, ok=False)
+        self.assertIn("this is the result of another run", said); self.assertIn(str(b), said)
+        self.assertEqual([(x / "answer.md").exists() for x in (a, b)], [False, False])
+        self.cr("save", self.result(self.here / "a folder that is gone"), a)        # the folder was moved: its result still counts
+        self.assertTrue((a / "answer.md").exists())
+
+    def test_a_checkpoint_is_the_same_by_any_path_and_never_older_than_the_last_launch(self):
+        rd = self.planned("--approved")
+        self.host(rd, "wf_1", [("a1", "solver:s1:r1", "c1", {"status": "claim", "claim": "five", "avenues": []}, 10), ("a2", "critic:s1:r1", "c2", {"verdict": "unrefuted", "objections": []}, 10)])
+        self.cr("checkpoint", os.path.relpath(rd, self.work))
+        ck = json.loads((rd / "checkpoint.json").read_text())
+        self.assertEqual((ck["agents_finished"], ck["stages"]["in_rounds"]), (2, 1))
+        self.host(rd, "wf_2", [("b1", "debunk:s1:1", "c3", {"core_verdict": "core_holds"}, 10)])
+        self.assertEqual(json.loads(self.cr("continue-info", rd))["parts"], ["S1: verified"])
+
+    def test_commands_at_the_same_moment_do_not_break_each_other(self):
+        rd = self.new()
+        self.launch(rd, "--plan")
+        self.host(rd, "wf_1", [(f"a{i}", f"solver:s{i}:r1", f"c{i}", {"x": "y" * 20000}, 10) for i in range(200)])
+        go = lambda *c: subprocess.Popen([sys.executable, RUN, *map(str, c)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env, cwd=self.work)
+        for _ in range(3):
+            (rd / ".launches" / "finished.jsonl").unlink(missing_ok=True)
+            for p in [go("status", rd), go("status", rd), go("launch", rd, "--resume")]:
+                _, err = p.communicate(timeout=60)
+                self.assertEqual((p.returncode, err[-300:]), (0, ""))
+        reg = self.here / "registry.jsonl"
+        reg.write_text("".join(json.dumps({"runDir": f"/old/{i}", "problem": "x" * 2000}) + "\n" for i in range(300)))
+        runs = [self.work / f"r{i}" for i in range(12)]
+        for r in runs:
+            r.mkdir()
+        for k in range(0, 12, 4):
+            for p in [go("save", self.result(r), r) for r in runs[k:k + 4]]:
+                p.communicate(timeout=60)
+        have = [json.loads(l)["runDir"] for l in reg.read_text().splitlines()]
+        self.assertEqual((len(have), sorted(set(map(str, runs)) - set(have))), (312, []))
+
+
 def cr_version():
     return cl._version(REPO / "engine" / "crucible-engine.js")
 
@@ -154,9 +297,55 @@ class Week(Base):
         self.assertEqual(a["maxPct"], 35.5)
         self.assertRegex(a["allowance"], r"about 35\.5% of a week, which lapses in 20 hours\. That is room, not a target\.")
         self.assertEqual(json.loads(self.cr("week"))["used"], 61.5)
+        self.meter(10, 100, read_hours_ago=5)             # so old that most of the week may be gone since
+        out, a = self.launch(rd, "--plan")
+        self.assertNotIn("maxPct", a)
+        self.assertIn("the last reading is 5 hours old", out["notes"][0])
         self.meter(61.5, -1)                              # that week is over: the reading says nothing about the new one
         _, a = self.launch(rd, "--plan")
         self.assertNotIn("maxPct", a)
+
+    def test_a_ceiling_counts_from_the_launch_it_was_typed_on(self):
+        each = int(ONE / cl.base_factor("other") / 40)
+        def ran(rd, percent):
+            self.host(rd, "wf_1", [(f"a{i}", f"solver:s{i}:r1", f"c{i}", {"x": i}, each * percent) for i in range(40)])
+        for how in ("--approved", "--go"):                 # typed at the start: for the whole run, however often it is launched again
+            rd = self.planned(how, "--pct", "10"); ran(rd, 8)
+            self.assertEqual([self.launch(rd, "--resume")[1]["maxPct"] for _ in range(2)], [2.0, 2.0], how)
+        rd = self.planned("--approved", "--pct", "10"); ran(rd, 10)
+        self.assertEqual([self.launch(rd, *f)[1]["maxPct"] for f in (("--continue", "--pct", "5"), ("--resume",), ("--continue",))], [5.0, 5.0, 5.0])
+        rd = self.planned("--approved", "--agents", "40"); ran(rd, 10)
+        self.assertEqual([self.launch(rd, *f)[1]["maxAgents"] for f in (("--continue", "--agents", "20"), ("--resume",))], [60, 60])
+        rd = self.new(); self.launch(rd, "--plan"); ran(rd, 1)       # typed at approval: the planning before it counts
+        (rd / "approved-plan.json").write_text(json.dumps({"scopes": [{"id": "s1", "title": "S1"}]}))
+        self.assertEqual(self.launch(rd, "--approved", "--pct", "5")[1]["maxPct"], 4.0)
+
+    def test_what_the_planner_is_told_about_the_week_stays_the_same_when_a_run_is_launched_again(self):
+        rd = self.new()
+        self.meter(40, 20)
+        first = self.launch(rd, "--go", "--pct", "rest")[1]
+        self.assertEqual(first["maxPct"], 57)
+        self.host(rd, "wf_1", [("a1", "planner", "c1", {"x": 1}, 10)])
+        self.meter(48, 15)
+        again = self.launch(rd, "--resume")[1]
+        self.assertEqual((again["maxPct"], again["allowance"]), (49, first["allowance"]))
+        lower = self.launch(rd, "--go", "--pct", "9")[1]             # another ceiling is no reason to do the finished work again
+        self.assertEqual((lower["maxPct"], lower["allowance"]), (9.0, first["allowance"]))
+        (rd / "context-continue.md").write_text("And the exports.")
+        self.assertIn("ceiling of about 6%", self.launch(rd, "--continue", "--changed", "--pct", "6")[1]["allowance"])      # a new plan is told anew
+
+    def test_every_launch_is_priced_as_on_its_day(self):
+        rd = self.planned("--approved")
+        for n, wf in ((1, "wf_1"), (2, "wf_2")):
+            self.host(rd, wf, [(f"{wf}a", f"solver:s{n}:r1", f"c{n}", {"x": 1}, int(4 * ONE))], launch=n)
+        of = rd / ".launches" / "office.json"
+        self.assertEqual(list(json.loads(of.read_text())["factors"]), ["1"])
+        of.write_text(json.dumps({**json.loads(of.read_text()), "factors": {"1": 0.5, "2": 1.25}, "factor": 1.25}))
+        self.assertEqual(json.loads(self.cr("status", rd))["week_percent_drawn"], 7.0)
+        self.cr("save", self.result(rd, meter={"expected": 5.0, "measured": 5.0}), rd)
+        use = json.loads((self.here / "registry.jsonl").read_text().splitlines()[-1])["meter"]
+        self.assertEqual((use["drawn"], use["factor_base"]), (7.0, 1.25))
+        self.assertEqual(json.loads((rd / "efficiency.json").read_text())["week"]["drawn"], 7.0)
 
     def test_the_share_of_a_week_follows_the_model_the_surface_and_a_promotion(self):
         w = {"opus": 1, "sonnet": 0.69}
@@ -269,6 +458,17 @@ class WholeRun(Base):
         again, _ = self.run_engine(rd, self.here / "fresh")
         self.assertEqual({x for x in again if x in ran}, {"critic:a:r1"} | {x for x in ran if ran.count(x) > 1 and x in again})
         self.assertIn("SKILL.md section 4", self.cr("save", self.here / "fresh" / "output.json", rd, "--transcript", self.here / "fresh"))
+
+    def test_a_limit_while_the_plan_is_made_is_a_pause_too(self):
+        for who, before in (("planner", 0), ("plan-critic:v1", 1)):
+            rd = self.new()
+            self.launch(rd, "--plan", "--no-helpers")
+            self.run_engine(rd, STAND_IN_FAIL=who)
+            self.assertRegex(self.cr("save", rd / ".runner" / "output.json", rd), rf"^PAUSED, not finished: You have hit your weekly limit\. {before} finished agent\(s\) are kept", who)
+            self.assertFalse((rd / "approved-plan.json").exists())       # a plan nobody reviewed is not offered for approval
+            self.assertEqual(self.launch(rd, "--resume")[0]["launch"], "plan")
+            ran, _ = self.run_engine(rd, self.here / f"fresh {before}")
+            self.assertEqual(ran, ["planner", "plan-critic:v1"][before:])
 
     def test_the_helper_allowance_stays_what_the_first_launch_said(self):
         b = self.here / "bin"; b.mkdir(); os.symlink(REPO / "tests" / "fake_claude.py", b / "claude")

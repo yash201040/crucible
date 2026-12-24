@@ -16,8 +16,11 @@
 // skipped, so every guard here ends in letting the call through. It is loaded in every session of the user, so anything
 // that is not an agent of a run leaves at the first line.
 
-const MARK = 'CRUCIBLE-SEAT ', OFFICE = "Crucible's office"
-const HIDDEN = ['SendMessage', 'ListAgents']
+const OFFICE = "Crucible's office"
+// the two lines the engine ends every prompt with (engine: cardOf; scripts/crucible_launch.py reads them in the same way).
+// A record that a prompt merely quotes, without the line above it, is nobody's seat.
+const MARK = /\(The orchestrator's record of this seat\.[^\n]*\)\s*\n\s*CRUCIBLE-SEAT (?=\{)/g
+const MESSAGES = ['SendMessage', 'ListAgents']
 const STARTS = /(?:^|__)(?:Agent|Task|Workflow|CronCreate|RemoteTrigger|ScheduleWakeup|SendToProject|delegate_task|create_threads|schedule_task|t3_thread_(?:launch|send|handoff))$/
 const SPEAKS = /(?:^|__)(?:AskUserQuestion|PushNotification|send_to_user|request_secret)$/
 const FILE = { Read: 'file_path', Edit: 'file_path', Write: 'file_path', NotebookEdit: 'notebook_path', Grep: 'path', Glob: 'path' }
@@ -34,14 +37,13 @@ const SIZES = [
 const seats = new Map()     // agent id -> { card, model, run, wf, notes, calls, size, denied, over }
 const dirs = new Map()      // workflow run -> the folder of its agents' transcripts
 const runs = new Map()      // run folder -> { dir, id, rates, lines, first, file, spent, n, notes, taken }
-let starting = 0            // agents of a run whose start is under way: their id is not known yet
 const meter = { week: null, reset: null, at: 0 }
 let home = null
 
 export const cardOf = prompt => {
-  const t = String(prompt || ''), i = t.lastIndexOf(MARK + '{')
-  if (i < 0) return null
-  try { const c = JSON.parse(t.slice(i + MARK.length).split('\n')[0]); return c && c.run && c.seat ? c : null } catch (x) { return null }
+  const t = String(prompt || ''), at = [...t.matchAll(MARK)].pop()
+  if (!at) return null
+  try { const c = JSON.parse(t.slice(at.index + at[0].length).split('\n')[0]); return c && c.run && c.seat ? c : null } catch (x) { return null }
 }
 
 // ── paths ──
@@ -60,7 +62,7 @@ const literal = s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
 // a closed path: "/" at the end closes everything under it, "*" stands for any characters
 export const shuts = (rule, path) => (rule.endsWith('/') ? under(path, clean(rule)) : new RegExp('^' + clean(rule).split('*').map(literal).join('.*') + '$').test(path))
 // what a part registered: a file, a folder, or a pattern, which counts from the folder above it
-const covers = (rule, path, cwd) => { const i = rule.search(/[*?[{]/); return under(path, clean(i < 0 ? rule : rule.slice(0, rule.lastIndexOf('/', i) + 1), cwd)) }
+const covers = (rule, path, cwd, home0) => { const i = rule.search(/[*?[{]/); return under(path, clean(i < 0 ? rule : rule.slice(0, rule.lastIndexOf('/', i) + 1), cwd, home0)) }
 const unitDir = (run, path) => { const root = run + '/scopes/'; return path.startsWith(root) ? path.slice(root.length).split('/')[0] : '' }
 const isTemp = (path, cwd) => ['/tmp', '/var/folders'].some(d => under(path, d)) && !under(path, clean(cwd || '/none'))
 const addressed = (path, run) => { const m = under(path, run + '/board') ? /^\/board\/to-(.+?)--from-(.+?)--.+$/.exec(path.slice(run.length)) : null; return m && { to: m[1], from: m[2] } }
@@ -81,98 +83,138 @@ export const veil = (text, closed, run, cwd, home0) => {
   return { text: kept.join('\n'), n: lines.length - kept.length }
 }
 
-// ── what a shell command changes ──
-// [{ path, how }], as far as its text says so: a redirection, sed -i, tee, rm, mv, cp, and the git commands that change a
-// working tree (how = their name, path = the tree). A path held in a variable or made by a program is not seen.
+// ── what a shell command does ──
+// changed: [{ path, how }], as far as its text says so: a redirection, cp, mv, tee (write, or add at the end of a file), sed -i
+// (edit: a file that is there), rm, and the git commands that change a working tree (how = their name, path = the tree).
+// read: the words that name files for a command that shows what is in them, as paths; one with a pattern keeps it. What a
+// variable holds or a program does is not seen.
 const TOKEN = /[ \t]+|\\\n|(?:\d*>&\d?-?|<&\d?)|(\d*>>?\|?|&>>?|<<<|<)|(&&|\|\|?|[;&\n(){}])|((?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.|[^\s'"\\;|&<>()])+)/g
 const TREE = ['checkout', 'switch', 'restore', 'clean', 'rebase', 'merge', 'pull', 'cherry-pick', 'revert', 'am']
 const BEFORE = ['sudo', 'time', 'command', 'env', 'nohup', 'then', 'do', 'else', 'if', 'while', '!']
+const LISTS = ['ls', 'find', 'stat', 'test', '[', '[[', 'echo', 'printf', 'mkdir', 'touch', 'cd', 'pushd', 'popd', 'git']      // they do not show what is in a file they name
+const PROGRAM = ['grep', 'egrep', 'fgrep', 'rg', 'sed', 'awk', 'gawk', 'jq']      // their first word is what to look for or to do, not a file
+const VALUED = /^(?:--(?:exclude|include|filter|exclude-from|include-from|files-from|rsh|log-file|suffix|mode|owner|group)|-[efSmog])$/      // an option of cp, install or rsync whose value is a word of its own
+const WORD = `(?:"[^"]*"|'[^']*'|\\\\.|[^\\s"'\\\\])+`
+// what a search is told to leave out, it does not show
+const LEFT_OUT = new RegExp(`--exclude(?:-dir|-from)?(?:=|\\s+)${WORD}|(?:!|-not)\\s+-(?:path|wholename|name)\\s+${WORD}|-(?:path|wholename|name)\\s+${WORD}\\s+-prune`, 'g')
+const LONG = 60000        // characters: a longer command is material, not a command somebody typed
 const wordOf = raw => {
   const bare = raw.replace(/'[^']*'/g, ''), known = !/[$`]/.test(bare)
   const text = raw.replace(/'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|\\(.)/g, (m, a, b, c) => (a !== undefined ? a : b !== undefined ? b.replace(/\\(["\\$`])/g, '$1') : c))
   const wild = bare.replace(/"(?:\\[\s\S]|[^"\\])*"/g, '').search(/[*?[{]/) >= 0 ? text.search(/[*?[{]/) : -1      // a pattern counts from the folder above it
-  return { text: wild < 0 ? text : text.slice(0, text.lastIndexOf('/', wild) + 1) || '.', known }
+  return { text: wild < 0 ? text : text.slice(0, text.lastIndexOf('/', wild) + 1) || '.', known, full: wild < 0 ? '' : text }
 }
-export const changes = (command, cwd, home0) => {
+export const doings = (command, cwd, home0) => {
+  if (String(command || '').length > LONG) return { changed: [], read: [] }
   const text = String(command || '').replace(/<<-?\s*(['"]?)([\w.-]+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, '$3')      // what a heredoc holds is no command
-  const out = []
+  const out = [], read = [], outer = [], left = []      // outer: the folder in force before each open bracket; left: those pushd left
   let base = cwd, words = [], into = ''
   const at = w => (!w || !w.known || !w.text || (base === null && !/^[/~]/.test(w.text)) ? null : clean(w.text, base, home0))
   const put = (w, how) => { const p = at(w); if (p && !under(p, '/dev')) out.push({ path: p, how }) }
+  const see = w => { const p = at(w); if (p) read.push(w.full ? { path: clean(w.full, base, home0), pattern: true } : { path: p }) }
   const end = () => {
     let w = words
     words = []
     while (w.length && (/^\w+=/.test(w[0].text) || BEFORE.includes(w[0].text))) w = w.slice(1)
     if (!w.length) return
     const name = w[0].text.replace(/.*\//, ''), rest = w.slice(1), plain = rest.filter(x => !x.text.startsWith('-')), flag = r => rest.some(x => r.test(x.text))
-    if (name === 'cd') base = plain.length ? at(plain[0]) : home0 || null
-    else if ((name === 'sed' && flag(/^(?:-[a-zA-Z]*i|--in-place)/)) || (name === 'perl' && flag(/^-(?!M)[a-zA-Z0]*i/)) || ['tee', 'truncate'].includes(name)) plain.forEach(x => put(x, 'write'))
+    if (!LISTS.includes(name)) plain.slice(PROGRAM.includes(name) && !flag(/^(?:-\w*[ef]|--(?:regexp|expression|file)(?:=.*)?)$/) ? 1 : 0).forEach(see)
+    if (['cd', 'pushd'].includes(name)) { if (name === 'pushd') left.push(base); base = plain.length ? at(plain[0]) : home0 || null }
+    else if (name === 'popd') base = left.length ? left.pop() : null
+    else if ((name === 'sed' && flag(/^(?:-[a-zA-Z]*i|--in-place)/)) || (name === 'perl' && flag(/^-(?!M)[a-zA-Z0]*i/))) plain.forEach(x => put(x, 'edit'))
+    else if (['tee', 'truncate'].includes(name)) plain.forEach(x => put(x, name === 'tee' && flag(/^(?:-\w*a|--append)/) ? 'add' : 'write'))
     else if (['rm', 'mv', 'unlink', 'rmdir'].includes(name)) plain.forEach((x, i) => put(x, name === 'mv' && i === plain.length - 1 ? 'write' : 'rm'))
-    else if (['cp', 'ln', 'install', 'rsync'].includes(name)) put(plain[plain.length - 1], 'write')
+    else if (['cp', 'ln', 'install', 'rsync'].includes(name)) {
+      const t = rest.findIndex(x => /^(?:-\w*t|--target-directory)$/.test(x.text)), named = name !== 'rsync' && t >= 0 ? rest[t + 1] : null
+      put(named || rest.filter((x, i) => !x.text.startsWith('-') && !(i && VALUED.test(rest[i - 1].text))).pop(), 'write')
+    }
     else if (name === 'git') {
       let tree = base, i = 0
       for (; i < rest.length && rest[i].text.startsWith('-'); i++) { if (rest[i].text === '-C') tree = at(rest[++i]); else if (rest[i].text === '-c') i++ }
       const sub = rest[i] ? rest[i].text : '', more = rest.slice(i + 1), cut = more.findIndex(x => x.text === '--')
       const paths = cut >= 0 ? more.slice(cut + 1) : sub === 'restore' ? more.filter(x => !x.text.startsWith('-')) : []
+      const says = (...xs) => more.some(x => xs.includes(x.text))
+      if (sub === 'restore' && says('--staged', '-S') && !says('--worktree', '-W')) return      // the index alone: no file changes
       const old = base
       base = tree
       if (['rm', 'mv'].includes(sub)) more.filter(x => !x.text.startsWith('-')).forEach(x => put(x, 'rm'))
-      else if (['checkout', 'restore'].includes(sub) && paths.length) paths.forEach(x => put(x, 'write'))
-      else if (tree && ((TREE.includes(sub) && !(sub === 'clean' && more.some(x => /^-[a-z]*n|^--dry-run/.test(x.text)))) || (sub === 'stash' && !(more[0] && ['list', 'show'].includes(more[0].text))) || (sub === 'reset' && more.some(x => ['--hard', '--merge', '--keep'].includes(x.text))))) out.push({ path: tree, how: sub })
+      else if ((['checkout', 'restore'].includes(sub) || (sub === 'stash' && says('push'))) && paths.length) paths.forEach(x => put(x, 'write'))
+      else if (tree && ((TREE.includes(sub) && !(sub === 'clean' && more.some(x => /^-[a-z]*n|^--dry-run/.test(x.text)))) || (sub === 'stash' && !(more[0] && ['list', 'show'].includes(more[0].text))) || (sub === 'reset' && says('--hard', '--merge', '--keep')))) out.push({ path: tree, how: sub })
       base = old
     }
   }
   for (const m of text.matchAll(TOKEN)) {
-    if (m[1]) into = m[1].includes('>') ? 'out' : 'in'
-    else if (m[2]) { end(); into = '' }
-    else if (m[3]) { const w = wordOf(m[3]); if (into) { if (into === 'out') put(w, 'write'); into = '' } else words.push(w) }
+    if (m[1]) into = m[1].includes('>>') ? 'add' : m[1].includes('>') ? 'write' : m[1] === '<' ? 'in' : 'text'
+    else if (m[2]) {
+      end(); into = ''
+      if (m[2] === '(') outer.push(base); else if (m[2] === ')' && outer.length) base = outer.pop()      // a cd in brackets ends with them
+    } else if (m[3]) { const w = wordOf(m[3]); if (into) { if (into === 'in') see(w); else if (into !== 'text') put(w, into); into = '' } else words.push(w) }
   }
   end()
-  return out
+  return { changed: out, read }
+}
+export const changes = (command, cwd, home0) => doings(command, cwd, home0).changed
+// can this pattern of a shell word stand for a closed file: folder by folder as far as the closed path has fixed ones, then
+// the name. A pattern whose folder is plain is settled by whether the closed file is there.
+const segment = g => new RegExp('^' + (/^[*?[]/.test(g) ? '(?!\\.)' : '') + g.replace(/[.+^$()|\\]/g, '\\$&').replace(/\{([^}]*)\}/g, (m, x) => `(?:${x.split(',').join('|')})`).replace(/\[!/g, '[^').replace(/\*+/g, '.*').replace(/\?/g, '.') + '$')
+async function reaches(rule, glob, exists) {
+  const fixed = clean(rule.split('*')[0].replace(/[^/]*$/, '')).split('/'), g = glob.split('/'), name = g.pop(), last = rule.includes('*') ? rule.slice(rule.lastIndexOf('*') + 1) : ''
+  try {
+    if (g.length < fixed.length || !fixed.every((x, i) => segment(g[i]).test(x))) return false
+    if (!last) return true
+    return segment(name).test(last) && (/[*?[{]/.test(g.join('/')) || await exists(`${g.join('/')}/${last}`))
+  } catch (x) { return false }      // no pattern after all
 }
 
 // ── the walls ──
 const closedTo = card => [...(card.closed || []), `${card.run}/.launches/`]
 // why this seat must not change what is at this path, or ''
-function foreign(path, how, card, cwd) {
+function foreign(path, how, card, cwd, home0, there) {
   const run = clean(card.run), mine = card.unit
   if (under(path, run)) {
     if (under(path, run + '/org')) return 'the register is kept by code'
     if (how === 'rm' && ['/scopes', '/board', '/data'].some(d => under(run + d, path))) return `${path} holds the work of other agents`
     const owner = unitDir(run, path), note = addressed(path, run)
     if (owner && mine && mine !== 'top' && owner !== mine) return `${path} belongs to ${owner}, and you work for ${mine}: write to your own folder, or a note to ${owner}`
-    if (note && note.from !== mine) return `a note is signed by the unit that sends it: to-${note.to}--from-${mine}--<slug>.md`
+    if (note && note.from !== mine && !(['add', 'edit'].includes(how) && there)) return `a note is signed by the unit that sends it: to-${note.to}--from-${mine}--<slug>.md`
     if (note && !(card.reach || []).includes(note.to)) return `${mine} has no line to ${note.to}. It can write to: ${(card.reach || []).join(', ') || 'nobody (hand in what you found instead)'}`
     return ''
   }
   if (isTemp(path, cwd) || (card.kind === 'make' && !Array.isArray(card.writes))) return ''
   if (card.kind !== 'make') return `only the part that registered a file changes it, and this seat makes nothing: work on a copy inside ${card.run}/`
-  if (card.writes.some(w => covers(w, path, cwd))) return ''
+  if (card.writes.some(w => covers(w, path, cwd, home0))) return ''
   return `${mine} did not register ${path}, so another part may be reading or changing it. ${card.writes.length ? `Registered: ${card.writes.join(', ')}` : 'It registered no files outside the run folder'}. A change needed there is a boundary issue, or a note to the part that owns it`
 }
 // Why this call must not go through, or ''. exists: is there something at a path.
 export async function refusal(e, card, cwd, home0, exists) {
   const run = clean(card.run), closed = closedTo(card)
   const why = rule => (rule.includes('/.launches') ? 'it is the run\'s own bookkeeping' : card.kind === 'check' ? 'a checker judges what was handed in, without the words of whoever made it' : 'this part and that one are kept apart, so that neither leans on the other')
-  if (HIDDEN.includes(e.tool)) return 'agents of a run write to each other through its board folder, not by messages'
+  if (MESSAGES.includes(e.tool)) return 'agents of a run write to each other through its board folder, not by messages'
   if (STARTS.test(e.tool)) return 'agents of a run start no agents, threads or schedules of their own; work that is too big is handed back as too big'
   if (SPEAKS.test(e.tool)) return 'only the front desk speaks with the user: put it into what you hand in'
   if (e.tool === 'Skill' && /(?:^|:)crucible/.test(String(e.skill || ''))) return 'a run does not start another run'
   if (e.tool === 'Bash') {
-    const text = String(e.command || ''), shut = closed.find(c => names(c, text, run, cwd, home0))
+    const text = String(e.command || '')
+    if (text.length > LONG) return ''
+    // a file's text written down with cat or tee is no command either
+    const plain = text.replace(/(\b(?:cat|tee)\b[^\n;|&]*)<<-?\s*(['"]?)([\w.-]+)\2([^\n]*)\n[\s\S]*?\n[ \t]*\3[ \t]*(?=\n|$)/g, '$1$4')
+      .replace(LEFT_OUT, '')
+    const shut = closed.find(c => names(c, plain, run, cwd, home0))
     if (shut) return `the command names ${shut}, which is closed to this seat: ${why(shut)}`
-    const own = /\bgit\b[^;&|\n]*\s(?:init|clone|worktree\s+add)\b/.test(text)      // the command makes a repository of its own first
-    for (const { path, how } of changes(text, cwd, home0)) {
-      if (['write', 'rm'].includes(how)) {
-        const no = foreign(path, how, card, cwd)
-        if (no && (under(path, run) || (!GENERATED.test(path) && await exists(path)))) return no
+    const { changed, read } = doings(text, cwd, home0)
+    for (const { path, pattern } of read) for (const c of closed) if (pattern ? await reaches(c, path, exists) : shuts(c, path)) return `the command would show ${pattern ? `what ${path} stands for, and that includes ` : ''}${c}, which is closed to this seat: ${why(c)}. Name the files you need one by one`
+    const own = /\bgit\b[^;&|\n]*\s(?:init|clone|worktree\s+add)\b|\b(?:cp|rsync)\s+-\w*[rRa]/.test(text)      // the command makes a copy of its own first
+    for (const { path, how } of changed) {
+      if (['write', 'add', 'edit', 'rm'].includes(how)) {
+        const there = await exists(path), no = foreign(path, how, card, cwd, home0, there), made = !there && ['write', 'add'].includes(how)
+        if (no && (under(path, run) || (!GENERATED.test(path) && (there || made)))) return made && !under(path, run) ? `${no}. A log or a file of your own goes to ${card.run}/scopes/${card.unit}/` : no
         continue
       }
       // a git command that changes the working tree as a whole: fine in a copy of one's own, else it changes every other part's files
       let copy = isTemp(path, cwd) && !under(path, run)
       if (under(path, run)) for (let d = path; !copy && d !== run; d = d.slice(0, d.lastIndexOf('/'))) copy = own || await exists(`${d}/.git`)
       const tree = under(path, run) && !copy ? clean(cwd) : path
-      if (!copy && foreign(tree, how, card, cwd)) return `git ${how} changes the whole working tree at ${tree}, which other agents of this run read or change. Work in a copy of your own: git clone -q --shared ${tree} ${card.run}/scopes/${card.unit}/tree`
+      if (!copy && foreign(tree, how, card, cwd, home0)) return `git ${how} changes the whole working tree at ${tree}, which other agents of this run read or change. Work in a copy of your own: git clone -q --shared ${tree} ${card.run}/scopes/${card.unit}/tree`
     }
     return ''
   }
@@ -186,7 +228,7 @@ export async function refusal(e, card, cwd, home0, exists) {
       if ((under(dir, path) && dir !== path) || (dir === path && !c.endsWith('/')) || (last && under(path, dir) && await exists(`${path}/${last}`))) return `a search of ${path} would show files that are closed to this seat (${c}): search a folder further down, such as artifacts/`
     }
   }
-  return WRITES.includes(e.tool) ? foreign(path, 'write', card, cwd) : ''
+  return WRITES.includes(e.tool) ? foreign(path, e.tool === 'Edit' ? 'edit' : 'write', card, cwd, home0, true) : ''
 }
 
 // percent of a week an agent's tokens draw, with the rates the launch wrote down
@@ -259,20 +301,13 @@ export function register(on) {
     // one launch started twice by mistake would have two agents change the same files: the second does not get the seat
     const holder = seats.get(run.taken.get(key))
     if (holder && !holder.over && holder.wf !== e.workflow.runId && card.launch && holder.card.launch === card.launch) return { deny: `the seat ${card.seat} is taken: this launch of the run was started twice, and the first one is still working` }
-    starting++
-    let r
-    try { r = await next(e) } finally { starting-- }
+    const r = await next(e)
     if (r && r.agentId) {
-      seats.set(r.agentId, { card, model: r.model, run, wf: e.workflow.runId, notes: run.notes.length, calls: 0, size: 0, denied: [], over: false })
+      seats.set(r.agentId, { card, model: r.model, run, id: run.id, wf: e.workflow.runId, notes: run.notes.length, calls: 0, size: 0, denied: [], over: false })
       run.taken.set(key, r.agentId)
       await note($, run, { did: 'start', agent: r.agentId, seat: card.seat, unit: card.unit, kind: card.kind, model: r.model })
     }
     return r
-  }).catch(($, e, next) => next(e))
-
-  on('tool.offer', async ($, e, next) => {
-    if (e.agentId && HIDDEN.includes(e.tool) && (seats.has(e.agentId) || (starting && e.subagentType === 'workflow-subagent'))) return { isOffered: false }
-    return next(e)
   }).catch(($, e, next) => next(e))
 
   on('tool.call', async ($, e, next) => {
@@ -296,18 +331,22 @@ export function register(on) {
     let r = await next(e)
     if (!r || r.deny || r.isError) return r
     const add = []
-    if (e.tool === 'Bash' && r.result && typeof r.result.stdout === 'string') {
-      const { text, n } = veil(r.result.stdout, closedTo(card), root, cwd, home)
-      if (n) r = { result: { ...r.result, stdout: `${text}\n[${OFFICE}: ${n} line(s) from files of the run that are closed to this seat are left out. Search the project without the run folder: grep -r --exclude-dir=.crucible, rg -g '!.crucible']` }, ...(r.context ? { context: r.context } : {}) }
+    const shown = e.tool === 'Bash' ? 'stdout' : e.tool === 'Grep' ? 'content' : ''
+    if (shown && r.result && typeof r.result[shown] === 'string') {
+      const { text, n } = veil(r.result[shown], closedTo(card), root, cwd, home)
+      if (n) r = { result: { ...r.result, [shown]: `${text}\n[${OFFICE}: ${n} line(s) from files of the run that are closed to this seat are left out. Search the project without the run folder: grep -r --exclude-dir=.crucible, rg -g '!.crucible']` }, ...(r.context ? { context: r.context } : {}) }
     }
     // a note this agent wrote goes to whoever works for the unit it names
-    for (const path of e.tool === 'Write' ? [clean(e.file_path, cwd, home)] : e.tool === 'Bash' ? changes(e.command, cwd, home).filter(c => c.how === 'write').map(c => c.path) : []) {
+    const wrote = ['Write', 'Edit'].includes(e.tool) ? [{ path: clean(e.file_path, cwd, home), how: e.tool === 'Edit' ? 'edit' : 'write' }] : e.tool === 'Bash' ? changes(e.command, cwd, home) : []
+    for (const { path, how } of wrote.filter(c => ['write', 'add', 'edit'].includes(c.how))) {
       const to = addressed(path, root)
       if (!to) continue
-      let text = e.content
+      const added = how !== 'write', from = added ? card.unit : to.from      // a line added to another part's note is its writer's
+      let text = e.tool === 'Edit' ? e.new_string : e.content
       if (e.tool === 'Bash') try { text = await $.fs.read(path) } catch (x) { continue }
-      run.notes.push({ ...to, file: path, text: String(text || '').replace(/\s+/g, ' ').trim().slice(0, 700) })
-      await note($, run, { did: 'note', agent: e.agentId, seat: card.seat, from: to.from, to: to.to, file: path })
+      text = String(text || '').replace(/\s+/g, ' ').trim()
+      run.notes.push({ to: to.to, from, file: path, text: added ? text.slice(-700) : text.slice(0, 700) })
+      await note($, run, { did: 'note', agent: e.agentId, seat: card.seat, from, to: to.to, file: path })
     }
     if (card.kind === 'make') {
       const mine = run.notes.slice(seat.notes).filter(x => x.to === card.unit && x.from !== card.unit)
@@ -327,8 +366,10 @@ export function register(on) {
     const seat = e.agentId ? seats.get(e.agentId) : null
     if (seat) {
       const pct = share(e.usage, (e.usage && e.usage.model) || seat.model, seat.run.rates)
-      seat.run.spent += pct
-      if (!seat.over) seat.run.n++
+      if (seat.id === seat.run.id) {      // one of a launch that was stopped may end after the next one began: not its cost
+        seat.run.spent += pct
+        if (!seat.over) seat.run.n++
+      }
       seat.over = true
       await note($, seat.run, { did: 'end', agent: e.agentId, seat: seat.card.seat, how: e.reason, minutes: Math.round((e.durationMs || 0) / 6000) / 10, week: +pct.toFixed(4), refused: seat.denied.length })
     }

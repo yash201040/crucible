@@ -922,7 +922,7 @@ def write_proposal(run_dir: Path, result: dict, meta: dict, session_transcript):
         return None
     PROPOSALS.mkdir(parents=True, exist_ok=True)
     pid = f"{time.strftime('%Y%m%d-%H%M%S')}-{meta.get('workflowRunId') or run_dir.name}"
-    rec = {"id": pid, "created": time.strftime("%Y-%m-%dT%H:%M:%S"), "status": "pending", "workflowRunId": meta.get("workflowRunId"),
+    rec = {"id": pid, "created": time.strftime("%Y-%m-%dT%H:%M:%S"), "status": "pending", "engine": result.get("engineVersion"), "workflowRunId": meta.get("workflowRunId"),
            "runDir": str(run_dir), "sessionTranscript": session_transcript, "transcriptDir": meta.get("transcriptDir"),
            "reflection": str(run_dir / "evolve" / "reflection.md"), "findings": ref.get("findings"), "notes": ref.get("notes", "")}
     (PROPOSALS / f"{pid}.json").write_text(json.dumps(rec, indent=1))
@@ -1093,16 +1093,22 @@ def desk() -> int:
 
 
 def review_due() -> int:
+    """Due when notes on this generation of the engine (v6.x) have waited long enough. Older ones describe an engine that is
+    gone: they are in the pack of the next review, and are no reason to ask for one."""
+    import crucible_review as rv
     last = _last_review()
     since = last.get("savedAt", "") if last else ""
     runs = [r for r in _registry_rows() if r.get("kind", "run") == "run" and r.get("savedAt", "") > since and not r.get("planOnly")]
     import datetime as dt
     days = (dt.datetime.now() - dt.datetime.fromisoformat(since)).days if since else None
-    pending = _proposals("pending")
+    gen, made = (lambda v: str(v or "").split(".")[0]), {r.get("proposal"): r.get("engine") for r in _registry_rows()}
+    waiting = _proposals("pending")
+    pending = [p for p in waiting if gen(p.get("engine") or made.get(p.get("id"))) == gen(rv.engine_version())]
+    older = f"; {len(waiting) - len(pending)} more from older engines" if len(waiting) > len(pending) else ""
     oldest = min((p.get("created", "") for p in pending), default="")
     age = (dt.datetime.now() - dt.datetime.fromisoformat(oldest)).days if oldest else 0
     due = len(pending) >= REVIEW_PENDING_MAX or (pending and age >= REVIEW_EVERY_DAYS)
-    print(f"review: {'due' if due else 'not due'} ({len(pending)} pending proposal record(s), oldest {age} day(s); {len(runs)} run(s) since {'last review ' + since[:10] if since else 'the start'})")
+    print(f"review: {'due' if due else 'not due'} ({len(pending)} pending proposal record(s), oldest {age} day(s){older}; {len(runs)} run(s) since {'last review ' + since[:10] if since else 'the start'})")
     return 0
 
 

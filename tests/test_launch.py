@@ -197,6 +197,22 @@ class Arguments(Base):
 
 
 class Record(Base):
+    def test_a_review_is_due_for_notes_on_this_engine_and_not_for_those_on_one_that_is_gone(self):
+        notes, old = self.here / "proposals", time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - 41 * 86400))
+        notes.mkdir()
+        note = lambda name, **more: (notes / f"{name}.json").write_text(json.dumps({"id": name, "created": old, "status": "pending", "findings": [], **more}))
+        now = __import__("crucible_review").engine_version()
+        note("a"), note("b"), note("c", engine="v4.4")
+        (self.here / "registry.jsonl").write_text(json.dumps({"runDir": "/gone", "kind": "run", "savedAt": old, "proposal": "b", "engine": "v5.0"}) + "\n")
+        self.assertIn("review: not due (0 pending proposal record(s), oldest 0 day(s); 3 more from older engines; 1 run(s)", self.cr("desk"))
+        note("d", engine=now)
+        self.assertIn("review: due (1 pending proposal record(s), oldest 41 day(s); 3 more", self.cr("desk"))
+        # a note is written with the version its run was made on
+        import unittest.mock as mock
+        with mock.patch.object(cr, "PROPOSALS", self.here / "made"):
+            pid = cr.write_proposal(self.here / "run", {"engineVersion": now, "reflection": {"findings": [{"id": "F1"}]}}, {"workflowRunId": "wf_1"}, None)
+            self.assertEqual(json.loads((self.here / "made" / f"{pid}.json").read_text())["engine"], now)
+
     """Whose agents are whose, and what survives a crash, a second command and a neighbour."""
     def test_a_seat_is_only_the_record_below_the_engines_own_line(self):
         c = lambda run: 'CRUCIBLE-SEAT {"run": "%s", "seat": "x"}' % run

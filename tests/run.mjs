@@ -1,10 +1,10 @@
-// Regression suite for the crucible engine. Usage: node tests/run.mjs [enginePath]
+// Regression suite for the crucible engine. Usage: node tests/run.mjs [enginePath] [--engine]
 // Exit code 0 = all pass. Expectations encode behaviour the user settled on; do not weaken them to make a change pass.
 import { run } from './mock.mjs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 const here = path.dirname(fileURLToPath(import.meta.url))
-const engine = process.argv[2] || path.join(here, '..', 'engine', 'crucible-engine.js')
+const engine = process.argv.slice(2).find(a => !a.startsWith('--')) || path.join(here, '..', 'engine', 'crucible-engine.js')
 let fails = 0
 const check = (name, cond, info) => { if (!cond) { fails++; console.log(`FAIL ${name}${info ? ': ' + info : ''}`) } else console.log(`ok   ${name}`) }
 const byId = (res, id) => res.results.find(r => r.id === id) || {}
@@ -64,7 +64,7 @@ const ASKED = 'Build a tool that runs end to end, the way I would run it, on a r
   check('helpers: they change nothing else in a run', JSON.stringify(plain.calls) === JSON.stringify(calls) && plain.res.budget.ceiling === res.budget.ceiling)
   const a = await run(engine, 'exhaustive', 'standard', { ...H, planOnly: true }), b = await run(engine, 'exhaustive', 'standard', { planOnly: true })
   const W = b.res.cost.ceiling.weeklyPct / b.res.cost.ceiling.agents
-  check('helpers: the allowance is a share of the ceiling and is shown inside it', Math.abs(a.res.cost.helpers.allowance / (0.15 * a.res.cost.ceiling.agents) - W * 46.7e6 / 70000 / 100) < 0.05 && a.res.cost.ceiling.weeklyPct >= b.res.cost.ceiling.weeklyPct && a.res.cost.ceiling.agents === b.res.cost.ceiling.agents && a.res.cost.estimate.weeklyPct === b.res.cost.estimate.weeklyPct && b.res.cost.helpers === undefined,
+  check('helpers: the allowance is a share of the ceiling and is shown inside it', Math.abs(a.res.cost.helpers.allowance / (0.15 * a.res.cost.ceiling.agents) - W / (a.res.cost.calibration.perAgent * a.res.cost.calibration.factor)) < 0.05 && a.res.cost.ceiling.weeklyPct >= b.res.cost.ceiling.weeklyPct && a.res.cost.ceiling.agents === b.res.cost.ceiling.agents && a.res.cost.estimate.weeklyPct === b.res.cost.estimate.weeklyPct && b.res.cost.helpers === undefined,
     JSON.stringify([a.res.cost.helpers, a.res.cost.ceiling, b.res.cost.ceiling]))
   const t = await run(engine, 'trivial', 'standard', H)
   check('helpers: a trivial task stays at 3 agents, with no helper and no allowance', t.calls.length === 3 && !Object.values(t.prompts).some(p => p.includes('crucible_helper')) && t.res.helpers.allowance === 0)
@@ -466,14 +466,17 @@ for (const sc of ['own', 'fix', 'stop', 'reg']) { const a = await run(engine, sc
   const ch = await run(engine, 'chain')
   check('split: a plan in which no two parts can run side by side is reported', ch.res.plan.lint.some(l => /no two scopes can run at the same time/.test(l)), JSON.stringify(ch.res.plan.lint))
   check('split: a plan with parts side by side is not', !res.plan.lint.some(l => /no two scopes can run at the same time/.test(l)) && res.plan.whySplit === 'three components, each with its own tests') }
-{ const { spawnSync } = await import('child_process')
-  const r = spawnSync('python3', [path.join(here, 'test_review.py')], { encoding: 'utf8' })
-  check('review pack: tests/test_review.py passes', r.status === 0, (r.stderr || '').split('\n').slice(-12).join(' | '))
-  const q = spawnSync('python3', [path.join(here, 'test_runner.py')], { encoding: 'utf8' })
-  check('standalone runner and Codex adapter: tests/test_runner.py passes', q.status === 0, (q.stderr || '').split('\n').slice(-12).join(' | '))
-  const o = spawnSync('python3', [path.join(here, 'test_okf.py')], { encoding: 'utf8' })
-  check('knowledge bundle about the host: tests/test_okf.py passes', o.status === 0, (o.stderr || '').split('\n').slice(-12).join(' | '))
-  const hp = spawnSync('python3', [path.join(here, 'test_helper.py')], { encoding: 'utf8' })
-  check('helper sessions, counted, capped and closed: tests/test_helper.py passes', hp.status === 0, (hp.stderr || '').split('\n').slice(-12).join(' | ')) }
+// The Python parts run side by side: they do not share anything, and one after the other they were most of the suite's time.
+// `node tests/run.mjs --engine` leaves them out.
+if (!process.argv.includes('--engine')) {
+  const { spawn } = await import('child_process')
+  const py = (name, file) => new Promise(ok => { let err = ''; const c = spawn('python3', [path.join(here, file)], { stdio: ['ignore', 'ignore', 'pipe'] }); c.stderr.on('data', d => { err += d }); c.on('close', s => { check(name, s === 0, err.split('\n').slice(-12).join(' | ')); ok() }) })
+  await Promise.all([
+    py('review pack: tests/test_review.py passes', 'test_review.py'),
+    py('standalone runner and Codex adapter: tests/test_runner.py passes', 'test_runner.py'),
+    py('knowledge bundle about the host: tests/test_okf.py passes', 'test_okf.py'),
+    py('helper sessions, counted, capped and closed: tests/test_helper.py passes', 'test_helper.py'),
+  ])
+}
 console.log(fails ? `\n${fails} FAILED` : '\nall passed')
 process.exit(fails ? 1 : 0)

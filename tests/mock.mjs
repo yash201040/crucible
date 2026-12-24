@@ -101,7 +101,9 @@ async function answer(prompt, o) {
 }
   const parallel = async th => Promise.all(th.map(t => t().catch(e => { logs.push('THUNK ERR ' + e); return null })))
   const pipeline = async (items, ...stages) => Promise.all(items.map(async (it, i) => { let v = it; try { for (const s of stages) v = await s(v, it, i); return v } catch (e) { logs.push('STAGE ERR ' + e); return null } }))
-  const fn = new Function('args', 'budget', 'agent', 'parallel', 'pipeline', 'phase', 'log', `return (async () => { ${src} })()`)
-  const res = await fn({ runDir: '/tmp/run', problem: 'p', depth, ...extra }, { total: null, spent: () => 0, remaining: () => Infinity }, agent, parallel, pipeline, () => {}, m => logs.push(m))
+  const workflow = async ref => { const f = (extra.files || {})[ref.scriptPath]; if (!f) throw new Error('cannot read ' + ref.scriptPath); return JSON.parse(JSON.stringify(f)) }
+  const fn = new Function('args', 'budget', 'agent', 'parallel', 'pipeline', 'phase', 'log', 'workflow', `return (async () => { ${src} })()`)
+  const { files, ...args } = extra
+  const res = await fn({ runDir: '/tmp/run', problem: 'p', depth, ...args }, { total: null, spent: () => 0, remaining: () => Infinity }, agent, parallel, pipeline, () => {}, m => logs.push(m), workflow)
   return { res, calls, efforts, models, logs, prompts, relays }
 }

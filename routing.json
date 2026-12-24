@@ -1,7 +1,7 @@
 {
- "version": "2026-11-15",
+ "version": "2026-12-24",
  "default": "balanced",
- "about": "Which model and effort fills each crucible role. A route is provider:model@effort; the provider defaults to claude (the subscription). An entry is a route, a map difficulty -> route, or a list (one route per reviewer seat). `rank` orders models by strength: the attacking side is never ranked below the solver it checks (the engine raises it if this table says otherwise), and a model without a rank is never used to attack. `weight` is a model's rough draw on the subscription allowance (an Opus agent = 1), used only for the cost estimate. The engine carries a copy of `balanced` as its fallback; tests/run.mjs keeps the two equal. Evidence for each choice: references/model-map.json and calibration/results/. A non-Claude route can write only inside the run directory, so it suits checking roles.",
+ "about": "Which model and effort fills each crucible role. A route is provider:model@effort; the provider defaults to claude (the subscription). An entry is a route, a map difficulty -> route, or a list (one route per reviewer seat). `rank` orders models by strength: the attacking side is never ranked below the solver it checks (the engine raises it if this table says otherwise), and a model without a rank is never used to attack. `weight` is a model's draw on the subscription allowance for the same work (an Opus agent = 1), used only for the cost estimate: Sonnet and Fable from people's measurements on 5.5 and 5.2, Haiku a guess (references/orchestration-research.md, section 10). `thorough` is what the front desk takes for deep and max runs. The engine carries a copy of `balanced` as its fallback; tests/run.mjs keeps the two equal. Evidence for each choice: references/model-map.json and calibration/results/. A non-Claude route can write only inside the run directory, so it suits checking roles.",
  "profiles": {
   "balanced": {
    "profile": "balanced",
@@ -12,10 +12,10 @@
     "fable": 4
    },
    "weight": {
-    "haiku": 0.05,
-    "sonnet": 0.5,
+    "haiku": 0.1,
+    "sonnet": 0.69,
     "opus": 1,
-    "fable": 2
+    "fable": 3.5
    },
    "relay": "haiku@low",
    "fallback": "sonnet@high",
@@ -53,6 +53,54 @@
     }
    }
   },
+  "thorough": {
+   "profile": "thorough",
+   "about": "For deep and max runs: moderate parts are made and checked by the strongest routine model too. A Sonnet agent draws about 0.7 of what an Opus agent draws for the same work, so on the parts that carry the answer the saving is small next to one more round. Trivial and easy parts stay on the lighter model.",
+   "rank": {
+    "haiku": 1,
+    "sonnet": 2,
+    "opus": 3,
+    "fable": 4
+   },
+   "weight": {
+    "haiku": 0.1,
+    "sonnet": 0.69,
+    "opus": 1,
+    "fable": 3.5
+   },
+   "relay": "haiku@low",
+   "fallback": "sonnet@high",
+   "roles": {
+    "planner": "opus@high",
+    "plan_critic": "opus@high",
+    "gaps": "opus@high",
+    "strategist": "opus@high",
+    "synth": "opus@high",
+    "referee": "opus@high",
+    "reflector": "sonnet@high",
+    "fetcher": "sonnet@medium",
+    "solver": {
+     "trivial": "sonnet@low",
+     "easy": "sonnet@medium",
+     "moderate": "opus@medium",
+     "hard": "opus@high",
+     "frontier": "opus@high"
+    },
+    "critic": {
+     "trivial": "sonnet@medium",
+     "easy": "sonnet@high",
+     "moderate": "opus@high",
+     "hard": "opus@high",
+     "frontier": "opus@xhigh"
+    },
+    "debunker": {
+     "easy": "sonnet@high",
+     "moderate": "opus@high",
+     "hard": "opus@high",
+     "frontier": "opus@xhigh"
+    }
+   }
+  },
   "session": {
    "profile": "session",
    "about": "Every agent on the session's own model, with the effort table: how crucible ran before v5. Use it to compare, or when the session model is the one you want everywhere.",
@@ -63,10 +111,10 @@
     "fable": 4
    },
    "weight": {
-    "haiku": 0.05,
-    "sonnet": 0.5,
+    "haiku": 0.1,
+    "sonnet": 0.69,
     "opus": 1,
-    "fable": 2
+    "fable": 3.5
    },
    "relay": "haiku@low",
    "fallback": "session@high",
@@ -111,10 +159,10 @@
     "fable": 4
    },
    "weight": {
-    "haiku": 0.05,
-    "sonnet": 0.5,
+    "haiku": 0.1,
+    "sonnet": 0.69,
     "opus": 1,
-    "fable": 2
+    "fable": 3.5
    },
    "relay": "haiku@low",
    "fallback": "sonnet@high",
@@ -163,10 +211,10 @@
     "google/gemini-4-hydrogen": 2
    },
    "weight": {
-    "haiku": 0.05,
-    "sonnet": 0.5,
+    "haiku": 0.1,
+    "sonnet": 0.69,
     "opus": 1,
-    "fable": 2
+    "fable": 3.5
    },
    "relay": "haiku@low",
    "fallback": "sonnet@high",

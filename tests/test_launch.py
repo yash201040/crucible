@@ -2,7 +2,7 @@
 """Tests of the launch side (scripts/crucible_launch.py and `save`): what the engine is given, and whole runs with the real
 engine and runner in which tests/stand_in_agent.py answers for the agents. No model.
     python3 tests/test_launch.py [class]"""
-import json, os, subprocess, sys, tempfile, time, unittest
+import hashlib, json, os, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -169,9 +169,14 @@ class Arguments(Base):
         self.assertIn("goes on with the model table 'economy'", out["notes"][0])
         self.assertEqual(self.launch(rd, "--plan")[1]["routing"], a["routing"])
         rec = rd / ".launches" / "engine.json"
-        rec.write_text(json.dumps({**json.loads(rec.read_text()), "version": "v0.1"}))
-        out, a = self.launch(rd, "--plan")
-        self.assertIn("this run keeps the engine it started with (v0.1)", out["notes"][0])
+        self.assertNotIn("notes", self.launch(rd, "--plan")[0])                                     # nothing to say while it is the installed one
+        now = json.loads(rec.read_text())["version"]
+        for was, says in (("v0.1", f"installed is {now}"), (now, "installed is a later build of the same version")):
+            e.write_text(e.read_text() + "\n// another day\n")
+            rec.write_text(json.dumps({**json.loads(rec.read_text()), "version": was, "sha256": hashlib.sha256(e.read_bytes()).hexdigest()}))
+            self.assertEqual(self.launch(rd, "--plan")[0]["notes"], [f"this run keeps the engine it started with ({was}); {says}"])
+        self.assertIn("whose task it words in another way runs again", self.launch(rd, "--plan", "--new-engine")[0]["notes"][0])
+        self.assertNotIn("notes", self.launch(rd, "--plan", "--new-engine")[0])
 
     def test_a_run_made_before_this_version_is_continued_with_its_words_and_depth(self):
         rd = self.work / ".crucible" / "runs" / "20261101-000000-old"
@@ -200,7 +205,7 @@ class Record(Base):
     def test_a_cut_line_in_a_journal_hides_nothing_else(self):
         rd = self.planned("--approved")
         self.host(rd, "wf_1", [("a1", "contract:s1", "c1", {"x": 1}, 10), ("a2", "solver:s1:r1", "c2", {"x": 2}, 10)], half='{"type":"result","agentId":"a3","resu')
-        self.assertEqual(self.launch(rd, "--resume")[0]["finished_agents_reused"], 2)
+        self.assertEqual(self.launch(rd, "--resume")[0]["finished_agents_at_hand"], 2)
         self.assertEqual(json.loads(self.cr("status", rd))["agents_finished"], 2)
 
     def test_agents_of_a_run_that_quotes_this_one_are_not_counted(self):
@@ -390,7 +395,9 @@ class Week(Base):
         rd = self.planned("--approved", "--pct", "10"); ran(rd, 10)
         self.assertEqual([self.launch(rd, *f)[1]["maxPct"] for f in (("--continue", "--pct", "5"), ("--resume",), ("--continue",))], [5.0, 5.0, 5.0])
         rd = self.planned("--approved", "--agents", "40"); ran(rd, 10)
-        self.assertEqual([self.launch(rd, *f)[1]["maxAgents"] for f in (("--continue", "--agents", "20"), ("--resume",))], [60, 60])
+        self.assertEqual([self.launch(rd, *f)[1]["maxAgents"] for f in (("--continue", "--agents", "20"), ("--resume",))], [20, 20])
+        self.host(rd, "wf_2", [(f"b{i}", f"solver:t{i}:r1", f"d{i}", {"x": i}, 10) for i in range(15)])       # fifteen of the twenty are used
+        self.assertEqual([self.launch(rd, *f)[1]["maxAgents"] for f in (("--resume",), ("--resume", "--agents", "7"))], [5, 7])
         rd = self.new(); self.launch(rd, "--plan"); ran(rd, 1)       # typed at approval: the planning before it counts
         (rd / "approved-plan.json").write_text(json.dumps({"scopes": [{"id": "s1", "title": "S1"}]}))
         self.assertEqual(self.launch(rd, "--approved", "--pct", "5")[1]["maxPct"], 4.0)
@@ -516,7 +523,7 @@ class WholeRun(Base):
         self.assertEqual((done + lost, lost > 0, [x["part"] for x in st["parts"]]), (20, True, ["a title", "t title", "b title"]))
 
         out, a = self.launch(rd, "--resume")
-        self.assertEqual((out["launch"], out["finished_agents_reused"]), ("approved", done))
+        self.assertEqual((out["launch"], out["finished_agents_at_hand"]), ("approved", done))
         ran2, said = self.run_engine(rd, self.here / "fresh runner")
         seen = [(c["label"], c["call"]) for c in self.calls()]
         self.assertEqual(len([k for k in set(seen) if seen.count(k) > 1]), lost, "only the agents that were working when the run stopped run again")

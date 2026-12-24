@@ -382,6 +382,7 @@ def _engine(rd: Path, o: dict, fresh: bool, profile=None) -> tuple:
     f, dst, src = lay(rd) / "engine.json", rd / "crucible-engine.js", REPO / "engine" / "crucible-engine.js"
     e = _read(f) or {}
     sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+    other = bool(e) and sha(src) != e.get("sha256")
     if e and dst.exists() and not fresh:
         if sha(dst) != e.get("sha256"):
             raise SystemExit(json.dumps({"error": f"{dst} was changed since this run started; launch with --new-engine to use the installed one"}))
@@ -390,12 +391,12 @@ def _engine(rd: Path, o: dict, fresh: bool, profile=None) -> tuple:
             _write(f, e)
             return e, f"the run goes on with the model table {profile!r}: finished agents that would now run on another model or effort run again"
         now = _version(src)
-        return e, (f"this run keeps the engine it started with ({e['version']}); installed is {now}" if now != e["version"] else None)
+        return e, (f"this run keeps the engine it started with ({e['version']}); installed is {now if now != e['version'] else 'a later build of the same version'}" if other else None)
     shutil.copyfile(src, dst)
     prof = o.get("profile") or ("thorough" if o.get("depth") in ("deep", "max") and "thorough" in (_read(REPO / "routing.json", {}) or {}).get("profiles", {}) else None)
     e = {"version": _version(dst), "sha256": sha(dst), "routing": _profile(prof), "at": _now()}
     _write(f, e)
-    return e, None
+    return e, ("this run now has the engine installed today: a finished agent whose task it words in another way runs again" if other else None)
 
 
 def _texts(rd: Path) -> tuple:
@@ -556,17 +557,17 @@ def launch(rd: Path, argv: list) -> int:
         args["sessionId"] = current      # the relay agents of other providers find their task through the session that started them
     args.update(o.get("set") or {})
 
-    # the ceiling. One typed before the work starts is for the whole run, one typed later counts from there. The engine
-    # takes agents over all launches, and a share of the week for this launch alone. "rest" means the rest of the week it was
-    # said in: the run stops at that week's reset, and a later launch does not read it as the rest of the next one.
+    # the ceiling. One typed before the work starts is for the whole run, one typed later counts from there; the engine is
+    # told what is left of it for this launch. "rest" means the rest of the week it was said in: the run stops at that
+    # week's reset, and a later launch does not read it as the rest of the next one.
     say, rest = None, o.get("maxPct") == "rest"
     if rest and used and (typed or not o.get("restUntil")):
         o["restUntil"] = used.get("resets_at")
     over = bool(rest and o.get("restUntil") and time.time() > (_iso(o["restUntil"]) or 0))
     if typed:
         o["before"] = {"agents": len(store), "pct": round(drawn(rd), 2)} if worked else {}
-    if o.get("maxAgents"):
-        args["maxAgents"] = int(o["maxAgents"]) + (o.get("before") or {}).get("agents", 0)
+    if o.get("maxAgents"):          # what is left of them for this launch
+        args["maxAgents"] = max(1, int(o["maxAgents"]) + (o.get("before") or {}).get("agents", 0) - len(store))
     elif rest and over and asked == "resume" and worked:
         args["wrapUp"] = "the week whose allowance this run was given to use up is over, and the new one was not part of it"
         notes.append(f"the week whose rest this run was given has ended, so this launch only finishes: an answer from what is there, and a handoff. Then ask the user whether to go on in the new week (`launch {rd} --continue --pct N`)")
@@ -651,7 +652,7 @@ def launch(rd: Path, argv: list) -> int:
     _write(lay(rd) / "office.json", {"one_percent": USAGE.get("one_percent"), "weight": _weights(rd), "factor": calib["base"], "factors": {**of_launch, str(n): calib["base"]}})      # what the office mod counts with
     o["last"], o["factor"] = o.get("last") if phase == "check" else phase, calib["factor"]
     _write(of, o)
-    print(json.dumps({"workflow": {"scriptPath": str(rd / "crucible-engine.js"), "args": small}, "launch": phase, "finished_agents_reused": len(store) if phase != "close" else 0,
+    print(json.dumps({"workflow": {"scriptPath": str(rd / "crucible-engine.js"), "args": small}, "launch": phase, "finished_agents_at_hand": len(store) if phase != "close" else 0,
                       **({"notes": notes} if notes else {})}, indent=1, ensure_ascii=False))
     return 0
 

@@ -198,6 +198,18 @@ export async function organisation(engine, check) {
     const changed = clone(plan); changed.scopes[1].statement = 'another reading'
     const redo = await go(changed, [], 'standard', { files, replay })
     check('replay: a part whose input changed runs again, and only what rests on it', redo.calls.includes('solver:a:r1') && !redo.calls.some(c => /:solo:/.test(c)), redo.calls.join(' '))
+    // the ceiling is about the agents a launch starts: a stored answer that nobody asks for any more must not raise it (until
+    // 24 Dec 2026 a continued run could start as many agents beyond the ceiling shown as had finished before)
+    const stale = Object.fromEntries(Object.entries(first.results).map(([k, v]) => [k.slice(0, k.lastIndexOf('|')) + '|00000000', v])), old = { files: { '/tmp/run/replay-1.js': stale }, replay }
+    const anew = await go(plan, [], 'standard', old)
+    check('replay: a run that is launched again has the ceiling of the first launch, whatever still fits', [same, rest, anew].every(x => x.res.budget.ceiling === first.res.budget.ceiling && !x.res.budget.wrapped) && anew.res.budget.live === first.calls.length, JSON.stringify([first, same, rest, anew].map(x => x.res.budget)))
+    const left = planOf([unit('late1', { difficulty: 'moderate' }), unit('late2', { difficulty: 'moderate' })], { established: [{ id: 'solo', title: 'solo', claim: 'c', claim_path: '/x', status: 'verified' }] })
+    const price = async x => (await go(left, [], 'standard', { planOnly: true, ...x })).res.cost
+    const [bare, with1] = [await price({}), await price(old)]
+    check('replay: a continuation costs what its own plan costs, with or without the finished agents of the session before', JSON.stringify([bare.estimate, bare.ceiling]) === JSON.stringify([with1.estimate, with1.ceiling]), JSON.stringify([bare, with1]))
+    const never = [[/^critic2?:/, (p, l) => open(+(l.split(':r')[1] || 9))]], most = async x => (await go(planOf(['1', '2', '3', '4', '5', '6'].map(n => unit('n' + n, { difficulty: 'hard' }))), never, 'standard', x)).res.budget
+    const [cold, warm] = [await most({ maxPct: 3 }), await most({ maxPct: 3, ...old })]
+    check('replay: a typed share holds in a later launch too', cold.wrapped && warm.wrapped && warm.live === cold.live && (await most({ maxAgents: 14, ...old })).live <= 16, JSON.stringify([cold, warm]))
     const broken = await go(plan, [], 'standard', { files: {}, replay })
     check('replay: a file that cannot be read is said and costs only the reuse', said(broken, /could not be read/) && broken.res.results.every(r => r.final === 'verified'))
     const file = await run(engine, 'org', 'standard', { noReflect: true, planData: '/tmp/run/plan.js', files: { '/tmp/run/plan.js': plan }, answers: fine })

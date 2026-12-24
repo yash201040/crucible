@@ -321,7 +321,9 @@ if (REPLAY.size) log(`${REPLAY.size} finished agent(s) of earlier launches are a
 // What this launch has used, in percent of a week: expected by role, and measured when the office mod reports it with an
 // agent's hand-in ({spent, n: agents it counts, week: percent of the week used}). The ceiling was shown as a share of the
 // week, so when agents turn out cheaper or dearer than expected it is the number of agents that moves, not the share.
-const METER = { live: 0, replayed: 0, exp: 0, ended: [0], factor: 1, spent: null, week: null, share: null, mean: 0 }
+// CEIL is about the agents this launch starts (live). own: it is the plan's own ceiling, made for the whole plan, so an agent
+// that is replayed takes its place in it; a stored answer nobody asks for any more takes none and gives none.
+const METER = { live: 0, replayed: 0, exp: 0, ended: [0], factor: 1, spent: null, week: null, share: null, mean: 0, own: false }
 const LIVE_MAX = 950, WEEK_MAX = 97    // the host starts at most 1,000 agents in one launch; the last of a week is left to the user
 const DENIED = []
 function readOffice(label, x) {
@@ -335,7 +337,7 @@ function readOffice(label, x) {
       METER.factor = f
       if (METER.share && !WRAP) {
         const open = METER.exp - METER.ended[METER.ended.length - 1]   // expected share of the agents still working
-        const c = SPAWNED + REPLAY.size - METER.replayed + Math.max(0, Math.floor((METER.share - x.spent - open * f) / (METER.mean * f)))
+        const c = METER.live + Math.max(0, Math.floor((METER.share - x.spent - open * f) / (METER.mean * f)))
         if (c !== CEIL) { log(`agents take ${f.toFixed(2)} times the share of the week that was expected; to stay within ${METER.share.toFixed(1)}% the ceiling is now ${c} agents (was ${CEIL})`); CEIL = c }
       }
     }
@@ -353,10 +355,10 @@ const baseCall = async (prompt, o) => {
   if (mute) prompt = prompt.replace(ASK_AT, MUTE_AT)
   SPAWNED++; if (HELD > 0) HELD--
   const id = `${rest.label}|${ckOf([prompt, rest.model || '', rest.effort || ''])}`
+  const exp = (PCT[role] || 0.1) * (rest.model && RT.weight[rest.model] !== undefined ? RT.weight[rest.model] : 1) * CALIB.factor
   let r = null, why = ''
-  if (REPLAY.has(id)) { METER.replayed++; r = JSON.parse(JSON.stringify(REPLAY.get(id))); if (r && r._office) { const { _office, ...own } = r; r = own } }
+  if (REPLAY.has(id)) { METER.replayed++; if (METER.own) { CEIL--; METER.share -= exp } r = JSON.parse(JSON.stringify(REPLAY.get(id))); if (r && r._office) { const { _office, ...own } = r; r = own } }
   else {
-    const exp = (PCT[role] || 0.1) * (rest.model && RT.weight[rest.model] !== undefined ? RT.weight[rest.model] : 1) * CALIB.factor
     METER.live++; METER.exp += exp
     if (METER.live >= LIVE_MAX && !WRAP) { WRAP = true; WRAP_WHY = `this launch has started ${METER.live} agents and the host allows 1,000`; log(`wrapping up: ${WRAP_WHY}; open work goes to the handoff`) }
     for (let t = 1; ; t++) {
@@ -431,9 +433,9 @@ function canSpend(n, what, hold = n, soft = false, reserve = 0, free = false) {
   if (free && !PAUSED) { HELD += hold; return true }
   if (WRAP) return false
   if (budget.total && budget.remaining() < 150000) { WRAP = true; WRAP_WHY = 'the token budget set for this turn is nearly spent' }
-  else if (SPAWNED + HELD + n + reserve > CEIL) {
-    if (soft) { log(`skipping ${what}: it would pass the ceiling of ${CEIL} agents (${SPAWNED} used${reserve ? `, ${reserve} kept for parts not yet started` : ''}); the rest of the run goes on`); return false }
-    WRAP = true; WRAP_WHY = `the run reached its ceiling of ${CEIL} agents (${SPAWNED} used)`
+  else if (METER.live + HELD + n + reserve > CEIL) {
+    if (soft) { log(`skipping ${what}: it would pass the ceiling of ${CEIL} agents (${METER.live} used${reserve ? `, ${reserve} kept for parts not yet started` : ''}); the rest of the run goes on`); return false }
+    WRAP = true; WRAP_WHY = `the run reached its ceiling of ${CEIL} agents (${METER.live} used)`
   }
   if (WRAP) log(`wrapping up: ${WRAP_WHY}; not starting ${what || 'more work'}; open work goes to the handoff`)
   if (!WRAP) HELD += hold
@@ -1711,7 +1713,7 @@ Judge against the contract as written, not a stricter standard and not a looser 
     // stage 2: different strategies side by side, as many as the scope's importance and the budget allow
     if (funded && !won() && !ran.some(a => a.out && a.out.outcome === 'budget')) {
       const list = STRATEGIES.slice(1, 1 + fan2(T, scope))
-      const fit = Math.max(0, Math.floor((CEIL - SPAWNED - HELD - room()) / 2), ...list.map((st, i) => (had(st) ? i + 1 : 0)))
+      const fit = Math.max(0, Math.floor((CEIL - METER.live - HELD - room()) / 2), ...list.map((st, i) => (had(st) ? i + 1 : 0)))
       const as = list.slice(0, fit).map(mk)
       if (as.length < list.length) log(`${scope.id}: ${list.length - as.length} of ${list.length} further attempt(s) not started: the budget left is kept for parts not yet started`)
       if (as.length && canSpend(2 * as.length, `the further attempts on ${scope.id}`, 0, true, room(), list.some(had))) {
@@ -1967,7 +1969,7 @@ Open the place yourself, and run or compute where that can settle it. Verdicts: 
       at(opt(role, label, 'Pairs', VERIFY, X.tn, floor), seat))
     return new Map(((g && g.verdicts) || []).filter(v => v && v.id).map(v => [String(v.id).trim(), v]))
   }
-  const room = 5 * Math.max(0, Math.floor(CEIL - SPAWNED - HELD - (isCrit(scope) ? 0 : reserveFor(scope.id, true))), [...DONE].filter(l => l.startsWith(`verify:${scope.id}:r${r}:${q}.`)).length)
+  const room = 5 * Math.max(0, Math.floor(CEIL - METER.live - HELD - (isCrit(scope) ? 0 : reserveFor(scope.id, true))), [...DONE].filter(l => l.startsWith(`verify:${scope.id}:r${r}:${q}.`)).length)
   if (todo.length > room) { log(`${scope.id}: the budget left checks ${room} of ${todo.length} items; the others stay unconfirmed`); for (const x of todo.splice(room)) { x.verdict = 'unconfirmed'; x.basis = 'not judged: the budget of this run did not reach it' } }
   const batches = []; for (let i = 0; i < todo.length; i += 5) batches.push(todo.slice(i, i + 5))
   HELD += batches.length
@@ -2532,29 +2534,28 @@ enroll(plan); markCritical(plan)
 const doneOf = new Map(), reviewedOf = new Set()
 for (const key of REPLAY.keys()) { const at0 = key.slice(0, key.lastIndexOf('|')).split(':'); for (const id of at0) if (UNITS.has(id)) doneOf.set(id, (doneOf.get(id) || 0) + 1); if (at0[0] === 'debunk') reviewedOf.add(at0[1]) }
 const openShare = x => { if (!REPLAY.size) return 1; if (reviewedOf.has(x.id)) return 0; const d = [x.id, ...partsUnder(x.id)].reduce((n, id) => n + (doneOf.get(id) || 0), 0); return Math.max(0.2, 1 - d / Math.max(1, expect(x).n)) }
-const LATER = laterOf(plan), FIRST = planCost(plan, openShare, false)   // FIRST: the stage planned here
+const LATER = laterOf(plan), FIRST = planCost(plan, openShare, false), WHOLE = planCost(plan)   // FIRST: the stage planned here
 const REST = planCost(plan, openShare), ESTIMATE = Math.ceil(REST.n), multi = plan.horizon === 'multi_layer' && MAX_LAYERS > 1
 METER.mean = REST.pct / Math.max(1, REST.n)   // an average agent of this plan, in percent of a week
 // the ceiling: the plan's estimate with headroom (more when it names no size for its later stages), unless the user set one.
 // The headroom is room for scopes that do not converge: never less than the referee and every attempt of the
-// costliest scope (trivial runs keep their small ceiling, tests/run.mjs). Finished agents of earlier launches count as
-// started but cost nothing, so they come on top.
+// costliest scope (trivial runs keep their small ceiling, tests/run.mjs). It is made for the whole plan, whatever is finished.
 const FAN_ROOM = Math.max(0, ...plan.scopes.map(x => Math.ceil(fanCost(x))))
-const lead = SPAWNED - METER.replayed, withRoom = n => Math.ceil(lead + Math.max(n * D.headroom * (multi && !LATER.length ? 1.5 : 1), n + FAN_ROOM))
+const withRoom = n => Math.ceil(METER.live + Math.max(n * D.headroom * (multi && !LATER.length ? 1.5 : 1), n + FAN_ROOM))
 // Helpers draw on the same ceiling. A share the user typed holds for both together: their part comes out of it. The plan's
 // own ceiling is made for the agents, and the helpers' part is added before the user sees it.
 const UNIT = CALIB.perAgent * CALIB.factor, HELPS = !!HELP && (+A.helpers.allow > 0 || (HELP.share > 0 && plan.scopes.some(x => tierName(x) !== 'trivial')))
 const TYPED = +A.maxPct > 0 && !+A.maxAgents ? +A.maxPct : 0, FOR_HELP = !TYPED || !HELPS ? 0 : Math.min(TYPED / 3, +A.helpers.allow > 0 ? +A.helpers.allow * UNIT : TYPED * HELP.share / (1 + HELP.share))
-CEIL = Math.round(+A.maxAgents) || (TYPED ? REPLAY.size + lead + Math.max(3, Math.floor((TYPED - FOR_HELP - METER.exp) / METER.mean))
-  : REPLAY.size ? Math.max(withRoom(Math.ceil(planCost(plan).n)), REPLAY.size + withRoom(ESTIMATE)) : withRoom(ESTIMATE))
-const pctAt = n => METER.exp + Math.max(0, n - SPAWNED - (REPLAY.size - METER.replayed)) * METER.mean
+CEIL = Math.round(+A.maxAgents) || (TYPED ? METER.live + Math.max(3, Math.floor((TYPED - FOR_HELP - METER.exp) / METER.mean)) : withRoom(Math.ceil(WHOLE.n)))
+METER.own = !TYPED && !+A.maxAgents
+const pctAt = n => METER.exp + Math.max(0, n - METER.live) * WHOLE.pct / Math.max(1, WHOLE.n)
 // a ceiling typed as a number of agents is a promise about agents; any other is a promise about the share of the week
 METER.share = +A.maxAgents ? null : TYPED ? TYPED - FOR_HELP : pctAt(CEIL)
 // how long it takes: the longest chain of steps, or all the work shared among as many agents as this session runs at once;
 // from "everything holds at the first try" to somewhat more than such parts usually need
 const SLOTS = Math.max(1, +(A.host && A.host.max_live) || 6), LEFT = Math.max(0.2, Math.min(1, FIRST.n / Math.max(1, planCost(plan, () => 1, false).n)))
 const takes = again => CALIB.pace * Math.max(REST.min / SLOTS * (again ? 1.2 : 0.6), chainOf(topOf(plan), again) * LEFT + LATER.reduce((n, x) => n + MIN.planner + timeOf(x, again) + MIN.synth, 0) + (plan.complexity_tier === 'S' ? 0 : MIN.gaps * (again ? D.gapIters : 1) + MIN.synth + MIN.answer_check))
-const COST = { estimate: costOf(SPAWNED + REPLAY.size - METER.replayed + ESTIMATE, METER.exp + REST.pct), ...(LATER.length ? { first: costOf(SPAWNED + REPLAY.size - METER.replayed + Math.ceil(FIRST.n), METER.exp + FIRST.pct) } : {}), minutes: [Math.round(takes(0)), Math.round(takes(1) * 1.2)], ceiling: costOf(CEIL, METER.share || pctAt(CEIL)), calibration: CALIB, routing: RT.profile, finished: REPLAY.size,
+const COST = { estimate: costOf(METER.live + ESTIMATE, METER.exp + REST.pct), ...(LATER.length ? { first: costOf(METER.live + Math.ceil(FIRST.n), METER.exp + FIRST.pct) } : {}), minutes: [Math.round(takes(0)), Math.round(takes(1) * 1.2)], ceiling: costOf(CEIL, METER.share || pctAt(CEIL)), calibration: CALIB, routing: RT.profile, finished: REPLAY.size,
   critical: CRIT_ON ? topOf(plan).filter(isCrit).map(x => x.id) : null, criticalAgents: CRIT_ON ? Math.ceil(topOf(plan).filter(isCrit).reduce((n, x) => n + scopeCost(x), 0)) : null }
 // helpers: a share of the ceiling, in average agents on the strongest routine model; shown as part of the ceiling, enforced by the launcher
 if (HELP) {
@@ -2567,7 +2568,7 @@ const orgOf = xs => ({ units: xs.length, teams: xs.filter(isTeam).length, tiers:
 if (A.planOnly) return { runDir: RUN, engineVersion: ENGINE_VERSION, planOnly: true, plan, cost: COST, org: orgOf(plan.scopes) }
 if (A.wrapUp) { WRAP = true; WRAP_WHY = String(A.wrapUp); log(`finishing with what is there: ${WRAP_WHY}`) }
 if (plan.horizon === 'multi_layer' && !multi) log('planner asked for multiple layers, but depth allows one; running a single layer')
-log(`budget: about ${COST.estimate.agents} agents expected (~${COST.estimate.weeklyPct}% of a weekly allowance${REPLAY.size ? `; ${REPLAY.size} of them are finished already` : ''}); wraps up gracefully at ${CEIL} (~${COST.ceiling.weeklyPct}%)`)
+log(`budget: about ${COST.estimate.agents} agents expected (~${COST.estimate.weeklyPct}% of a weekly allowance)${REPLAY.size ? `, besides what ${REPLAY.size} finished agents of earlier launches still settle` : ''}; wraps up gracefully at ${CEIL} (~${COST.ceiling.weeklyPct}%)`)
 // continuation: what the interrupted run finished is an input, not work
 for (const e of (plan.established || [])) {
   EST.push({ scope: { id: e.id, title: e.title, statement: '', difficulty: 'moderate' }, final: e.status || 'verified', outcome: 'established', rounds: 0, established: true,
@@ -2722,7 +2723,7 @@ return {
   satisfied: LAYERS[LAYERS.length - 1].satisfied,
   stoppedForBudget: WRAP,
   paused: PAUSED || null, // set: this is no answer; launch the run again (its finished agents are replayed)
-  budget: { agents: SPAWNED, live: METER.live, replayed: METER.replayed, ceiling: CEIL, estimate: ESTIMATE, wrapped: WRAP, why: WRAP_WHY, cost: costOf(SPAWNED, usedPct) },
+  budget: { agents: SPAWNED, live: METER.live, replayed: METER.replayed, ceiling: CEIL + METER.replayed, estimate: ESTIMATE, wrapped: WRAP, why: WRAP_WHY, cost: costOf(SPAWNED, usedPct) },
   // percent of a week: expected by role, measured by the office mod (null without it), and what the host said was used of the week
   meter: { expected: +METER.exp.toFixed(2), measured: METER.spent === null ? null : +METER.spent.toFixed(2), factor: +METER.factor.toFixed(2), share: METER.share === null ? null : +METER.share.toFixed(1), weekUsed: METER.week },
   org: { ...orgOf(scopesAll), maxTiers: MAX_TIERS, edits: EDITS, fixes: LAYERS[0].plan.fixes || [], denied: DENIED },

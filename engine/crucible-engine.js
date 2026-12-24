@@ -892,11 +892,19 @@ function organise(p, under = '') {
   for (const s of list.slice().sort((a, b) => ups(b).length - ups(a).length)) { const t = all.get(parentOf(s)); if (t && Array.isArray(s.writes)) t.writes = [...new Set([...reals(t.writes), ...reals(s.writes)])] }
   // who is kept apart, and who may write to whom: both hold in both directions
   const known = id => all.get(id) || UNITS.get(id), pairs = [], lines = []
+  // does anything in a rest on a result of b, of a part of it, or of a team that holds it
+  const over = id => { const l = []; for (let u = known(id); u && parentOf(u) && !l.includes(parentOf(u)); u = known(parentOf(u))) l.push(parentOf(u)); return l }
+  const every = [...new Set([...UNITS.keys(), ...all.keys()])], inside = id => every.filter(x => x === id || over(x).includes(id))
+  const rests = (a, b) => {
+    const mine = [a, ...over(a)], goal = new Set([...inside(b), ...over(b).filter(x => !mine.includes(x))]), seen = new Set()
+    for (const next = inside(a); next.length;) { const x = next.pop(); if (seen.has(x)) continue; seen.add(x); if (goal.has(x)) return true; next.push(...((known(x) || {}).depends_on || [])) }
+    return false
+  }
   for (const s of list) {
     for (const x of reals(s.apart)) {
       const t = known(x)
       if (!t || t === s || ups(s).includes(t) || (all.has(x) && ups(t).includes(s))) say(`${s.id} cannot be kept apart from "${cut(x, 60)}" (not a unit, or the same team line)`)
-      else if (all.has(x) && (waits(s, t) || waits(t, s))) say(`${s.id} and ${x} cannot be kept apart: one of them needs the other's result`)
+      else if (rests(s.id, x) || rests(x, s.id)) say(`${s.id} and ${x} cannot be kept apart: one of them needs the other's result`)
       else pairs.push([s, t])
     }
     if (s.apart) s.apart = []
@@ -1239,11 +1247,14 @@ ${mine.map(line).join('\n')}${rest.length ? '\n' + rest.map(line).join('\n') : '
 const CONTRACTED = new Set()   // units with an acceptance contract of their own
 const apartOf = sc => [...new Set([sc, ...lineOf(sc)].flatMap(x => x.apart || []))]
 const partsUnder = id => [...UNITS.values()].filter(x => lineOf(x).some(t => t.id === id)).map(x => x.id)
+// everything a unit must not see for that: the unit it is kept apart from, all that is in it, and the teams whose joined result holds it
+const teamsOver = (sc, id) => { const mine = [sc, ...lineOf(sc)].map(x => x.id); return (UNITS.has(id) ? lineOf(UNITS.get(id)) : []).map(x => x.id).filter(x => !mine.includes(x)) }
+const shutFor = sc => new Set(apartOf(sc).flatMap(id => [id, ...partsUnder(id), ...teamsOver(sc, id)]))
 const besides = (plan, sc) => { const shut = new Set(apartOf(sc)); return plan.scopes.filter(x => x.id !== sc.id && parentOf(x) === parentOf(sc) && !shut.has(x.id)) }
 const NOTE = (to, from) => `${RUN}/board/to-${to}--from-${from}--<short-slug>.md`
 // closed: a path ending in / closes everything under it; * stands for any characters
 const seatFor = (sc, kind, plan, closed = []) => ({ unit: sc.id, kind,
-  closed: [...apartOf(sc).flatMap(id => [id, ...partsUnder(id)]).flatMap(id => [`${scopeDir(id)}/`, `${scopeDir(id)}.*`]), ...(kind === 'check' ? [`${scopeDir(sc.id)}/*claim.md`, `${scopeDir(sc.id)}/*worklog.md`] : []), ...closed],
+  closed: [...new Set([...apartOf(sc).flatMap(id => [id, ...partsUnder(id)]).flatMap(id => [`${scopeDir(id)}/`, `${scopeDir(id)}.*`]), ...apartOf(sc).flatMap(id => teamsOver(sc, id)).map(id => `${scopeDir(id)}/`)]), ...(kind === 'check' ? [`${scopeDir(sc.id)}/*claim.md`, `${scopeDir(sc.id)}/*worklog.md`] : []), ...closed],
   ...(kind !== 'make' ? { writes: [] } : Array.isArray(sc.writes) ? { writes: writesOf(sc) } : {}),
   reach: kind === 'seat' || !plan ? [] : [...besides(plan, sc).map(x => x.id), ...(sc.talks_to || []).map(x => x.with), ...lineOf(sc).map(x => x.id), 'top'].filter((x, i, a) => a.indexOf(x) === i) })
 // Who owns what, from the plan: the same text on a run and on its resume.
@@ -2195,13 +2206,13 @@ async function runUnits(units, plan, results, c) {
   // A part starts whatever its prerequisites ended as. It is told which of them did not hold, so that an error in one
   // part is not built on as a fact by the next (v5.6).
   const upstreamFor = sc => {
-    const ups = (sc.depends_on || []).map(d => ALL.find(x => x.scope.id === d)).filter(Boolean)
+    const shut = shutFor(sc), ups = (sc.depends_on || []).filter(d => !shut.has(d)).map(d => ALL.find(x => x.scope.id === d)).filter(Boolean)
     const weak = ups.filter(r => r.final !== 'verified')
     return ups.map(summarize).join('\n') + (weak.length ? `\nNOT ESTABLISHED: ${weak.map(r => `${r.scope.id} (${r.final})`).join(', ')}. Such a result did not hold up under checking, or was not checked to the end. Do not build on its claim as a fact: check yourself what you take from it, say in your claim what rests on it, and if your part cannot be done without it return blocked with a boundary issue instead of working around it.` : '')
   }
   const settle = (sc, x) => { const r = x || { scope: sc, final: 'failed', outcome: 'failed', rounds: 0, best: null, ledger: { claim: '', rounds: [] } }; r.layer = k; results.push(r); ALL.push(r); ran.add(sc.id); return r }
   // shown to a part: what was finished before its batch, plus what it needs or replaces (the same set on a resume), never a unit it is kept apart from
-  const atlasIds = sc => { const shut = new Set(apartOf(sc)); return new Set([...before, ...(sc.depends_on || []), ...(sc.supersedes || [])].filter(id => !shut.has(id))) }
+  const atlasIds = sc => { const shut = shutFor(sc); return new Set([...before, ...(sc.depends_on || []), ...(sc.supersedes || [])].filter(id => !shut.has(id))) }
   // the plan map a part is shown: units that do not wait for a change point keep the plan as it stood when they were
   // scheduled, so that their prompts do not depend on whether the look at the plan came before or after their start
   const held = new Set(), stood = { ...plan, scopes: plan.scopes.map(x => ({ ...x })) }

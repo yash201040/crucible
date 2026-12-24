@@ -4,7 +4,10 @@
 // back, find faults, change the plan and report things that make no sense. No model is called.
 import { run } from './mock.mjs'
 import path from 'path'
+import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
+// the walls the office mod holds a seat to: no prompt may tell a seat to do what they refuse
+const { cardOf, shuts, refusal } = await import('data:text/javascript,' + encodeURIComponent(readFileSync(new URL('../hooks/register.js', import.meta.url), 'utf8')))
 
 const rng = seed => { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 } }
 const hash = s => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0 } return h }
@@ -69,6 +72,21 @@ export async function seedRun(engine, seed) {
   say(!logs.some(l => /ERR/.test(l)), `an error inside a stage: ${logs.filter(l => /ERR|failed \((?!StructuredOutput)/.test(l)).slice(0, 2).join(' | ').slice(0, 300)}`)
   say(!logs.some(l => /TypeError|ReferenceError|is not (a function|defined|iterable)|Cannot read/.test(l)), `a programming error was swallowed: ${logs.filter(l => /TypeError|ReferenceError|is not |Cannot read/.test(l))[0]}`)
   for (const [l, p] of Object.entries(prompts)) { const m = /\[object Object\]|\bundefined\b|\bNaN\b/.exec(p.replace(/"undefined"/g, '')); if (m) { bad.push(`${l}: the prompt holds "${m[0]}": …${p.slice(Math.max(0, m.index - 80), m.index + 40).replace(/\n/g, ' ')}…`); break } }
+  // every path a prompt names is open to its seat, and what it is told to write it may write
+  for (const [l, p] of Object.entries(prompts)) {
+    const c = cardOf(p)
+    if (!c) { bad.push(`${l}: no seat card`); continue }
+    const done = new Set(), text = p.slice(0, p.lastIndexOf('\nCRUCIBLE-SEAT'))
+    for (const m of text.matchAll(/\/tmp\/run\/[^\s"'`),;\]]+/g)) {
+      const at = m[0].replace(/[.:]+$/, ''), told = /\b(?:write|save|put|record|keep notes in)\b[^.]*$/i.test(text.slice(Math.max(0, m.index - 90), m.index))
+      if (done.has(at + told)) continue
+      done.add(at + told)
+      const shut = (c.closed || []).find(rule => shuts(rule, at))
+      if (shut) bad.push(`${l}: its prompt names ${at}, which its seat closes (${shut})`)
+      const no = told && await refusal({ tool: 'Write', file_path: at.replace(/<[^>]*>?/g, 'x') }, c, '/repo', '/home/u', async () => false)
+      if (no) bad.push(`${l}: its prompt says to write ${at}, and the office would refuse: ${no.slice(0, 120)}`)
+    }
+  }
   if (!res.paused) {
     const ids = res.results.map(y => y.id)
     say(new Set(ids).size === ids.length, `a unit has two results: ${ids.filter((y, i) => ids.indexOf(y) !== i)}`)

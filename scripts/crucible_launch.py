@@ -25,6 +25,7 @@ Kept under <runDir>/.launches/ (agents of a run have no business there):
   options.json     what was chosen for this run              engine.json      the engine version and model table it works with
   launch-<n>.js    the engine's arguments of launch n        plan-<n>.js      the approved plan
   finished.jsonl   what every finished agent returned        replay-<k>.js    the same, for the engine
+  office.json      the rates the office mod (hooks/) measures a run with
 A data file is a script that only returns an object: the engine reads it itself, no agent has to carry it.
 Stdlib only.
 """
@@ -578,6 +579,7 @@ def launch(rd: Path, argv: list) -> int:
     write_data(lf, args, "the arguments of one launch of this run")
     small = {"runDir": str(rd), "launch": str(lf)}
     _write(lay(rd) / "args.json", small)         # for the standalone runner (--args)
+    _write(lay(rd) / "office.json", {"one_percent": USAGE.get("one_percent"), "weight": _weights(rd), "factor": calib["base"]})      # what the office mod counts with
     o["last"], o["factor"] = phase, calib["factor"]
     _write(of, o)
     print(json.dumps({"workflow": {"scriptPath": str(rd / "crucible-engine.js"), "args": small}, "launch": phase, "finished_agents_reused": len(store) if phase != "close" else 0,

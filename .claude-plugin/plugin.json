@@ -1,0 +1,9 @@
+{
+  "name": "crucible",
+  "version": "6.0.0",
+  "description": "Adversarial orchestration of many agents behind one command, /crucible. The hooks module is the office of a run: it knows every agent of a run by its seat, holds it to its files and lines, delivers notes and measures what the run draws from the week's allowance.",
+  "homepage": "https://github.com/yash201040/crucible",
+  "author": {
+    "name": "yash201040"
+  }
+}

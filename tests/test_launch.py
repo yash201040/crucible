@@ -75,6 +75,8 @@ class Arguments(Base):
         self.assertEqual((a["problem"], a["context"], a["depth"], a["planOnly"]), (ASKED, "Files: /repo/ledger", "deep", True))
         self.assertIn(ASKED, (rd / "problem.md").read_text())
         self.assertEqual(out["workflow"]["args"], json.loads((rd / ".launches" / "args.json").read_text()))
+        office = json.loads((rd / ".launches" / "office.json").read_text())       # what the office mod counts with
+        self.assertEqual((sorted(office["one_percent"]), office["weight"]["opus"], office["factor"] > 0), (["cache_read", "cache_write", "input", "output"], 1, True))
         self.assertEqual(a["expectVersion"], cr_version())
         self.assertEqual(a["routing"]["profile"] if "profile" in a["routing"] else "thorough", "thorough")       # deep work gets the thorough model table
 

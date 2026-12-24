@@ -483,6 +483,10 @@ if (!process.argv.includes('--engine')) {
     ...py('helper sessions, counted, capped and closed', 'test_helper.py'),
     ...py('launches, whole runs, stops and resumes', 'test_launch.py'),
     go('random organisations keep every rule and resume without redoing work: fuzz.mjs', 'node', path.join(here, 'fuzz.mjs'), engine, '400', '1'),
+    // the office mod with the host's own test kit; a machine without Claude Code (or with mods switched off) has nothing to test it with
+    new Promise(ok => { let said = ''; const c = spawn('claude', ['plugin', 'test'], { cwd: path.join(here, '..'), stdio: ['ignore', 'pipe', 'pipe'] }); for (const x of [c.stdout, c.stderr]) x.on('data', d => { said += d })
+      const none = why => { console.log(`skip  office mod: ${why}`); ok() }
+      c.on('error', () => none('no claude command here')); c.on('close', n => { if (n === null || n < 0) return; if (n && /hooks modules are turned off|unknown command/i.test(said)) return none('this host runs no mods'); check('office mod: hooks/register.js in the host\'s test kit', n === 0, said.trim().split('\n').filter(l => !l.startsWith('(pass)')).slice(0, 14).join(' | ')); ok() }) }),
   ])
 }
 console.log(fails ? `\n${fails} FAILED` : '\nall passed')

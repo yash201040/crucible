@@ -1,0 +1,4 @@
+{
+  "description": "The office of a crucible run. Outside a run it only notes how much of the week's allowance is used.",
+  "modules": ["./register.js"]
+}

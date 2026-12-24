@@ -538,13 +538,14 @@ class WholeRun(Base):
         self.assertEqual(len(self.calls()), 20)
         st = json.loads(self.cr("status", rd))
         done, lost = st["agents_finished"], st["agents_working"]       # how many were mid-way when it stopped hangs on the machine
-        self.assertEqual((done + lost, lost > 0, [x["part"] for x in st["parts"]]), (20, True, ["a title", "t title", "b title"]))
+        silent = done + lost - 20       # started when the runner was stopped, and stopped before it could say so
+        self.assertEqual((silent >= 0, lost > silent, [x["part"] for x in st["parts"]]), (True, True, ["a title", "t title", "b title"]))
 
         out, a = self.launch(rd, "--resume")
         self.assertEqual((out["launch"], out["finished_agents_at_hand"]), ("approved", done))
         ran2, said = self.run_engine(rd, self.here / "fresh runner")
         seen = [(c["label"], c["call"]) for c in self.calls()]
-        self.assertEqual(len([k for k in set(seen) if seen.count(k) > 1]), lost, "only the agents that were working when the run stopped run again")
+        self.assertEqual(len([k for k in set(seen) if seen.count(k) > 1]), lost - silent, "only the agents that were working when the run stopped run again")
         text = self.cr("save", self.here / "fresh runner" / "output.json", rd, "--transcript", self.here / "fresh runner")
         self.assertIn("SKILL.md section 4", text)
         self.assertEqual((rd / "answer.md").read_text().strip(), "It holds, and here is why.")

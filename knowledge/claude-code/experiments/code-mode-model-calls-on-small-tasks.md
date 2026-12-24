@@ -1,7 +1,7 @@
 ---
 type: "Experiment"
-title: "Code Mode did not reduce model calls or tokens on five small tasks"
-description: "The same five tool-heavy tasks, all solved correctly both ways: 15 model calls and 322K tokens read without Code Mode, 17 and 301K with it."
+title: "Code Mode saved nothing on five small tasks and on one whole run"
+description: "The same five tool-heavy tasks, all solved correctly both ways: 15 model calls and 322K tokens read without Code Mode, 17 and 301K with it. A run of eight agents drew the same share of a week with it and made nearly six times as many tool calls."
 tags: [code-mode, cost, model-calls]
 kind: "behavior"
 maturity: "unlabelled"
@@ -15,12 +15,12 @@ orchestration: "high"
 status: "stable"
 generated: { by: "claude-code/fable-5.2", at: "2026-11-20T00:00:00Z" }
 verified:
-  - { by: "process:crucible-probe", at: "2026-11-20T00:00:00Z" }
+  - { by: "process:crucible-probe", at: "2026-12-25T00:00:00Z" }
 sources:
   - id: "probe"
     resource: "/experiments/"
-    title: "Probe runs on Claude Code 2.1.325 and 2.1.329, 2026-11-19 and 2026-11-20"
-stale_after: "2027-01-19T00:00:00Z"
+    title: "Probe runs on Claude Code 2.1.325 and 2.1.329, 2026-11-19 and 2026-11-20; a whole run on 2.1.358, 2026-12-25"
+stale_after: "2027-02-23T00:00:00Z"
 ---
 
 # Question
@@ -44,12 +44,28 @@ Sonnet 5.5 at medium effort, the same prompt both ways, including crucible's rul
 
 No measurable difference. Without Code Mode the agents already put many reads, edits and commands into one shell command or one short program, which is what the rule asks for. One run per cell, so single differences are noise.
 
+# On a whole run
+
+The same audit of a small training environment, planned at the same depth, with the same models and eight agents, once each way on 2.1.358 (2026-12-25). Both answers were right.
+
+| Eight agents together | Without | With |
+| --- | --- | --- |
+| Model calls | 43 | 38 |
+| Tool calls | 63 | 364 |
+| Tokens read again from the cache | 2.08M | 1.64M |
+| Tokens written to it | 0.55M | 0.57M |
+| Output | 142K | 157K |
+| Share of a week at the same price | 0.278% | 0.292% |
+| Minutes of all agents | 22 | 33 |
+
+The agents looked at nearly six times as many things, in somewhat fewer steps, for the same share of the week. They took longer. One run each way: a difference of a few percent is noise.
+
 # What is not known
 
-Whether it differs on the long sessions of a real run, where a solver made 69 model calls on average before the rule existed. The first runs on the current version record model calls per agent and whether Code Mode was on, so they will show it.
+Whether it differs on agents that work for hours. The efficiency record of each run holds model calls per agent and says whether its agents ran scripts.
 
 # What it means for crucible
 
-Code Mode is recorded, not required and not recommended. Nothing is built around it.
+It saves nothing that could be measured and costs nothing either. The owner wants it, so the launcher turns it on; nothing depends on it.
 
 Where a result says "here", the probe ran as a workflow inside an app built on the Agent SDK; "terminal" means an interactive `claude` session in a terminal with Code Mode on. Each probe was a workflow script with one small agent per question, on Claude Code 2.1.325 or 2.1.329. A result holds for that release only: run the probe again after an update.

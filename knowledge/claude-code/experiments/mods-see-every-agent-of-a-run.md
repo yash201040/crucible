@@ -44,6 +44,7 @@ Since v5 crucible could only tell agents what is closed to them and look afterwa
 | added a line to a tool's result | the running agent quoted it in its own answer |
 | added a field to the input of `StructuredOutput` | the script found it in the object `agent()` returned |
 | sent a message with `$.session.send` to a running agent | refused: it is "still running in a workflow and takes no messages" |
+| rewrote a message before it was stored (`session.append`, `door: "prompt"`) | the agent read the new text: this is how the user's own message, which a terminal session [puts before every prompt](/experiments/a-typed-request-reaches-every-agent.md), can be kept from an agent |
 | asked `$.agent.list()` | agents of a workflow are not in it; how large a session is has to be read from the end of its transcript |
 | asked `$.session.usage()` after the first answer | the percent of the week that is used, and when it resets |
 | broke a rule of the validator (an event method not spelled `$.noun.event(…)` at the call, `process`) | the whole module was not loaded, and nothing said so in the session; `claude plugin validate <folder>` names the line |

@@ -1527,6 +1527,9 @@ def save(output_file: Path, run_dir: Path, transcript_arg=None, run_id_arg=None,
     for x in left:
         print(f"left open: {x}")
     heed = " and heed the lines `left open`" if left else ""
+    if syn.get("inline") and r0.get("withheld"):      # whoever wrote the reply was kept from this, so that it would not steer the result
+        print("not told to whoever wrote the reply: " + " ".join(str(r0["withheld"]).split()))
+        heed += ", after a sentence of your own on what it means for what its writer was not told"
     if ans.exists():
         print(f"next: read {ans} and give it to the user{heed} (SKILL.md section 4)")
     elif syn.get("inline") and r0.get("final") not in NOTHING_HOLDS and r0.get("claimPath") and Path(r0["claimPath"]).exists():

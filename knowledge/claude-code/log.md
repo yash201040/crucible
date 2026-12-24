@@ -1,6 +1,8 @@
 # Bundle Update Log
 
 ## 2026-12-25
+* **Creation**: [What opens an agent's conversation](/experiments/a-typed-request-reaches-every-agent.md): in a terminal session the user's typed message stands before every prompt of the same turn. Found on the first runs crucible made in a terminal session of its own; the earlier ones had inherited an app's marks and did not show it.
+* **Update**: [Code Mode on a whole run](/experiments/code-mode-model-calls-on-small-tasks.md): the same share of a week, nearly six times as many tool calls.
 * **Correction**: [Code Mode](/experiments/code-mode-reaches-workflow-agents.md) is open to headless sessions by now, through `--settings` only, and is refused in a session that carries the name of an app Claude Code does not accept. The pages on its requirements, on turning it on and on its error messages say so.
 
 ## 2026-12-24

@@ -569,7 +569,7 @@ const SCOPE = S({
   starting_angle: str('a distinct, deliberately loose starting angle so parallel pairs do not converge on the same idea'),
   depends_on: strs(),
   priority: { type: 'integer', minimum: 1, maximum: 5, description: '1 = most promising / most important' },
-  withhold: str('what this part must not be told because it would steer the result: the user\'s own guess, the answer they hope for, what someone else claims. Its makers and checkers then get the statement in place of the user\'s words, so the statement must hold every fact and limit they need and must not give this away. Empty for nearly every part'),
+  withhold: str('what this part must not be told because it would steer the result: the user\'s own guess, the answer they hope for, what someone else claims. Its makers and checkers then get the statement in place of the user\'s words, so the statement must hold every question, fact and limit they need, say who will read the result and in which language, and must not give this away. Empty for nearly every part'),
   owns: strs('what this scope alone settles and answers for: interfaces, record formats, files or folders, user-facing surfaces, decisions. Anything two or more scopes touch has exactly one owner; the others use it and ask the owner when it does not fit'),
   writes: strs('the files and folders OUTSIDE the run directory that this scope may create, change or delete, as absolute paths (a folder covers everything under it; keep each as narrow as the work allows). Empty when the scope only reads and keeps what it produces inside the run directory (research, analysis, a proof of concept, a check). Two scopes that register the same path never run at the same time'),
   critical: { type: 'boolean', description: 'true when the result is unusable without this scope: the thin end-to-end chain, its proof, and what the user named as the main point or the main risk. False for hardening, extra breadth, alternatives and optional extras. Critical scopes are funded first and get every retry; if more than about half are critical, you have not chosen' },
@@ -1386,14 +1386,16 @@ const RECORDS = sc => `claim.md and worklog.md in ${scopeDir(sc.id)}/ are the ma
 // those, and none the maker's claim.md. In a run of one part that holds for the reply to the user too. No synthesizer follows
 // there, so whoever makes the part writes it, and whoever checks the part checks it. Live on 2026-12-25 four agents had checked
 // the code of such a run, while half of what its user was to read stood only in claim.md, unread by all but its author.
-const SOLE = sc => !multi && !EST.length && !parentOf(sc) && !isMuted(sc) && topOf(plan).length === 1
+// A part that is kept from the user's words writes it for its statement, which holds what they need; the front desk, which
+// knows what was kept back, puts a sentence on that before it.
+const SOLE = sc => !multi && !EST.length && !parentOf(sc) && topOf(plan).length === 1
 const FOR_OTHERS = 'claim.md and worklog.md are closed to them: what somebody else is to read or build on (findings, options, instructions, how to use it) is a file among the artifacts, never only a passage in claim.md.'
 const replyNote = (sc, rd) => (SOLE(sc) ? `
 
-THE REPLY TO THE USER. This unit is the whole task, so you also write what its user will read: ${rd}/artifacts/answer.md, complete in every round, so that it can be handed over as it stands. It is checked like everything else you hand in.
+THE REPLY TO THE USER. This unit is the whole task, so you also write what its user will read: ${rd}/artifacts/answer.md, complete in every round, so that it can be handed over as it stands. It is checked like everything else you hand in.${isMuted(sc) ? ' You do not see their words: answer what the statement asks, for the reader it describes. Whoever hands the reply over adds what it means for what was kept from you.' : ''}
 ${ANSWER_RULES}` : '')
 const replyCheck = (sc, rd) => (SOLE(sc) ? `
-THE REPLY TO THE USER is part of the submission: ${rd}/artifacts/answer.md, handed over as it stands, with any document it names. Hold it against the evidence and against what they asked for (in their words: ${RUN}/problem.md), as you do the claim: a statement firmer than its evidence; a limit, an assumption or an open point it leaves out; something they asked for that it neither answers nor says is open; an instruction that does not work. What would mislead them matters, wording does not.` : '')
+THE REPLY TO THE USER is part of the submission: ${rd}/artifacts/answer.md, handed over as it stands, with any document it names. Hold it against the evidence and against what they asked for (${isMuted(sc) ? 'here that is the statement above' : `in their words: ${RUN}/problem.md`}), as you do the claim: a statement firmer than its evidence; a limit, an assumption or an open point it leaves out; something they asked for that it neither answers nor says is open; an instruction that does not work. What would mislead them matters, wording does not.` : '')
 const OWN_RECORD = `A claim.md is its maker's own record, closed to everyone who checked the work. What was checked is the claim as printed here and the files in artifacts/ beside it: use claim.md to find your way, and never pass on as settled what stands only there.`
 // The other way round, for whoever corrects a result (seen live: about half of them opened the reports, verdict and all).
 const TESTED = `The reports of those who tested it (critique.md, debunk/lens-*.md, referee/ruling.md) are closed to you: what they found stands here, each point with its check, and the scripts they ran are open.`
@@ -2877,6 +2879,7 @@ return {
     roundLog: ((r.ledger && r.ledger.rounds) || []).map(x => ({ round: x.round, attempt: x.attempt, status: x.status, verdict: x.verdict, blocking: x.blocking, stuck: x.stuck, carried: x.carried, newGround: x.newGround })),
     supersededBy: r.supersededBy || null,
     supersedes: r.scope.supersedes || [],
+    withheld: real(r.scope.withhold) ? r.scope.withhold : null,
     writes: Array.isArray(r.scope.writes) ? r.scope.writes : null, filesChanged: (r.ledger && r.ledger.files) || [], writeBreaches: (r.ledger && r.ledger.breaches) || [],
     boundaryIssues: ((r.ledger && r.ledger.boundary) || []).map(b => ({ kind: b.kind, other: b.other_scopes, detail: cut(b.detail, 300), round: b.round, from: b.from || 'solver' })),
     // everything still open, in full, for the generated part of the handoff (crucible_run.py save)

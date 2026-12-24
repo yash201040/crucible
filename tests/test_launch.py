@@ -355,6 +355,9 @@ class Record(Base):
         said = save(claimPath=str(d / "claim.md"), caveats=["only for lists"])                # the mended one was not kept
         self.assertEqual((rd / "answer.md").read_text(), "the first version\n")
         self.assertRegex(said, r"left open: only for lists\nnext: read \S.*answer\.md and give it to the user and heed the lines `left open`")
+        self.assertNotIn("not told to", said)
+        said = save(withheld="that they are sure\nit is the pump")
+        self.assertRegex(said, r"not told to whoever wrote the reply: that they are sure it is the pump\nnext: read \S.*answer\.md and give it to the user, after a sentence of your own on what it means for what its writer was not told")
 
     def test_a_run_of_one_team_is_answered_from_the_joined_result_and_not_from_a_part(self):
         rd, rows = self.new(), []

@@ -201,7 +201,7 @@ test('notes go where a line is open, signed by their sender', async () => {
 test('an agent of a run starts nobody and speaks for nobody', async () => {
   for (const tool of ['SendMessage', 'ListAgents', 'Agent', 'Workflow', 'mcp__t3-code__delegate_task', 'mcp__t3-code__t3_thread_launch', 'CronCreate', 'AskUserQuestion', 'mcp__t3-code__send_to_user']) expect((await ask({ tool })) !== '').toBe(true)
   expect(await ask({ tool: 'Skill', skill: 'crucible:crucible' })).toMatch(/does not start another run/)
-  for (const e of [{ tool: 'Skill', skill: 'pdf' }, { tool: 'WebSearch', query: 'x' }, { tool: 'mcp__treg__call' }, { tool: 'mcp__t3-code__task_status' }, { tool: 'TaskOutput' }]) expect(await ask(e)).toBe('')
+  for (const e of [{ tool: 'Skill', skill: 'pdf' }, { tool: 'WebSearch', query: 'x' }, { tool: 'mcp__data__call' }, { tool: 'mcp__t3-code__task_status' }, { tool: 'TaskOutput' }]) expect(await ask(e)).toBe('')
 })
 
 const RATES = { one_percent: { output: 1e6, input: 4e6, cache_write: 4e6, cache_read: 1e8 }, weight: { haiku: 0.1, opus: 1 }, factor: 1.25 }

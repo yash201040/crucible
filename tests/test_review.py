@@ -11,8 +11,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import crucible_run as cr          # noqa: E402
 import crucible_review as rv       # noqa: E402
 
-rv.engine_version = lambda: "v5.1"
-rv.EXPECT = TMP / "expectations.json"
+# Set on the modules and not only in the environment: when all test files share one process, another file has loaded them
+# already, and these tests would write into the real list of runs. Put back afterwards, for the files that follow.
+MINE = [(cr, "REGISTRY", TMP / "state" / "registry.jsonl"), (cr, "PROPOSALS", TMP / "state" / "proposals"), (rv, "REVIEWS", TMP / "state" / "reviews"),
+        (rv, "engine_version", lambda: "v5.1"), (rv, "EXPECT", TMP / "expectations.json")]
+THEIRS = [(m, k, getattr(m, k)) for m, k, _ in MINE]
+
+
+def put(values):
+    for m, k, v in values:
+        setattr(m, k, v)
+
+
+def setUpModule():
+    put(MINE)
+
+
+def tearDownModule():
+    put(THEIRS)
+
+
+put(MINE)          # for the made-up runs below
 
 
 def obj(i, sev="major", cls=None, blocks=True):
@@ -77,6 +96,7 @@ OLD, _ = make_run("20261115-old-run-alpha", engine="v5.0", saved="2026-11-15T10:
 NEW, NEWROW = make_run("20261118-new-run-beta", agents=5)
 NEW2, _ = make_run("20261119-new-run-gamma", saved="2026-11-19T10:00:00", agents=5)
 LOOSE, _ = make_run("20261119-loose-run-delta", register=False)
+put(THEIRS)
 
 
 class Select(unittest.TestCase):
@@ -300,7 +320,7 @@ class Pack(unittest.TestCase):
             self.assertTrue((pack / f).exists(), f)
         self.assertIn("never assembled the parts", (pack / "user-feedback.md").read_text()); self.assertIn("the tabs are confusing", (pack / f"runs/{NEW.name}/after-run.md").read_text())
         self.assertIn("the 1 run(s) the user named", (pack / "history.md").read_text()); self.assertFalse(info["nothingToReview"])
-        self.assertTrue(pack.is_relative_to(cr.REGISTRY.parent / "reviews"))
+        self.assertTrue(pack.is_relative_to(TMP / "state" / "reviews"))
 
     def test_only_the_most_recent_runs_are_marked_for_a_full_audit(self):
         import contextlib, io

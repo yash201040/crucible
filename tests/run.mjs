@@ -2,6 +2,7 @@
 // Exit code 0 = all pass. Expectations encode behaviour the user settled on; do not weaken them to make a change pass.
 import { run } from './mock.mjs'
 import { organisation } from './organisation.mjs'
+import { nothingLost } from './kept.mjs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -20,7 +21,7 @@ const ASKED = 'Build a tool that runs end to end, the way I would run it, on a r
 { const { res, calls } = await run(engine, 'trivial', 'quick')
   check('trivial quick: 3 agents', calls.length === 3) }
 { const { res, calls, efforts, logs } = await run(engine, 'race')
-  check('race: won race skips c,d', JSON.stringify(res.skipped) === '["c","d"]', JSON.stringify(res.skipped))
+  check('race: a won race skips c and d, and does not report them as work left undone', JSON.stringify(res.spare) === '["c","d"]' && !res.skipped.length, JSON.stringify([res.spare, res.skipped]))
   check('race: a verified', byId(res, 'a').final === 'verified')
   check('race: b exhausted', byId(res, 'b').final === 'exhausted')
   check('race: hard scope solver high, attacker high', efforts['critic:a:r1'] === 'high' && efforts['solver:a:r1'] === 'high')
@@ -468,6 +469,7 @@ for (const sc of ['own', 'fix', 'stop', 'reg']) { const a = await run(engine, sc
   check('split: a plan in which no two parts can run side by side is reported', ch.res.plan.lint.some(l => /no two scopes can run at the same time/.test(l)), JSON.stringify(ch.res.plan.lint))
   check('split: a plan with parts side by side is not', !res.plan.lint.some(l => /no two scopes can run at the same time/.test(l)) && res.plan.whySplit === 'three components, each with its own tests') }
 await organisation(engine, check)
+await nothingLost(engine, check)
 // The Python parts run side by side: they do not share anything, and one after the other they were most of the suite's time.
 // `node tests/run.mjs --engine` leaves them out.
 if (!process.argv.includes('--engine')) {

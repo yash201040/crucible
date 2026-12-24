@@ -121,7 +121,21 @@ export async function organisation(engine, check) {
     const seven = await go(planOf([unit('root'), ...['1', '2', '3', '4', '5', '6'].map(n => unit('w' + n, { depends_on: n < '4' ? ['root'] : [] }))]))
     check('look: a large plan gets one after the first parts that others wait for, and the parts that wait for nothing run meanwhile', before(seven, 'debunk:root:1', 'rethink:top') && before(seven, 'solver:w5:r1', 'rethink:top') && before(seven, 'rethink:top', 'solver:w1:r1'), seven.calls.join(' '))
     const none = await go(plan, [[/^rethink:/, () => null]])
-    check('look: when it fails the plan runs as it was', none.calls.includes('solver:m1:r1') && none.calls.includes('solver:m3:r1')) }
+    check('look: when it fails the plan runs as it was', none.calls.includes('solver:m1:r1') && none.calls.includes('solver:m3:r1'))
+    // the same inside a team whose parts were planned with the run: the team works on a snapshot of the plan, the change must reach the units themselves
+    const inside = await go(planOf([unit('t', { team: true, difficulty: 'moderate' }), unit('scan', { parent: 't', difficulty: 'trivial' }), ...['1', '2', '3'].map(n => unit('p' + n, { parent: 't', writes: ['/repo/p' + n, '/repo/both'], depends_on: n === '3' ? ['p1'] : [] })), unit('beside')], { success_items: [{ id: 'S1', item: 'one works', owner: 'p1' }] }),
+      [[/^rethink:t/, () => ({ plan_stands: false, reading: 'one piece', drop: [], parts: [unit('p3', { statement: 'p3 as it is now', writes: ['/repo/p3', '/repo/both', '/elsewhere'], depends_on: ['p1', 'p3'] }), unit('new', { supersedes: ['p1', 'p2'], writes: ['/repo/p1', '/repo/both'], depends_on: ['p3'] })] })]])
+    const now = id => inside.res.plan.scopes.find(s => s.id === id) || {}
+    check('look: inside a team too, a change leaves no two parts waiting for each other, and none leaves the files of its team', now('t.new').depends_on.join() !== now('p3').depends_on.join() && !(now('t.new').depends_on.includes('p3') && now('p3').depends_on.includes('t.new')) && !now('p3').depends_on.includes('p3') && !now('p3').writes.includes('/elsewhere') && !Object.entries(inside.beside).some(([l, o]) => /^solver:p3:/.test(l) && o.some(m => /^solver:t\.new:/.test(m))), JSON.stringify([now('t.new').depends_on, now('p3').depends_on, now('p3').writes]))
+    check('look: what a part inside a team owed goes to the part that replaced it, also in the final list of items', inside.res.plan.successItems[0].owner === 't.new', JSON.stringify(inside.res.plan.successItems)) }
+
+  // ── plans made on the way: what a lead's plan may rest on ──
+  { const plan = planOf([unit('one', { team: true, difficulty: 'moderate', expected_parts: 2 }), unit('two', { team: true, difficulty: 'moderate', expected_parts: 2, depends_on: ['one'] }), unit('three', { team: true, difficulty: 'moderate', expected_parts: 2 })])
+    const lead = (id, needs, more = {}) => planOf([unit('k1', { depends_on: needs }), unit('k2')], more)
+    const x = await go(plan, [[/^lead:one/, () => lead('one', [], { shared_data: [{ id: 'prices', what: 'the prices', used_by: ['k1'], source_hint: 'h' }] })], [/^lead:two/, () => lead('two', ['one.k2'])], [/^lead:three/, () => lead('three', ['one.k1'])]])
+    check('lead: a part may rest on a part of a team its own team waits for', x.res.plan.scopes.find(s => s.id === 'two.k1').depends_on.join() === 'one.k2' && /- one\.k2 \[verified\]/.test(x.prompts['solver:two.k1:r1']), JSON.stringify(x.res.plan.scopes.find(s => s.id === 'two.k1')))
+    check('lead: a need on a unit nobody waits for is dropped with a note, never waited for', x.res.plan.scopes.find(s => s.id === 'three.k1').depends_on.length === 0 && said(x, /three\.k1 needs one\.k1.*starts without/), x.logs.filter(l => /three/.test(l)).join(' | ').slice(0, 400))
+    check('lead: data fetched for a team is shown inside that team and nowhere else', x.calls.includes('fetch:one.prices') && /one\.prices/.test(x.prompts['solver:one.k2:r1']) && !/one\.prices/.test(x.prompts['solver:two.k1:r1'] + x.prompts['solver:three.k1:r1']), x.calls.filter(c => /fetch/.test(c)).join(' ')) }
 
   // ── who may see and reach whom ──
   { const x = await go(planOf([unit('one', { apart: ['two'], difficulty: 'moderate' }), unit('two', { difficulty: 'moderate' }), unit('api', { talks_to: [{ with: 'ui', why: 'the shape of a record' }] }), unit('ui')]))

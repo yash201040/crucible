@@ -35,6 +35,26 @@ export async function promises(engine, check) {
     check('broken: the run goes on, and the record says that the fault is crucible\'s own', x.res.results.find(r => r.id === 'f').final === 'failed' && x.res.failedAgents.some(f => f.label === 'the part f' && /own code broke on it: .*iterable/.test(f.why)) && x.calls.includes('solver:z:r1'), JSON.stringify(x.res.failedAgents))
     check('broken: whoever looks at the plan again, or writes the answer, reads why', ['rethink:top', 'synthesizer'].every(l => /own code broke on it/.test(x.prompts[l])), ['rethink:top', 'synthesizer'].map(l => (/errors? \[failed\][^\n]*|\bf \[failed\][\s\S]{0,200}/.exec(x.prompts[l]) || [''])[0]).join(' // ')) }
 
+  // ── a refutation that the appeal rejected is not carried out by the repair (live on 2026-12-24: a page was repaired into the reading just rejected) ──
+  { const against = [/^debunk:a:/, () => ({ core_verdict: 'core_refuted', core_argument: 'it is 268', fixable_flaws: ['the count must be 268', 'the title is misspelt', 'a comma'], material_flaws: ['the count must be 268', 'the title is misspelt'], checks_run: [], confidence: 0.8 })]
+    const plan = planOf([unit('a', { difficulty: 'easy' }), unit('b')]), appeal = standing => [/^appeal:a/, () => ({ per_refutation: [{ n: 1, verdict: 'DISAGREE_EVIDENCE', basis: 'the register says 21' }], refutation_stands: false, reasoning: 'r', ...(standing ? { flaws_standing: standing } : {}) })]
+    const one = await go(plan, [against, appeal([2])]), none = await go(plan, [against, appeal([])]), silent = await go(plan, [against, appeal(null)]), r = x => x.res.results.find(y => y.id === 'a')
+    const list = p => (/Flaws found:\n([\s\S]*?)\nOriginal files/.exec(p || '') || ['', ''])[1]
+    check('appeal: it is asked about each flaw a refutation names, and only what it found to hold is repaired', /1\. the count must be 268\n2\. the title is misspelt/.test(one.prompts['appeal:a']) && list(one.prompts['repair:a']) === '- the title is misspelt', list(one.prompts['repair:a']) || one.calls.join(' '))
+    check('appeal: what it did not confirm stays on record as a doubt, and buys no repair', [none, silent].every(x => !x.calls.includes('repair:a') && r(x).final === 'contested' && r(x).caveats.some(c => /did not confirm it: the count must be 268/.test(c))) && r(one).caveats.some(c => /did not confirm it: the count must be 268/.test(c)), JSON.stringify([r(none).caveats, r(one).caveats])) }
+
+  // ── what only another unit can finish does not send a part back (live on 2026-12-24: two more attempts, a repair and a "flawed" for a file the part may not write) ──
+  { const plan = planOf([unit('a', { difficulty: 'moderate' }), unit('b')]), missing = 'the message is not at scopes/b/message.txt: this part may not write there'
+    const short = (blocks = true) => [/^solver:a:/, () => claim('the page is done', { status: 'progress', boundary_issues: [{ kind: 'mis_scoped', blocks_correctness: blocks, other_scopes: ['b'], detail: 'b has to place the message' }] })]
+    const checker = cls => [/^critic:a:/, () => ({ ...holds, verdict: 'minor_issues', objections: [{ id: 'T5', severity: 'major', blocks_acceptance: false, status: 'confirmed', where: 'w', class: cls, owner: 'b', issue: missing, evidence: 'e', failing_check: 'f' }] })]
+    const both = await go(plan, [short(), checker('out_of_part')]), r = both.res.results.find(y => y.id === 'a')
+    check('outside: a part that lacks only what another unit must do is accepted when its checker says so too', !both.calls.includes('solver:a:r2') && r.pairOutcome === 'survived' && r.final === 'verified', `${r.pairOutcome} ${r.final} ${both.calls.filter(c => /:a(:|$)/.test(c)).join(' ')}`)
+    check('outside: its reviewers are told, so that it does not come back as a flaw', both.prompts['debunk:a:1'].includes(missing) && /no flaw of this result/.test(both.prompts['debunk:a:1']), both.prompts['debunk:a:1'].slice(-900))
+    const alone = await Promise.all([go(plan, [short(), checker('evidence')]), go(plan, [short(false), checker('out_of_part')])])
+    check('outside: work that its maker calls unfinished goes on as before when only one of the two says so', alone.every(x => x.calls.includes('solver:a:r2')), alone.map(x => x.calls.join(' ')).join(' | '))
+    const lint = (await priced(planOf([unit('t', { team: true, difficulty: 'moderate', why: 'w' }), unit('t.a', { parent: 't', owns: ['the page', 'scopes/t/message.txt'] }), unit('t.b', { parent: 't', owns: ['scopes/t.b/notes.md'] }), unit('u')]))).plan.lint
+    check('outside: a plan that has a part write into another unit\'s folder is sent back', lint.filter(l => /lies in the folder of/.test(l)).length === 1 && lint.some(l => /^t\.a is to make "scopes\/t\/message\.txt", which lies in the folder of t:/.test(l)), JSON.stringify(lint)) }
+
   // ── what a joiner put together is corrected by no weaker model than the joiner's (live on 2026-12-24: the cheapest one did it) ──
   { const plan = planOf([unit('n', { shape: 'estimate', seats: [{ who: 'a', approach: 'x' }, { who: 'b', approach: 'y' }], why: 'w' }), unit('b')])
     const wrong = { ...holds, verdict: 'major_issues', objections: [{ id: 'o1', severity: 'major', blocks_acceptance: true, status: 'confirmed', where: 'w', class: 'behaviour', issue: 'wrong', evidence: 'e', failing_check: 'f' }] }

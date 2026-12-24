@@ -43,12 +43,15 @@ function drawAnswers(seed, evil) {
       if (x < 0.1) return sub(l, 'blocked', { boundary_issues: [{ kind: 'goal_unclear', blocks_correctness: true, detail: 'two readings' }] })
       if (x < 0.14) return sub(l, 'exhausted')
       if (x < 0.17) return { status: 'progress', claim: '', assertions: [], evidence: [] }
-      return sub(l, 'claim', { assumptions: r() < 0.2 ? ['an assumption'] : [], files_changed: r() < 0.1 ? ['/repo/zzz'] : [], ...(k === 'join' ? { item_fates: [...p.matchAll(/^\s*(\S+#\d+|F\d+) /gm)].filter(() => r() < 0.8).map(m => ({ item: m[1], fate: r() < 0.8 ? 'used' : 'dropped', why: 'x' })) } : {}) })
+      if (x < 0.24) return sub(l, 'progress', { boundary_issues: [{ kind: 'mis_scoped', blocks_correctness: true, other_scopes: ['u0'], detail: `${l} waits for a file of u0` }] })
+      return sub(l, 'claim', { assumptions: r() < 0.2 ? ['an assumption'] : [], files_changed: r() < 0.1 ? ['/repo/zzz'] : r() < 0.5 ? ['/repo/a/x.js', '/repo/b', '/repo/e.md'].filter(() => r() < 0.5) : [], ...(k === 'join' ? { item_fates: [...p.matchAll(/^\s*(\S+#\d+|F\d+) /gm)].filter(() => r() < 0.8).map(m => ({ item: m[1], fate: r() < 0.8 ? 'used' : 'dropped', why: 'x' })) } : {}) })
     }
-    if (k === 'critic' || k === 'critic2') { const bad = r() < 0.35
-      return { verdict: bad ? 'major_issues' : 'unrefuted', attack_surfaces: [], objections: bad ? [{ id: `o${Math.floor(r() * 4)}`, severity: 'major', blocks_acceptance: r() < 0.8, class: 'behaviour', where: 'w', issue: 'i', evidence: 'e', failing_check: 'f' }] : [], checks_run: [{ check: 'c', executed: true, kind: 'ran', result: 'r' }], integrity_ok: true, integrity_violation: '', exhaustion: { accept: r() < 0.7, untried_avenues: [] } } }
-    if (k === 'debunk') return { core_verdict: r() < 0.12 ? 'core_refuted' : 'core_holds', core_argument: 'a', fixable_flaws: [], material_flaws: r() < 0.2 ? ['a flaw'] : [], checks_run: [], confidence: 0.5 }
-    if (k === 'appeal') return { per_refutation: [{ n: 1, verdict: r() < 0.5 ? 'AGREE' : 'DISAGREE_EVIDENCE', basis: 'b' }], refutation_stands: false, reasoning: 'r' }
+    if (k === 'critic' || k === 'critic2') { const bad = r() < 0.35, out = !bad && r() < 0.3
+      return { verdict: bad ? 'major_issues' : 'unrefuted', attack_surfaces: [], objections: bad ? [{ id: `o${Math.floor(r() * 4)}`, severity: 'major', blocks_acceptance: r() < 0.8, class: 'behaviour', where: 'w', issue: 'i', evidence: 'e', failing_check: 'f' }] : out ? [{ id: 'p1', severity: 'minor', blocks_acceptance: false, class: 'out_of_part', owner: 'u0', where: 'w', issue: `${l} found that a file of u0 is missing`, evidence: 'e', failing_check: 'f' }] : [], checks_run: [{ check: 'c', executed: true, kind: 'ran', result: 'r' }], integrity_ok: true, integrity_violation: '', exhaustion: { accept: r() < 0.7, untried_avenues: [] } } }
+    if (k === 'debunk') return { core_verdict: r() < 0.12 ? 'core_refuted' : 'core_holds', core_argument: 'a', fixable_flaws: [], material_flaws: r() < 0.3 ? [`a flaw seen by ${l}`] : [], checks_run: [], confidence: 0.5 }
+    if (k === 'appeal') return { per_refutation: [{ n: 1, verdict: r() < 0.5 ? 'AGREE' : 'DISAGREE_EVIDENCE', basis: 'b' }], refutation_stands: false, reasoning: 'r', ...(r() < 0.7 ? { flaws_standing: [1, 2, 9].filter(() => r() < 0.4) } : {}) }
+    if (k === 'repair-check') { const kept = r() < 0.6; return { repaired: kept, core_still_holds: kept || r() < 0.5, remaining_flaws: kept ? [] : ['still wrong'], remaining_material: kept ? [] : ['still wrong'], note: 'n' } }
+    if (k === 'put-back') return { restored: r() < 0.6, how: 'compared' }
     if (k === 'seat') return { rows: Array.from({ length: Math.floor(r() * 9) }, (_, i) => ({ text: `${l} item ${i}`, where: 'w', evidence: 'e', kind: 'cited', side: ['for', 'against', 'neither'][i % 3], origin: `o${i % 2}`, ...(r() < 0.6 ? { value: Math.floor(r() * 50), low: 0, high: 50 } : {}) })), summary: 's', not_covered: r() < 0.5 ? ['x'] : [] }
     if (k === 'sort') { const ids = [...p.matchAll(/^(F\d+): /gm)].map(m => m[1]); return { same: r() < 0.6 && ids.length > 2 ? [{ keep: ids[0], drop: [ids[1], ids[0], 'F999'] }] : [], order: ids.filter(() => r() < 0.7).reverse() } }
     if (k === 'verify' || k === 'look') return { verdicts: [...p.matchAll(/^(F\d+): /gm)].filter(() => r() < 0.9).map(m => ({ id: m[1], verdict: ['confirmed_by_running', 'confirmed_by_reading', 'refuted_by_reading', 'refuted_by_running', 'unconfirmed', 'could_not_read'][Math.floor(r() * 6)], where: r() < 0.9 ? 'w' : '', basis: 'b', corrected: r() < 0.2 ? 'better words' : '' })) }
@@ -112,9 +115,12 @@ export async function seedRun(engine, seed) {
     // two units that may change the same files never work at the same time
     const key = y => { const i = y.search(/[*?[{]/); return (i >= 0 ? y.slice(0, y.lastIndexOf('/', i) + 1) : y).replace(/\/+$/, '') }, hit = (a, b) => (a.writes || []).some(m => (b.writes || []).some(n => { const p = key(m), q = key(n); return p === q || p.startsWith(q + '/') || q.startsWith(p + '/') }))
     const line = s => { const o = []; for (let y = all.get(s.parent); y && !o.includes(y); y = all.get(y.parent)) o.push(y); return o }
-    const maker = l => /^(solver|join|repair):/.test(l) && all.get(l.split(':')[1])
+    const maker = l => /^(solver|join|repair|put-back):/.test(l) && all.get(l.split(':')[1])
     for (const [l, others] of Object.entries(beside)) { const a = maker(l); if (!a) continue
       for (const m of others) { const b = maker(m); if (b && b !== a && !line(a).includes(b) && !line(b).includes(a) && hit(a, b)) { bad.push(`${l} and ${m} worked at the same time and both may change the same files`); break } } }
+    // the files hold the version that is kept, or whoever reads of the part is told that they do not
+    for (const s of res.plan.scopes) { const back = Object.keys(x.results).filter(k => k.startsWith(`put-back:${s.id}`)), told = Object.entries(prompts).filter(([l, p]) => /^(L\d+:)?(synthesizer|join)/.test(l) && p.includes(`/scopes/${s.id}/`) && p.split('\n').some(t => /hold the work of/.test(t) && t.includes(`/scopes/${s.id}/`)))
+      if (back.length && back.every(k => x.results[k].restored)) say(!told.length, `${s.id}: its files were put back, and ${told.map(([l]) => l)} is told otherwise`) }
     // units kept apart hear nothing of each other
     for (const s of res.plan.scopes) for (const o of s.apart || []) { const p = prompts[`solver:${s.id}:r1`]; if (p && all.has(o)) say(!new RegExp(`- ${o.replace(/\./g, '\\.')}( \\[|:)`).test(p), `${s.id} is kept apart from ${o} and is told about it`) }
     // the ceiling holds, but for the few agents that are always allowed (appeals, sorting, the end of the run)

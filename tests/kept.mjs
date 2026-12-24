@@ -1,6 +1,7 @@
 // What one agent found or made reaches the next, whatever happens on the way: a finding in odd words, a dead agent, an
 // attempt that was not kept, a part that was never started, a stage that never came. Called from run.mjs; no model is
 // called. Every check here failed on the engine as it was before the review of 24 December 2026.
+import fs from 'fs'
 import { run } from './mock.mjs'
 import { unit, planOf } from './organisation.mjs'
 
@@ -60,15 +61,29 @@ export async function nothingLost(engine, check) {
   // ── the files hold a version that is not the one kept ──
   { const rounds = [/^solver:w:r(\d+)/, (p, l) => claim(`version of round ${l.split(':r')[1]}`, { files_changed: ['/repo/src/a.js'] })]
     const plan = planOf([unit('w', { writes: ['/repo/src'], difficulty: 'moderate' }), unit('after', { depends_on: ['w'] })])
-    const x = await go(plan, [rounds, [/^critic:w:/, (p, l) => { const r = +l.split(':r')[1]; return r <= 2 ? major(obj('o' + r)) : fatal(obj('z' + r)) }]])
+    const cannot = [/^put-back:/, () => ({ restored: false, how: 'its patch does not apply' })], worse = [/^critic:w:/, (p, l) => { const r = +l.split(':r')[1]; return r <= 2 ? major(obj('o' + r)) : fatal(obj('z' + r)) }]
+    const x = await go(plan, [rounds, worse, cannot])
     const last = x.calls.filter(c => /^solver:w/.test(c)).pop().split(':r')[1].padStart(2, '0'), kept = String(of(x, 'w').kept.round).padStart(2, '0')
     const told = t => new RegExp(`hold the work of \\S*round-${last}, which is not the version that is kept: that one is in \\S*round-${kept}`).test(t)
     check('files: after attempts that were not kept, the next part and the synthesizer are told whose work the files hold', last !== kept && told(x.prompts['solver:after:r1']) && told(block(x, 'w')), `${last} ${kept}`)
     check('files: every version of a part that changes files is saved as a patch', /files\.patch/.test(x.prompts['solver:w:r1']) && !/files\.patch/.test(x.prompts['solver:after:r1'].split('Results of prerequisite scopes')[0]))
-    const y = await go(plan, [rounds, [/^debunk:w/, () => ({ ...reviewed, material_flaws: ['f'], fixable_flaws: ['f'] })], [/^repair:w/, () => claim('REPAIRED', { files_changed: ['/repo/src/b.js'] })], [/^repair-check:w/, () => ({ repaired: false, core_still_holds: false, remaining_flaws: [], remaining_material: [], note: 'broken' })]])
+    const flawed = [/^debunk:w/, () => ({ ...reviewed, material_flaws: ['f'], fixable_flaws: ['f'] })], worseRepair = [[/^repair:w/, () => claim('REPAIRED', { files_changed: ['/repo/src/b.js'] })], [/^repair-check:w/, () => ({ repaired: false, core_still_holds: false, remaining_flaws: [], remaining_material: [], note: 'broken' })]]
+    const y = await go(plan, [rounds, flawed, ...worseRepair, cannot])
     check('files: the same after a repair that was not kept', /hold the work of \S*debunk\/repair, which is not the version/.test(y.prompts['solver:after:r1']) && of(y, 'w').filesChanged.includes('/repo/src/b.js'))
     const z = await go(plan, [rounds])
     check('files: nothing is said when they hold the kept version', !/hold the work of/.test(z.prompts['solver:after:r1'] + z.prompts.synthesizer))
+    // ... and a small agent puts the kept version back (found by a run's own review on 2026-12-24: the page of a rejected repair stayed)
+    const quiet = v => !/hold the work of/.test(v.prompts['solver:after:r1'] + v.prompts.synthesizer), before = (v, a, b) => v.calls.indexOf(a) >= 0 && v.calls.indexOf(a) < v.calls.indexOf(b)
+    const u = await go(plan, [rounds, flawed, ...worseRepair]), up = u.prompts['put-back:w:repair'] || '', v = await go(plan, [rounds, worse]), vp = v.prompts['put-back:w'] || ''
+    check('files: a repair that was not kept is taken out of the files again, before anyone builds on them', quiet(u) && before(u, 'put-back:w:repair', 'solver:after:r1') && /In them now: the work of \S*debunk\/repair\n/.test(up) && /To be put back: the work of \S*round-01\n/.test(up) && /\/repo\/src\/b\.js/.test(up) && of(u, 'w').final === 'contested', up.slice(0, 900))
+    check('files: the same after attempts that were not kept', quiet(v) && before(v, 'put-back:w', 'solver:after:r1') && new RegExp(`To be put back: the work of \\S*round-${kept}\n`).test(vp), vp.slice(0, 900))
+    const seat = JSON.parse(/\nCRUCIBLE-SEAT (\{.*\})$/.exec(up)[1])
+    check('files: whoever puts them back may write where that part may, and is a small agent', seat.kind === 'make' && seat.unit === 'w' && seat.writes.join() === '/repo/src' && (await go(plan, [rounds, flawed, ...worseRepair], 'standard', { routing: JSON.parse(fs.readFileSync(new URL('../routing.json', import.meta.url), 'utf8')).profiles.thorough })).models['put-back:w:repair'] !== 'opus', JSON.stringify(seat))
+    // the winner of several attempts is what the reviewers find in the files
+    const early = await go(planOf([unit('w', { writes: ['/repo/src'], difficulty: 'hard' }), unit('after', { depends_on: ['w'] })]), [rounds, [/^critic:w:r1$/, () => major(obj('o1'))], [/^critic:w:r2$/, () => major(obj('o1'), obj('o2'))], [/^referee:w/, () => ({ rulings: [{ id: 'o1', ruling: 'caveat', check_executed: true, basis: 'b' }, { id: 'o2', ruling: 'caveat', check_executed: true, basis: 'b' }], repairable: true, notes: '' })]])
+    check('files: the reviewers find the version they review', !early.calls.includes('debunk:w:1') || String(of(early, 'w').kept.round) === '2' || before(early, 'put-back:w', 'debunk:w:1'), early.calls.join(' '))
+    const good = await go(plan, [rounds, flawed, [/^repair:w/, () => claim('REPAIRED: the wording only')], [/^repair-check:w/, () => ({ repaired: true, core_still_holds: true, remaining_flaws: [], remaining_material: [], note: '' })]])
+    check('files: nothing is put back after a repair that was kept, also when it changed no further file', !good.calls.some(c => /^put-back/.test(c)) && quiet(good), good.calls.join(' '))
     // one file, however it is written: from the project, from the home folder, or as a Mac spells its temporary folder
     const here = { home: '/home/u', cwd: '/repo' }
     const s = await go(planOf([unit('w', { writes: ['~/site', '/tmp/shared/', '/repo/src'] }), unit('v', { writes: ['/home/u/site/a.html'] })]), [[/^solver:w/, () => claim('done', { files_changed: ['src/p.js', './src/../src/q.js', '/home/u/site/b.html', '/private/tmp/shared/x', 'other/r.js'] })]], 'standard', here)

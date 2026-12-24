@@ -117,6 +117,7 @@ async function answer(prompt, o) {
   if (k === 'debunk') return { core_verdict: id === 'd' || id === extra.refute ? 'core_refuted' : 'core_holds', core_argument: 'arg', fixable_flaws: id === 'a' ? ['typo'] : [], ...(extra.leftover && id === 'a' ? { fixable_flaws: ['typo', 'real flaw'], material_flaws: ['real flaw'] } : {}), checks_run: [], confidence: 0.7 }
   if (k === 'appeal') return { refutation_stands: true, reasoning: 'r', invalid_refutations: [] }
   if (k === 'repair') return sub(id + ' repaired', 'claim')
+  if (k === 'put-back') return { restored: true, how: 'compared each file with the kept version: equal' }
   if (k === 'repair-check') return extra.leftover === 'minor' ? { repaired: true, core_still_holds: true, remaining_flaws: ['a count is off by one'], remaining_material: [], note: '' }
     : extra.leftover === 'material' ? { repaired: true, core_still_holds: true, remaining_flaws: ['a count is off by one', 'wrong fixes still pass'], remaining_material: ['wrong fixes still pass'], note: '' }
     : extra.leftover === 'legacy' ? { repaired: true, core_still_holds: true, remaining_flaws: ['a count is off by one'], note: '' }

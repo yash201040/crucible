@@ -716,6 +716,7 @@ const DEBUNK = S({
 const APPEAL = S({
   per_refutation: { type: 'array', items: S({ n: { type: 'integer' }, verdict: { type: 'string', enum: ['AGREE', 'DISAGREE_EVIDENCE', 'DISAGREE_CONCERN'], description: 'AGREE: the refutation is correct; DISAGREE_EVIDENCE: you cite an artifact, source or run result that contradicts it; DISAGREE_CONCERN: plausible but not substantiated (a request for evidence, never a dismissal)' }, basis: str('the citation / run result / missing evidence') }) },
   refutation_stands: { type: 'boolean', description: 'true if any refutation got AGREE' },
+  flaws_standing: { type: 'array', items: { type: 'integer' }, description: 'numbers of the material flaws listed with the refutations that hold on the evidence, whatever becomes of the refutation itself; empty when none does' },
   reasoning: str(),
 })
 const REFEREE = S({
@@ -728,6 +729,7 @@ const REFEREE = S({
   repairable: { type: 'boolean', description: 'false only when the findings you upheld show that the approach itself is wrong, so patching the current submission cannot settle them; true otherwise' },
   notes: str(),
 }, ['rulings', 'notes'])
+const PUT_BACK = S({ restored: { type: 'boolean', description: 'true only when every file was compared with the kept version and equals it' }, how: str('what you ran and what the comparison showed; or why it could not be done') })
 const REPAIR_CHECK = S({
   repaired: { type: 'boolean', description: 'true when every flaw you were given that matters to what the user should conclude or do is fixed' },
   core_still_holds: { type: 'boolean' },
@@ -1064,8 +1066,9 @@ function noteFiles(sc, L, s, dir) {
   if (changed.length) L.onDisk = dir
   return { changed, breach }
 }
+const keptDir = r => (r.fixed ? `${scopeDir(r.scope.id)}/debunk/repair` : r.best ? r.best.dir : '')
 const diskNote = r => {
-  const now = r.ledger && r.ledger.onDisk, kept = r.fixed ? `${scopeDir(r.scope.id)}/debunk/repair` : r.best ? r.best.dir : ''
+  const now = r.ledger && r.ledger.onDisk, kept = keptDir(r)
   return !now || now === kept ? '' : `THE FILES THIS SCOPE CHANGES (${writesOf(r.scope).join('; ') || cut((r.ledger.files || []).join('; '), 300)}) hold the work of ${now}, which is not the version that is kept${kept ? `: that one is in ${kept} (its change: files.patch). Whoever builds on these files puts the kept version back first` : ''}.`
 }
 
@@ -1087,6 +1090,7 @@ function planLint(p, goal, under = '') {
   const inLine = (a, b) => { for (let x = by.get(parentOf(a)), n = 0; x && n < 9; x = by.get(parentOf(x)), n++) if (x === b) return true; return false }   // is b a team that a is in
   const seen = new Map()
   for (const x of p.scopes) for (const o of x.owns || []) { const key = String(o).toLowerCase().replace(/\s+/g, ' ').trim(), y = by.get(seen.get(key)); if (y && y !== x) { if (!inLine(x, y) && !inLine(y, x)) out.push(`"${cut(o, 60)}" is owned by both ${y.id} and ${x.id}`) } else seen.set(key, x.id) }
+  for (const x of p.scopes) for (const o of [...(x.owns || []), ...reals(x.writes)]) { const m = /(?:^|[\s/])scopes\/([\w.-]+)\//.exec(String(o)); if (m && m[1] !== x.id) out.push(`${x.id} is to make "${cut(o, 90)}", which lies in the folder of ${m[1]}: inside the run a part writes only in its own folder. It hands the thing in, and whoever joins ${m[1]} puts it there`) }
   if (!real(p.why_split)) out.push('the plan has two or more scopes and no why_split: nothing says why one agent with one checker could not do the whole task')
   // the organisation: every team, and every part with several hands, needs a reason
   const top = p.scopes.filter(x => parentOf(x) === under)
@@ -1596,7 +1600,10 @@ Each objection needs evidence and a runnable failing_check. "unrefuted" requires
     const noUntried = !untried.length
     if (s.status === 'blocked' && c.exhaustion && c.exhaustion.accept && noUntried) { outcome = 'blocked'; log(`${scope.id}: blocked by the split (${cut((s.boundary_issues || []).map(b => b.kind + ': ' + b.detail).join('; '), 160)}); left for restructuring`); best = best || here; break }
     if (s.status === 'exhausted' && c.exhaustion && c.exhaustion.accept && noUntried && executed > 0 && !integ && !block.length) { outcome = 'exhausted'; best = here; break }
-    if (s.status === 'claim' && verdict !== 'refuted' && verdict !== 'unverified' && !block.length && executed > 0 && !integ) {
+    // What is missing lies with another unit, and maker and checker both say so: the part itself is done. Live on 2026-12-24 a file
+    // that only the team's joiner may write bought two more attempts and a repair, and left the part "flawed".
+    const elsewhere = s.status === 'progress' && (s.boundary_issues || []).some(b => b.blocks_correctness) && c.objections.some(x => x.class === 'out_of_part')
+    if ((s.status === 'claim' || elsewhere) && verdict !== 'refuted' && verdict !== 'unverified' && !block.length && executed > 0 && !integ) {
       outcome = 'survived'; best = { ...here, verdict: verdict === 'major_issues' ? 'minor_issues' : verdict }; break
     }
     prevBlockIds = new Set(block.map(x => x.id))
@@ -1837,7 +1844,7 @@ Do:
 2. Give every numbered item exactly one fate in item_fates: used, merged (into which item) or dropped (why). Code compares your list with the items and tells the checker which ones you said nothing about.
 3. Carry limits and conditions over word for word ("only if", "up to", "not tested on", "assuming"): they are what gets lost when results are put together.
 4. Where two pieces meet, open both sides and compare. A contradiction is settled by the stronger evidence or reported as open, never smoothed over. What is not verified stays marked as not verified wherever you use it.
-5. Put the joined result and its artifacts under ${rd}/artifacts/, run the acceptance checks and negative tests on it, and report them.${Array.isArray(scope.writes) ? ' List in files_changed every file outside the run directory that differs from how it was before this unit began, the parts\' changes included.' : ''}
+5. Put the joined result and its artifacts under ${rd}/artifacts/, run the acceptance checks and negative tests on it, and report them.${Array.isArray(scope.writes) ? ' List in files_changed every file outside the run directory that differs from how it was before this unit began, the parts\' changes included.' : ''}${writesOf(scope).length ? ` Save that whole change as ${rd}/files.patch too (git diff against the state before this unit began; without git, copies under ${rd}/files/).` : ''}
 6. Write ${rd}/claim.md (human-readable record: claims, evidence, check results, what it rests on) and ${rd}/worklog.md.
 Checkers see only your structured return and your artifacts: a short claim, the assertions it rests on (atomic, plain, checkable), a high-level provenance, and evidence that points at artifacts.
 Status: "claim" = what you joined meets the contract; "progress" = something it needs is missing or did not hold (say what in boundary_issues). Never present a gap as filled.`,
@@ -2035,6 +2042,9 @@ const DEFAULT_LENSES = [
   'domain failure modes: the classic ways results of this kind are wrong in this field',
 ]
 
+// what the checker found missing or wrong because of another unit is with that unit
+const elsewhereNote = L => (xs => (xs.length ? `\n\nWITH OTHERS (the first checker found that the cause lies outside this part, and it was reported there: no flaw of this result):\n${xs.map(b => `- ${cut(b.detail, 400)}${reals(b.other_scopes).length ? ` (${b.other_scopes.join(', ')})` : ''}`).join('\n')}` : ''))((L.boundary || []).filter(b => b.from === 'check'))
+
 async function debunk(pair, plan) {
   if (!pair) return null
   const sc = pair.scope
@@ -2067,7 +2077,7 @@ Success criterion: ${sc.success_criterion}
 Domain checks: ${(sc.domain_checks || []).join('; ')}${((sp) => (sp.length ? `\nFurther attack angles planned for this scope that have no reviewer of their own (secondary; use them where your lens allows): ${sp.join('; ')}` : ''))(DEFAULT_LENSES.slice(0, 2).concat(sc.debunk_lenses || [], A.extraLenses || []).filter((x, k, a) => a.indexOf(x) === k && !lenses.includes(x)))}
 Contract (if any): ${sc.contract_path || `${scopeDir(sc.id)}/contract.md`}
 
-${pair.inside ? `${pair.inside.checker}\n\n` : ''}${renderSubmission(b.solver, b.dir, i)}
+${pair.inside ? `${pair.inside.checker}\n\n` : ''}${renderSubmission(b.solver, b.dir, i)}${elsewhereNote(pair.ledger)}
 
 Judge the submission and its artifacts only. Do not read claim.md, worklog.md or critique.md anywhere in ${scopeDir(sc.id)}/ (other scopes' files are fine).
 
@@ -2078,7 +2088,7 @@ Attack the CORE claim through your lens, running checks yourself against untouch
   if (!votes.length) return { ...pair, final: 'unconverged', votes: [] }
 
   const refuted = votes.filter(v => v.core_verdict === 'core_refuted')
-  const unsure = votes.filter(v => v.core_verdict === 'cannot_determine').length
+  const unsure = votes.filter(v => v.core_verdict === 'cannot_determine').length, named = refuted.flatMap(v => reals(v.material_flaws))
   let final = null, appeal = null
   if (refuted.length * 2 >= lenses.length && refuted.length) { // planned, not returned: failed reviewers never make elimination easier
     // review of the review: refutations can be wrong too (e.g. attacking a mis-extracted formula)
@@ -2091,7 +2101,9 @@ CLAIM: ${b.solver.claim}
 Files: ${b.dir}/artifacts/, reviews in ${dd}/. ${RECORDS(sc)}
 ${renderAtlas(sc.id, '', ATLAS_FOR.get(sc.id))}
 REFUTATIONS:
-${refuted.map((v, i) => `${i + 1}. ${v.core_argument}`).join('\n')}
+${refuted.map((v, i) => `${i + 1}. ${v.core_argument}`).join('\n')}${named.length ? `
+MATERIAL FLAWS THEY NAME. If no refutation holds, only those whose numbers you return in flaws_standing are repaired:
+${named.map((f, i) => `${i + 1}. ${f}`).join('\n')}` : ''}
 Give each refutation exactly one verdict: AGREE (it is correct), DISAGREE_EVIDENCE (cite the artifact, source or run result that contradicts it), or DISAGREE_CONCERN (plausible but not substantiated; this requests evidence and is never a way to dismiss a refutation). Prefer the position grounded in concrete evidence; do not count votes. Write ${dd}/appeal.md.`,
       at(opt('appeal', `appeal:${sc.id}`, 'Debunk', APPEAL, tn, floor), seatFor(sc, 'check')))
     if (appeal && Array.isArray(appeal.per_refutation)) appeal.refutation_stands = appeal.per_refutation.some(x => x && x.verdict === 'AGREE') // typed verdicts, when given (also an empty list), decide (schema: true if any refutation got AGREE)
@@ -2105,9 +2117,12 @@ Give each refutation exactly one verdict: AGREE (it is correct), DISAGREE_EVIDEN
   if (!final) final = refuted.length || unsure * 2 >= votes.length ? 'contested' : 'verified'
   if (final === 'verified' && lenses.length > 1 && votes.length * 2 <= lenses.length) { final = 'contested'; log(`${sc.id}: only ${votes.length}/${lenses.length} reviews came back; not enough to call it verified`) }
 
-  // only material flaws earn a repair; the rest are carried as caveats (each repair costs two more agents)
-  const flaws = votes.flatMap(v => reals(v.material_flaws))
-  const caveats = votes.flatMap(v => reals(v.fixable_flaws).filter(f => !reals(v.material_flaws).includes(f)))
+  // Only material flaws earn a repair; the rest are carried as caveats (each repair costs two more agents). What a refutation
+  // names is repaired only where the appeal found it to hold: live on 2026-12-24 a page was "repaired" into the very reading
+  // the appeal had just rejected.
+  const unheld = appeal ? named.filter((f, i) => !(appeal.flaws_standing || []).includes(i + 1)) : []
+  const flaws = votes.flatMap(v => reals(v.material_flaws).filter(f => !refuted.includes(v) || !unheld.includes(f)))
+  const caveats = votes.flatMap(v => reals(v.fixable_flaws).filter(f => !reals(v.material_flaws).includes(f))).concat(unheld.map(f => `one reviewer says so, a second one did not confirm it: ${f}`))
   if (!flaws.length || !gate(sc, 2, `the repair of ${sc.id}`, 2, true, did(`repair:${sc.id}`))) return { ...pair, final: flaws.length && final === 'verified' ? 'flawed' : final, votes, appeal, caveats: caveats.concat(flaws) }
 
   const rd = `${dd}/repair`
@@ -2136,7 +2151,7 @@ A repaired claim that says less than that one, or says it more weakly, is a mate
 
 List in remaining_flaws every flaw still present: those below that are not fixed, and any the repair introduced. Copy into remaining_material only those that would change what the user should conclude or do; the others are kept as caveats. repaired is true when every flaw below that matters in that sense is fixed.
 Flaws: ${j(flaws)}
-${renderSubmission(fix, rd)}
+${renderSubmission(fix, rd)}${elsewhereNote(pair.ledger)}
 ${RECORDS(sc)}`,
     at(opt('repair_check', `repair-check:${sc.id}`, 'Debunk', REPAIR_CHECK, tn, floor), seatFor(sc, 'check')))
   if (chk && !chk.core_still_holds) { log(`${sc.id}: the repair checker says the core claim no longer holds; one unappealed check does not eliminate a result the reviewers upheld: contested, original claim kept`); return { ...pair, final: 'contested', votes, appeal, caveats: caveats.concat(flaws, [`the repair checker found that the core claim may not hold${chk.note ? `: ${chk.note}` : ''}`]), repair: chk } }
@@ -2146,8 +2161,29 @@ ${RECORDS(sc)}`,
   // no split, as older results do, is read the strict way).
   const left = reals(chk && chk.remaining_flaws)
   const leftMat = (chk && Array.isArray(chk.remaining_material) ? reals(chk.remaining_material) : left).concat(breach.length ? [`the repair changed files outside the paths this scope registered: ${breach.join('; ')}`] : [])
+  if (chk && chk.repaired && pair.ledger.onDisk === b.dir) pair.ledger.onDisk = rd   // it changed no file: they are as it wants them
   if (chk && chk.repaired) pair.ledger.assumed = [...new Set([...(pair.ledger.assumed || []), ...reals(fix.assumptions)])]
   return { ...pair, final: leftMat.length && final === 'verified' ? 'flawed' : final, votes, appeal, caveats: caveats.concat(leftMat.concat(left).filter((f, i, all) => all.indexOf(f) === i && !caveats.includes(f))), repair: chk ? { ...chk, remaining_material: leftMat } : chk, repairedClaim: fix && chk && chk.repaired ? fix.claim : null, fixed: fix && chk && chk.repaired ? fix : null }
+}
+
+// The user's files must hold the version that is kept. After attempts that were not, or a repair its checker rejected, they
+// hold another one, and a part nobody builds on left it there (found by a run's own review on 2026-12-24). A small agent puts
+// the kept one back, before the reviewers look at the files and before anyone builds on them. Where it cannot, diskNote stays.
+async function putBack(r, plan) {
+  if (!r || !diskNote(r) || !keptDir(r) || !writesOf(r.scope).length || ['blocked', 'exhausted'].includes(r.outcome)) return r
+  const sc = r.scope, kept = keptDir(r), now = r.ledger.onDisk
+  const x = await call(`${COMMON}
+
+ROLE: FILE KEEPER. Several versions of one piece of work were made, and the files hold one that was not kept. Put the kept one back. You judge neither, and change nothing else.
+The files: ${reals(r.ledger.files).join('; ') || writesOf(sc).join('; ')} (registered for this work: ${writesOf(sc).join('; ')})
+In them now: the work of ${now}
+To be put back: the work of ${kept}
+Each version saved its whole change, against the state before this work began, as files.patch or as copies under files/ in its folder. First copy the files as they are to ${scopeDir(sc.id)}/put-back/before/. Then take the one change back and apply the other (git apply -R, git apply), or copy the kept files over and delete what only the other version created. Where a patch is missing or does not apply, look for the files among the artifacts of ${kept}.
+Compare every file with the kept version and say what you ran and what it showed. If you cannot bring that version back exactly, put the files back as you found them and return restored false with the reason.`,
+    at(opt('repair', `put-back:${sc.id}${kept === `${scopeDir(sc.id)}/debunk/repair` || now === `${scopeDir(sc.id)}/debunk/repair` ? ':repair' : ''}`, 'Debunk', PUT_BACK, 'trivial'), seatFor(sc, 'make', plan, REPORTS_ON(sc.id))))
+  if (x && x.restored) r.ledger.onDisk = kept
+  log(`${sc.id}: the files held a version that was not kept; ${x && x.restored ? 'the kept one is back' : `it could not be put back${x && x.how ? ` (${cut(x.how, 160)})` : ''}, whoever uses them is told`}`)
+  return r
 }
 
 // ═══════════════════════════ scheduling ═══════════════════════════
@@ -2368,6 +2404,7 @@ async function runUnits(units, plan, results, c) {
   // scheduled, so that their prompts do not depend on whether the look at the plan came before or after their start
   const held = new Set(), stood = { ...plan, scopes: plan.scopes.map(x => ({ ...x })) }
   const work = sc => runPair(sc, units.includes(sc) && !held.has(sc.id) ? { ...plan, scopes: stood.scopes, success_items: stood.success_items } : plan, upstreamFor(sc), renderAtlas(sc.id, '', ATLAS_FOR.get(sc.id)), k)
+  const settled = async sc => putBack(await debunk(await putBack(await work(sc), plan), plan), plan)
   phase('Pairs')
   if (plan.strategy === 'race') {
     for (const layer of layers(units)) {
@@ -2377,7 +2414,7 @@ async function runUnits(units, plan, results, c) {
         const wave = layer.slice(w, w + waveSize)
         if (!canSpend(2, `${layer.length - w} more scope(s)`, 0, false, 0, wave.some(begun))) break
         wave.forEach(sc => ATLAS_FOR.set(sc.id, atlasIds(sc)))
-        const out = await together(wave.map(sc => async () => { const r = await debunk(await work(sc), plan); if (r) ATLAS.push(atlasEntry(r)); return r }))
+        const out = await together(wave.map(sc => async () => { const r = await settled(sc); if (r) ATLAS.push(atlasEntry(r)); return r }))
         out.forEach((x, i) => settle(wave[i], x))
         const remaining = layer.length - (w + waveSize), label = c.team ? `race-check:${c.team.id}:${w}` : `${tag}race-check:${w}`
         if (remaining > 0 && out.some(x => x && x.final === 'verified') && canSpend(1, 'the race check', 1, false, 0, did(label))) {
@@ -2405,7 +2442,7 @@ async function runUnits(units, plan, results, c) {
       if (isTeam(sc)) keepForParts(sc)
       ATLAS_FOR.set(sc.id, atlasIds(sc))
       let r = null, broke = ''
-      try { r = await debunk(await work(sc), plan) } catch (e) { broke = cut(String((e && e.message) || e), 160); FAILED.push({ label: `the part ${sc.id}`, why: `crucible's own code broke on it: ${broke}` }); log(`${sc.id}: failed (${broke}); continuing without it`) }
+      try { r = await settled(sc) } catch (e) { broke = cut(String((e && e.message) || e), 160); FAILED.push({ label: `the part ${sc.id}`, why: `crucible's own code broke on it: ${broke}` }); log(`${sc.id}: failed (${broke}); continuing without it`) }
       if (r) ATLAS.push(atlasEntry(r))
       ;[`${sc.id}.?`, ...partsUnder(sc.id)].forEach(id => NOT_STARTED.delete(id))   // whatever of it did not start will not start any more
       return settle(sc, r, broke)

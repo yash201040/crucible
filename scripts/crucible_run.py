@@ -640,13 +640,13 @@ def _epoch(ts):
 
 # the seats that work on one unit: label = <role>:<unit id>:...
 SCOPE_ROLES = {"contract", "solver", "critic", "critic2", "referee", "debunk", "appeal", "repair", "repair-check",
-               "lead", "lead-critic", "join", "seat", "sort", "verify", "look"}
+               "lead", "lead-critic", "join", "seat", "sort", "verify", "look", "put-back"}
 # who does what in a run, for the question where the week went: the makers of results, those who judge what others made,
 # and those who arrange the work. A role not named here (an old name) counts as "other".
 MAKERS = {"solver", "join", "seat"}
 SIDE = {**{r: "making" for r in MAKERS | {"repair", "synthesizer", "final-synthesizer", "closer", "answer-fix"}},
         **{r: "checking" for r in ("contract", "critic", "critic2", "referee", "debunk", "appeal", "repair-check", "sort", "verify", "look", "plan-critic", "lead-critic", "answer-check", "completeness", "race-check")},
-        **{r: "arranging" for r in ("planner", "lead", "rethink", "strategist", "reflector")}, "fetch": "fetching"}
+        **{r: "arranging" for r in ("planner", "lead", "rethink", "strategist", "reflector", "put-back")}, "fetch": "fetching"}
 
 
 def _drew(a: dict, weights: dict) -> float:

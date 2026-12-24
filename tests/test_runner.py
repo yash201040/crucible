@@ -119,7 +119,10 @@ class Runner(unittest.TestCase):
         self.assertTrue(d["started"])
         time.sleep(1.2)
         self.assertIn("already running", subprocess.run(cmd + ["--detach"], capture_output=True, text=True, env=env, cwd=str(TMP)).stdout)
-        s = json.loads(subprocess.run(["node", str(RUNNER), "--status", str(rd)], capture_output=True, text=True).stdout)
+        for _ in range(8):      # one agent at a time: between two of them nobody is at work for a moment
+            s = json.loads(subprocess.run(["node", str(RUNNER), "--status", str(rd)], capture_output=True, text=True).stdout)
+            if s["agents"]["alive"]:
+                break
         self.assertTrue(s["running"]); self.assertFalse(s["finished"]); self.assertEqual(len(s["agents"]["alive"]), 1)
         self.assertTrue(json.loads(subprocess.run(["node", str(RUNNER), "--stop", str(rd)], capture_output=True, text=True).stdout)["stopped"])
         time.sleep(0.8)

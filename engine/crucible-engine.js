@@ -529,7 +529,7 @@ const COMMON = `
 You are one agent inside "crucible", a multi-agent orchestration. Run directory: ${RUN}
 ${ASK_AT}
 Rules for every crucible agent:
-- Do only your assigned role and scope. Other agents cover the rest.
+- Do only your assigned role and scope. Other agents cover the rest. If a request of the user stands before this brief, it is the task of all of you together; your share of it is what this brief says.
 - Ground every claim: run code, compute numbers, open sources and quote the passage, cite file:line. Label evidence executed / derived / cited / reasoned. Compute, don't argue, wherever a computation can settle it.
 - Never invent sources, numbers, results or file contents. Misquoting a real source counts as inventing. If you could not check something, say so.
 - Write the files you are told to write (mkdir -p as needed). Keep heavy material in files, not in your reply.
@@ -788,7 +788,7 @@ const ANSWER_RULES = `ANSWER RULES for user_answer and answer.md. The user wants
 - Not solved, or only partly: say so plainly in the first line; what is established and what is not; why it could not be solved (the obstacle, the dead ends and what they showed); what would most likely unblock it.
 - Express certainty in plain language tied to evidence ("checked by running X", "consistent with Y but not confirmed", "one review found a problem with Z, so treat it as unsettled"). Anything not firmly established is clearly caveated in words, never presented as settled.
 - Never mention the orchestration: no scopes, pairs, solvers, attackers, critics, debunkers, panels, rounds, layers, agents, statuses or their labels (verified, contested, flawed, unconverged, exhausted, blocked, superseded, debunked), ids or run directories. File paths only for deliverables the user will use (code, data, documents).
-- Length follows the problem. A trivial question gets a sentence or two; a large one no more than they can take in at one go, about 500 words besides a text they asked for, because it is handed over as it stands. What they may want to look up (a full table, the method, instructions in detail) goes into a document beside it, which the reply names by its path and which is checked like it.`
+- Length follows the problem. A trivial question gets a sentence or two; a large one no more than they can take in at one go, about 500 words besides a text they asked for, because it is handed over word for word. It holds what they asked and what changes what they do. The rest (a full table, the method, further cases, instructions in detail) goes into a document beside it, which the reply names by its path and which is checked like it. So does a point that a check brought up, unless it changes what they do: a reply does not grow with every check.`
 const REFLECTION = S({
   findings: { type: 'array', items: S({
     id: str('short kebab-case id'),

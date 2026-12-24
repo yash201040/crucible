@@ -135,20 +135,22 @@ def earlier(cwd: Path, most=12) -> list:
 # ── what earlier launches finished ──────────────────────────────────────────────────────────────────────────────────────
 
 def _first_prompt(d: Path, agent: str) -> str:
-    """What an agent was sent: from its transcript, or from the runner's copy."""
-    f = d / f"agent-{agent}.jsonl"
+    """What an agent was sent: from its transcript, or from the runner's copy. In a terminal session the host puts the
+    user's own message before the brief, so everything up to the first answer counts."""
+    f, sent = d / f"agent-{agent}.jsonl", []
     try:
         with f.open(errors="replace") as fh:
-            for _ in range(6):
-                line = fh.readline()
-                if not line:
-                    break
+            for _, line in zip(range(40), fh):
                 r = json.loads(line)
+                if r.get("type") == "assistant":
+                    break
                 c = (r.get("message") or {}).get("content") if r.get("type") == "user" else None
                 if c:
-                    return c if isinstance(c, str) else "".join(b.get("text", "") for b in c if isinstance(b, dict))
+                    sent.append(c if isinstance(c, str) else "".join(b.get("text", "") for b in c if isinstance(b, dict)))
     except Exception:
         pass
+    if sent:
+        return "\n".join(sent)
     p = d / "prompts" / f"{agent}.txt"
     return p.read_text(errors="replace") if p.exists() else ""
 

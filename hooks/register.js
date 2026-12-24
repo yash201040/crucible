@@ -5,8 +5,9 @@
 // prompt) and then does five things that a prompt can only ask for:
 //   identity   who works for which unit, in <run>/org/register-*.jsonl; one seat is never filled twice at the same time
 //   walls      what a seat must not open stays closed (a checker: the maker's reasoning; a maker: the reports of those who
-//              tested its work; a unit kept apart: the other's files; everyone: the run's launch files), and files change
-//              only where the part registered them
+//              tested its work; a unit kept apart: the other's files; a part kept from the user's words: their message, which
+//              the host may put before its brief; everyone: the run's launch files), and files change only where the part
+//              registered them
 //   lines      a note goes only to a unit the plan lets it reach, and reaches an agent that is already working
 //   size       an agent is told how full its session is
 //   the meter  what the run has drawn from the week, reported to the engine with every hand-in, and ~/.crucible/meter.json
@@ -344,6 +345,16 @@ export function register(on) {
       await note($, run, { did: 'start', agent: r.agentId, seat: card.seat, unit: card.unit, kind: card.kind, model: r.model })
     }
     return r
+  }).catch(($, e, next) => next(e))
+
+  // In a terminal session the host puts the message the user typed before the brief of every agent that this turn starts.
+  // A seat that is kept from their words does not get them that way either: only what carries its own record passes.
+  on('session.append', async ($, e, next) => {
+    const seat = e.agentId && e.door === 'prompt' ? seats.get(e.agentId) : null
+    if (!seat || seat.briefed || !(seat.card.closed || []).includes(`${seat.card.run}/problem.md`)) return next(e)
+    const c = e.message && e.message.content
+    seat.briefed = !!cardOf(typeof c === 'string' ? c : (c || []).map(b => (b && b.text) || '').join('\n'))
+    return next(seat.briefed ? e : { ...e, message: { ...e.message, content: [{ type: 'text', text: `(${OFFICE}: what the user wrote is not shown to this seat.)` }] } })
   }).catch(($, e, next) => next(e))
 
   on('tool.call', async ($, e, next) => {

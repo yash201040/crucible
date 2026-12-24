@@ -253,6 +253,19 @@ test('an agent of a run is bound to its seat, held to it, and counted', async ($
   expect(lines(h.files)[2].minutes).toBe(2)
 })
 
+test('a seat kept from the words of the user does not get them from the host either', async ($, on) => {
+  const h = host(on), rows = []
+  on('session.append', ($, e, next) => { rows.push(e.message.content.map(b => b.text).join('')); return next(e) })
+  const typed = '[Workflow harness — user request] …:\n  /crucible Which is it? I am sure it is the pump.', say = (agentId, text, door = 'prompt') => $.session.append({ message: { role: 'user', content: [{ type: 'text', text }] }, door, agentId })
+  const kept = card({ closed: [`${RUN}/problem.md`, `${RUN}/request.md`] })
+  await start($, kept)
+  await start($, card({ seat: 'solver:s2:r1', unit: 's2' }))
+  for (const [a, c] of [['a1', kept], ['a2', card()]]) { await say(a, typed); await say(a, prompt(c)); await say(a, 'Hand in what you have.') }
+  await say('a1', 'a tool said something', 'tool')
+  expect(rows.map(t => (/pump/.test(t) ? 'words' : /not shown to this seat/.test(t) ? 'kept' : /CRUCIBLE-SEAT/.test(t) ? 'brief' : t))).toEqual(['kept', 'brief', 'Hand in what you have.', 'words', 'brief', 'Hand in what you have.', 'a tool said something'])
+  expect(h.seen).toHaveLength(0)
+})
+
 test('everything outside a run is left alone', async ($, on) => {
   const h = host(on)
   await $.agent.spawn({ prompt: prompt(card()), description: 'x', subagentType: 'general-purpose' })      // quotes a seat, but no workflow started it

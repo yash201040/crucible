@@ -517,6 +517,7 @@ def _agent_stats(path: Path) -> dict:
     seen, st = set(), {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0, "tool_calls": 0, "script_calls": 0, "turns": 0, "first": None, "last": None, "model": None, "ctx_peak": 0,
                        "cache_write_1h": 0, "rebuilds": 0, "rebuild_tokens": 0, "compacted": 0}
     prev = None      # when the previous model call was made
+    opening = True   # in a terminal session the host puts the message the user typed first, with the time it was typed
     if not path.exists():
         return st
     for line in path.read_text(errors="replace").splitlines():
@@ -525,8 +526,9 @@ def _agent_stats(path: Path) -> dict:
         except Exception:
             continue
         ts = r.get("timestamp")
+        opening = opening and r.get("type") == "user"
         if ts:
-            st["first"] = st["first"] or ts
+            st["first"] = ts if opening else st["first"] or ts      # the agent began with its brief, the last of these
             st["last"] = ts
         st["compacted"] += 1 if r.get("subtype") == "compact_boundary" else 0      # the host cut its memory short (near 367K tokens since 2.1.334)
         m = r.get("message")

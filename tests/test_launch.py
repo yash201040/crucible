@@ -63,7 +63,7 @@ class Base(unittest.TestCase):
     def meter(self, used, hours, read_hours_ago=0):
         (self.here / "meter.json").write_text(json.dumps({"week": used, "resetsAt": iso(time.time() + hours * 3600), "at": iso(time.time() - read_hours_ago * 3600)}))
 
-    def host(self, rd, wf, agents, half="", **card):
+    def host(self, rd, wf, agents, half="", typed="", **card):
         """What Claude Code leaves of one launch: agents = [(id, seat, call, result or None, output tokens)]."""
         d = self.here / "projects" / "proj" / "sess" / "subagents" / "workflows" / wf
         d.mkdir(parents=True, exist_ok=True)
@@ -71,7 +71,7 @@ class Base(unittest.TestCase):
         for a, seat, call, res, out in agents:
             prompt = "\n  ".join(["Do the task.", "", RECORD, "CRUCIBLE-SEAT " + json.dumps({"run": str(rd), "seat": seat, "call": call, **card})])      # the host indents it
             lines.append({"type": "started", "agentId": a, "label": seat})
-            rows = [{"type": "user", "timestamp": iso(time.time() - 60), "message": {"content": prompt}},
+            rows = [*([{"type": "user", "timestamp": iso(time.time() - 3600), "message": {"content": [{"type": "text", "text": typed}]}}] if typed else []), {"type": "user", "timestamp": iso(time.time() - 60), "message": {"content": prompt}},
                     {"type": "assistant", "timestamp": iso(time.time()), "message": {"id": a, "model": "claude-opus-5-6", "content": [], "usage": {"input_tokens": 0, "output_tokens": out}}}]
             (d / f"agent-{a}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
             if res is not None:
@@ -227,6 +227,14 @@ class Record(Base):
         self.host(rd, "wf_1", [("a1", "contract:s1", "c1", {"x": 1}, 10), ("a2", "solver:s1:r1", "c2", {"x": 2}, 10)], half='{"type":"result","agentId":"a3","resu')
         self.assertEqual(self.launch(rd, "--resume")[0]["finished_agents_at_hand"], 2)
         self.assertEqual(json.loads(self.cr("status", rd))["agents_finished"], 2)
+
+    def test_a_launch_is_found_when_the_host_puts_the_users_message_before_every_brief(self):
+        rd = self.planned("--approved")
+        d = self.host(rd, "wf_1", [("a1", "contract:s1", "c1", {"x": 1}, 10), ("a2", "solver:s1:r1", "c2", None, 10)], typed="[Workflow harness — user request] …:\n  /crucible Find the faults.")
+        self.assertEqual(json.loads(self.cr("status", rd))["agents_finished"], 1)
+        self.assertEqual(self.launch(rd, "--resume")[0]["finished_agents_at_hand"], 1)
+        st = cr._agent_stats(d / "agent-a1.jsonl")      # that message carries the time it was typed: no agent began to work then
+        self.assertLess(cr._epoch(st["last"]) - cr._epoch(st["first"]), 120)
 
     def test_agents_of_a_run_that_quotes_this_one_are_not_counted(self):
         a, b = self.new(), self.new()

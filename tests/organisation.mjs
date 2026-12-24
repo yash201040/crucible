@@ -147,6 +147,7 @@ export async function organisation(engine, check) {
     const deep = await go(planOf([unit('t', { team: true, difficulty: 'moderate' }), unit('s', { team: true, difficulty: 'moderate', parent: 't' }), unit('p', { parent: 's' }), unit('q', { parent: 's' }), unit('r', { parent: 't' })]), [], 'deep')
     const cp = card(deep.prompts['solver:p:r1'])
     check('lines: a part can write to the units beside it, to every team it is in and to the top, and to nobody else', cp.reach.join() === 'q,s,t,top' && /goes to the team above it: to-t--/.test(deep.prompts['solver:p:r1']), cp.reach.join())
+    check('lines: a part looks for notes in its name, for answers to its own, and for what outsiders wrote to a team it is in', /list the files named to-p--\*\.md, the answers to your own requests \(reply--to-\*--from-p--\*\.md\) and what someone outside wrote to a team you are in \(to-s--\*\.md, to-t--\*\.md\)/.test(deep.prompts['solver:p:r1']) && cp.teams.join() === 's,t' && !c1.teams && !/wrote to a team you are in/.test(one), JSON.stringify(cp.teams))
     check('team: teams inside teams are joined from the inside out', before(deep, 'debunk:q:1', 'join:s:r1') && before(deep, 'debunk:s:1', 'join:t:r1') && before(deep, 'debunk:r:1', 'join:t:r1') && deep.res.org.tiers === 3, deep.calls.join(' ')) }
 
   // ── putting a plan in order ──

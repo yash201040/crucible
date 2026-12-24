@@ -101,6 +101,10 @@ class Arguments(Base):
         self.assertEqual(rd.parent, self.work / ".crucible" / "runs")
         self.assertRegex(rd.name, r"^\d{8}-\d{6}-find-the-faults$")
 
+    def test_an_option_that_new_does_not_know_makes_no_run(self):
+        self.assertIn("is not an option", self.cr("new", "--help", ok=False))
+        self.assertFalse((self.work / ".crucible").exists())
+
     def test_the_users_words_reach_the_engine_and_the_agents_unchanged(self):
         rd = self.new()
         out, a = self.launch(rd, "--plan", "--depth", "deep")
@@ -494,6 +498,14 @@ class WholeRun(Base):
         (rd / "approved-plan.json").write_text(json.dumps({"deliverable": "d", "scopes": []}))
         text = self.cr("plan", rd)
         self.assertIn("NOT PRICED YET", text); self.assertNotIn("None%", text)
+
+    def test_paths_are_shown_from_the_folder_the_run_was_started_in(self):
+        rd = self.new()
+        plan = {"deliverable": f"{self.work}/out/book.md", "scopes": [{"id": "a", "title": "a", "writes": [f"{self.work}/out/book.md", "/elsewhere/x.md"]}]}
+        (rd / "approved-plan.json").write_text(json.dumps(plan))
+        for text in (self.cr("plan", rd), self.cr("tree", rd)):
+            self.assertIn("changes out/book.md, /elsewhere/x.md", text)
+        self.assertIn("deliverable: out/book.md", self.cr("plan", rd))
 
     def test_nothing_finished_is_done_twice_whatever_happens_in_between(self):
         rd = self.new()

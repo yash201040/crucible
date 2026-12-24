@@ -1590,7 +1590,7 @@ def tree_cmd(run_dir: Path) -> int:
     res = _read_json(run_dir / "result.json")
     units = ((res.get("plan") or {}).get("scopes")) or _planned_units(_latest_plan(run_dir)[0], {})
     finals = {r["id"]: r.get("final") for r in res.get("results") or []}
-    print(cl.tree(units, finals) or "no plan here yet")
+    print(cl.tree(units, finals, at=cl.started_in(run_dir)) or "no plan here yet")
     for e in (res.get("org") or {}).get("edits") or []:
         print(f"changed on the way ({e.get('at')}): {e.get('op')} {e.get('id')}{' from ' + ', '.join(e['from']) if e.get('from') else ''}: {e.get('why')}")
     return 0

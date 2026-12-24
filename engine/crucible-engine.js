@@ -1134,7 +1134,7 @@ async function decompose(k, problem, extra, team) {
     return p
   }
   const role = team
-    ? `LEAD of one unit of a larger run. The unit is more than one agent's work: design how it is divided, from what is known now. You do not do its work, and you will not judge its result. Plan this unit only: its brief, its contract and its files are the limit, and other units cover the rest. Leave parent empty for a part that stands directly in this unit. success_items are the tests of its contract, each owned by the one part that must meet it, with the contract's own words as the quote. If it turns out to be one agent's work after all, return one scope.`
+    ? `LEAD of one unit of a larger run. The unit is more than one agent's work: design how it is divided, from what is known now. You do not do its work, and you will not judge its result. Plan this unit only: its brief, its contract and its files are the limit, and other units cover the rest. Leave parent empty for a part that stands directly in this unit. success_items are the tests of its contract, each owned by the one part that must meet it, with the contract's own words as the quote. A part writes only into its own folder and the files it registers: whatever the contract wants in this unit's folder is put there by the joiner. If it turns out to be one agent's work after all, return one scope.`
     : `PLANNER. Design the organisation that does the task below: its units, which of them are teams, their order, and what passes between them. You do not solve the task, and you will not judge the result.`
   const problemText = `${team ? 'THE UNIT' : 'PROBLEM'}:
 ${problem}
@@ -1337,7 +1337,7 @@ const shutFor = sc => new Set(apartOf(sc).flatMap(id => [id, ...partsUnder(id), 
 const besides = (plan, sc) => { const shut = new Set(apartOf(sc)); return plan.scopes.filter(x => x.id !== sc.id && parentOf(x) === parentOf(sc) && !shut.has(x.id)) }
 const NOTE = (to, from) => `${RUN}/board/to-${to}--from-${from}--<short-slug>.md`
 // closed: a path ending in / closes everything under it; * stands for any characters
-const seatFor = (sc, kind, plan, closed = []) => ({ unit: sc.id, kind,
+const seatFor = (sc, kind, plan, closed = []) => ({ unit: sc.id, kind, ...(lineOf(sc).length ? { teams: lineOf(sc).map(x => x.id) } : {}),
   closed: [...new Set([...apartOf(sc).flatMap(id => [id, ...partsUnder(id)]).flatMap(id => [`${scopeDir(id)}/`, `${scopeDir(id)}.*`]), ...apartOf(sc).flatMap(id => teamsOver(sc, id)).map(id => `${scopeDir(id)}/`)]), ...(kind === 'check' ? [`${scopeDir(sc.id)}/*claim.md`, `${scopeDir(sc.id)}/*worklog.md`] : []), ...closed],
   ...(kind !== 'make' ? { writes: [] } : Array.isArray(sc.writes) ? { writes: writesOf(sc) } : {}),
   reach: kind === 'seat' || !plan ? [] : [...besides(plan, sc).map(x => x.id), ...(sc.talks_to || []).map(x => x.with), ...lineOf(sc).map(x => x.id), 'top'].filter((x, i, a) => a.indexOf(x) === i) })
@@ -1356,9 +1356,9 @@ ${others.map(x => `- ${x.id}${CRIT_ON && isCrit(x) ? ' [critical]' : ''}${PLANNE
 // Scopes that run at the same time do not see each other's results (their prompts are fixed when they start, so that a
 // resume replays them). The board is how they talk while they run: files, read at run time. On the first v5.0 run the
 // same missing interface field was reported by 11 scopes and worked around in 11 different ways.
-const boardText = sc => { const id = sc.id, t = parentOf(sc), lines = sc.talks_to || [], shut = apartOf(sc)
+const boardText = sc => { const id = sc.id, t = parentOf(sc), lines = sc.talks_to || [], shut = apartOf(sc), teams = lineOf(sc).map(x => x.id)
   return `REQUESTS BETWEEN SCOPES (folder ${RUN}/board/; create it if it is missing). Write to someone only when it changes what one of you does:
-- Incoming: before you start and again before you submit, list the files named to-${id}--*.md. Each is a request or a fact from another scope about something you own or share; one may also be shown to you while you work. It is not an order: settle each on its evidence, make the change or say why not, and record which in a reply file named reply--<the request's file name>.
+- Incoming: before you start and again before you submit, list the files named to-${id}--*.md, the answers to your own requests (reply--to-*--from-${id}--*.md)${teams.length ? ` and what someone outside wrote to a team you are in (${teams.map(x => `to-${x}--*.md`).join(', ')}), since it may be meant for you` : ''}. Each is a request or a fact from another scope about something you own or share; one may also be shown to you while you work. It is not an order: settle each on its evidence, make the change or say why not, and record which in a reply file named reply--<the request's file name>.
 - Outgoing: when you need a change in something another scope owns (see the plan map), do not work around it silently. Look in the folder first: if the same request is there, add a line with your scope id and your case. Otherwise write to-<owner id>--from-${id}--<short-slug>.md with what you need, why, the evidence, and what you did meanwhile. Report it in boundary_issues too. If the owner has already finished, say so in the request: the scope that assembles the result settles it.${lines.length ? `
 - You share something with units that run at the same time: ${lines.map(x => `${x.with}${real(x.why) ? ` (${cut(x.why, 160)})` : ''}`).join('; ')}. Settle it in the same folder before you build on it: the owner states how it is, the other adapts.` : ''}${t ? `
 - What falls between the parts of your team goes to its joiner: to-${t}--from-${id}--<short-slug>.md.${lineOf(sc).length > 1 ? ` What goes beyond your team goes to the team above it: ${lineOf(sc).slice(1).map(x => `to-${x.id}--…`).join(', ')}.` : ''}` : ''}

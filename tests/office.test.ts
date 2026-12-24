@@ -146,6 +146,9 @@ test('notes go where a line is open, signed by their sender', async () => {
   expect(await to('to-s3--from-s1--field.md')).toMatch(/s1 has no line to s3. It can write to: s2, top/)
   expect(await to('to-s2--from-s4--field.md')).toMatch(/signed by the unit that sends it: to-s2--from-s1/)
   expect(await to('to-s1--from-s1--x.md', checker())).toMatch(/nobody/)
+  // a checker passes on what is not its part's to fix, and signs as the checker
+  const critic = checker({ reach: ['s2', 'top'] })
+  expect([await to('to-s2--from-check-s1--cause.md', critic), await to('to-s2--from-check-s4--cause.md', critic) !== '']).toEqual(['', true])
   // a request that is there already gets a line more, as the prompt asks; nobody writes over it
   const there = `${RUN}/board/to-s2--from-s4--field.md`, line = how => bash(`echo "- s1: same here" ${how} "${there}"`, card(), [there])
   expect([await line('>>'), await line('| tee -a'), await ask({ tool: 'Edit', file_path: there, new_string: 'x' })]).toEqual(['', '', ''])
@@ -242,6 +245,34 @@ test('a note reaches the agent that works for the unit it names, once, and nobod
   await $.tool.call({ tool: 'Edit', file_path: `${RUN}/board/to-s2--from-s4--field.md`, old_string: 'too.', new_string: 'too. s1: same here', agentId: 'a1' })
   expect(await look('a5')).toMatch(/from s1 .*same here/)
   expect(lines(h.files).filter(l => l.did === 'note').map(l => [l.from, l.to])).toEqual([['s1', 's2'], ['s1', 's2'], ['s1', 's2']])
+})
+
+test('a note to a team reaches everyone who works in it, and an answer whoever asked; units kept apart hear nothing of each other', async ($, on) => {
+  const h = host(on), B = `${RUN}/board`, says = (agentId, name, content) => $.tool.call({ tool: 'Write', file_path: `${B}/${name}`, content, agentId })
+  const does = async (agentId, e) => { const r = await $.tool.call({ ...e, agentId }); return r.deny || (r.context || []).join('\n') }, look = id => does(id, { tool: 'Read', file_path: `${CWD}/x` })
+  const seat = (unit, teams, over = {}) => start($, card({ seat: `solver:${unit}:r1`, unit, teams, closed: [], reach: ['top', ...teams], ...over }))
+  await seat('n.a', ['n', 'all'], { reach: ['n', 's', 'top'], closed: [`${RUN}/scopes/n.b/`, `${RUN}/scopes/n.b.*`] })      // a1, and a2 beside it, kept apart
+  await seat('n.b', ['n', 'all'], { closed: [`${RUN}/scopes/n.a/`, `${RUN}/scopes/n.a.*`] })                               // a2
+  await seat('s.t', ['s', 'all'], { reach: ['s', 'n', 'top'] })                                                            // a3: in the other team
+  await seat('s.o', ['s', 'all'], { closed: [`${RUN}/scopes/n.a/`] })                                                      // a4: beside it, not to hear of a1
+  await seat('s', ['all'])                                                                                                 // a5: the joiner of that team
+  await says('a1', 'to-s--from-n.a--amount.md', 'It is 6,300.')
+  expect(await look('a3')).toMatch(/from n\.a .* to s, file .*"It is 6,300\."/)
+  expect(await look('a5')).toMatch(/6,300/)
+  expect([await look('a1'), await look('a2'), await look('a4')]).toEqual(['', '', ''])
+  // what a part writes to its own team is for the joiner
+  await says('a3', 'to-s--from-s.t--rest.md', 'Something is left over.')
+  expect([await look('a4'), await look('a5')]).toEqual(['', expect.stringMatching(/left over/)])
+  // a question to the other team, and its answer
+  await says('a3', 'to-n--from-s.t--question.md', 'How much was it?')
+  expect(await look('a2')).toMatch(/from s\.t .* to n, .*How much was it\?/)
+  await says('a2', 'reply--to-n--from-s.t--question.md', 'Not mine to say.')
+  expect(await look('a3')).toMatch(/from n\.b .* to s\.t, .*Not mine to say/)
+  expect([await look('a1'), await look('a5')]).toEqual([expect.stringMatching(/How much/), ''])
+  // the note of a unit kept apart is closed, by its name and by a pattern; the rest of the folder is not
+  h.files.set(`${B}/to-s--from-n.a--amount.md`, 'It is 6,300.')
+  for (const e of [{ tool: 'Read', file_path: `${B}/to-s--from-n.a--amount.md` }, { tool: 'Bash', command: `cat "${B}"/*.md` }]) expect(await does('a4', e)).toMatch(/closed to this seat/)
+  for (const e of [{ tool: 'Bash', command: `ls "${B}"; cat "${B}"/to-s.o--*.md "${B}"/to-n--*.md` }, { tool: 'Read', file_path: `${B}/to-n--from-s.t--question.md` }]) expect(await does('a4', e)).toBe('')
 })
 
 test('an agent hears how full its session is, once per step', async ($, on) => {

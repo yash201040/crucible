@@ -702,7 +702,17 @@ def _long(minutes) -> str:
     return f"{half(lo)} to {half(hi)} hours"
 
 
-def tree(units: list, finals=None, width=150) -> str:
+def _from(at, t) -> str:
+    """A text without the folder the run was started in: what is left of a path fits on a line."""
+    at = str(at or "").rstrip("/")
+    return str(t or "").replace(at + "/", "") if at else str(t or "")
+
+
+def started_in(rd: Path):
+    return (_read(lay(rd) / "options.json", {}) or {}).get("cwd")
+
+
+def tree(units: list, finals=None, width=150, at=None) -> str:
     """An organisation as an indented list: every unit under the team it belongs to."""
     kids, out = {}, []
     ids = {u["id"] for u in units}
@@ -717,7 +727,7 @@ def tree(units: list, finals=None, width=150) -> str:
             tag = [t for t in (f"team of {n or 'about ' + str(u.get('expected_parts') or 3)}, its results joined by one agent" if u.get("team") else SHAPE.get(u.get("shape")),
                                f"{seats} agents who do not see each other" if seats else None, "essential" if u.get("critical") else None,
                                f"needs {', '.join(u['depends_on'])}" if u.get("depends_on") else None,
-                               f"changes {_short(', '.join(u['writes']), 90)}" if u.get("writes") else None,
+                               f"changes {_short(_from(at, ', '.join(u['writes'])), 90)}" if u.get("writes") else None,
                                f"kept apart from {', '.join(u['apart'])}" if u.get("apart") else None,
                                f"is not told: {_short(u['withhold'], 90)}" if str(u.get("withhold") or "").strip() else None,
                                finals.get(u["id"]) if finals else None) if t]
@@ -755,7 +765,7 @@ def plan_text(rd: Path) -> str:
     c, org, w = d.get("cost") or {}, d.get("org") or {}, week()
     est, top = c.get("estimate") or {}, c.get("ceiling") or {}
     out = [f"PLAN (for you; put it into plain words for the user). File: {rd / 'approved-plan.json'}",
-           f"deliverable: {p.get('deliverable')}", f"done means: {_short(p.get('success_definition'), 700)}", "parts:", tree(p.get("scopes") or [])]
+           f"deliverable: {_from(started_in(rd), p.get('deliverable'))}", f"done means: {_short(p.get('success_definition'), 700)}", "parts:", tree(p.get("scopes") or [], at=started_in(rd))]
     if p.get("why_split"):
         out.append(f"why more than one part: {_short(p['why_split'], 400)}")
     if p.get("shared_data"):
@@ -834,6 +844,8 @@ def main(argv: list) -> int:
         while i < len(argv):
             if argv[i] in ("--session", "--cwd") and i + 1 < len(argv):
                 o[argv[i][2:]] = argv[i + 1]; i += 2
+            elif argv[i].startswith("-"):
+                print(json.dumps({"error": f"{argv[i]} is not an option of `new <a few words> [--session ID] [--cwd FOLDER]`"})); return 1
             else:
                 words.append(argv[i]); i += 1
         return new(" ".join(words), o.get("session"), o.get("cwd"))

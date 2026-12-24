@@ -525,6 +525,8 @@ def _sweep(run: Path, recs: list):
     """A helper whose supervisor died without closing it: end its session and say so."""
     for r in recs:
         if r and r.get("status") in LIVE and r.get("sup_pid") and not alive(r["sup_pid"], "_supervise", r["id"]) and now() - r.get("created", 0) > 3:
+            if (record(run, r["id"]) or {}).get("status") not in LIVE:
+                continue      # it had closed it after all, between our look at the record and our look at the process
             if alive(r.get("pid"), r.get("session") or "-"):
                 _kill(r["pid"])
             _settle(run, r["id"], None, "orphaned", "its supervisor was gone", config(run))

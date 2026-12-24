@@ -279,6 +279,7 @@ async function sizeOf($, id, wf) {
   return 0
 }
 const weekOf = xs => { const w = (xs || []).find(x => x && x.kind === 'seven_day' && typeof x.percentUsed === 'number'); return w ? { week: w.percentUsed, reset: w.resetsAt || null } : null }
+const endOf = w => { const t = Date.parse(w.reset || ''); return t ? { ends: Math.round(t / 1000) } : {} }     // so that a run which was given the rest of one week does not go on into the next
 
 export function register(on) {
   on('session.measure', async ($, e, next) => {
@@ -318,7 +319,7 @@ export function register(on) {
     if (e.tool === 'StructuredOutput') {      // the hand-in: the engine reads what only the office can know
       let w = null
       try { w = weekOf((await $.session.usage()).rateLimits) } catch (x) { w = null }
-      return next({ ...e, _office: { ...(run.rates ? { spent: +run.spent.toFixed(3), n: run.n } : {}), ...(w ? { week: w.week } : {}), ...(seat.denied.length ? { denied: seat.denied.slice(0, 20) } : {}) } })
+      return next({ ...e, _office: { ...(run.rates ? { spent: +run.spent.toFixed(3), n: run.n } : {}), ...(w ? { week: w.week, ...endOf(w) } : {}), ...(seat.denied.length ? { denied: seat.denied.slice(0, 20) } : {}) } })
     }
     if (home === null) home = (await $.env.get('HOME')) || ''
     const cwd = await $.session.cwd(), root = clean(card.run)

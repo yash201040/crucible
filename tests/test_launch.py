@@ -301,7 +301,7 @@ class Week(Base):
         self.meter(61.5, 20)
         _, a = self.launch(rd, "--plan")
         self.assertEqual(a["maxPct"], 35.5)
-        self.assertRegex(a["allowance"], r"about 35\.5% of a week, which lapses in 20 hours\. That is room, not a target\.")
+        self.assertRegex(a["allowance"], r"about 35\.5% of a week\. That is room, not a target\. It lapses in 20 hours, and the run is wrapped up then")
         self.assertEqual(json.loads(self.cr("week"))["used"], 61.5)
         self.meter(10, 100, read_hours_ago=5)             # so old that most of the week may be gone since
         out, a = self.launch(rd, "--plan")
@@ -412,6 +412,16 @@ class WholeRun(Base):
         p = json.loads(f.read_text())
         next(s for s in p["scopes"] if s["id"] == "b")["statement"] = "b, and the exports too"
         f.write_text(json.dumps(p))
+        self.assertIn("OUT OF DATE", self.cr("plan", rd))
+        refused = subprocess.run([sys.executable, str(REPO / "scripts" / "crucible_run.py"), "launch", str(rd), "--approved"], capture_output=True, text=True, env=self.env)
+        self.assertIn("--check", json.loads(refused.stdout)["error"])      # not under the price of another plan
+        out, _ = self.launch(rd, "--check")
+        ran, said = self.run_engine(rd)
+        self.assertEqual((out["launch"], ran), ("check", []), said[-600:])       # it costs nothing to ask
+        text = self.cr("save", rd / ".runner" / "output.json", rd)
+        self.assertRegex(text, r"cost: about [\d.]+% of a week expected"); self.assertNotIn("OUT OF DATE", text)
+        self.assertIn("SAY: changed after its review", text)
+        self.assertIn("exports too", f.read_text())
         self.launch(rd, "--approved", "--pct", "9")
         ran1, _ = self.run_engine(rd, STAND_IN_STOP_AFTER="20")
         self.assertEqual(len(self.calls()), 20)

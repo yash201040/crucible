@@ -126,16 +126,16 @@ What a run has finished is never done twice. Every launch hands the results of e
 
 ## Settings of the host that matter
 
-Two settings of Claude Code matter more to a long run than anything in crucible's prompts. They are read when a session starts, so crucible can only report them.
+Two settings of Claude Code matter more to a long run than anything in crucible's prompts. They are read when a session starts, so crucible can only report them. `bin/crucible-claude` starts a session with both.
 
 | Setting | Default | What the first large run showed | `crucible-claude` sets |
 |---|---|---|---|
 | `CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS`: agents at once | 16, or CPUs minus two if that is less | six agents at once for 78% of 31 hours | 64 |
 | `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL`: how long an agent's context stays cached | 5 minutes | 318 commands took longer, and the agent paid for its context again: 57% of all that was written to the cache | 1 hour |
 
-Start the session with `bin/crucible-claude` (link it into a folder on your path), or put both into the `env` block of `~/.claude/settings.json`, which also covers apps. Take a lower number of agents if your machine struggles when many of them run builds.
+Link `bin/crucible-claude` into a folder on your path, or put both into the `env` block of `~/.claude/settings.json`, which also covers apps. Take a lower number of agents if your machine struggles when many of them run builds.
 
-**Code Mode**, in which an agent writes one script for many tool calls, reaches the agents of a run only when the session is an interactive `claude` in a terminal with `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`. An app, an SDK and `claude -p` do not have it. crucible does not need it: on five small tasks it changed nothing (15 model calls without, 17 with). Every run records whether it was on.
+**Code Mode**, in which an agent writes one script for many tool calls, exists only in an interactive `claude` in a terminal. `crucible-claude` turns it on, and the agents of every run started there have it. An app, an SDK and `claude -p` do not. crucible does not depend on it: on five small tasks it changed nothing (15 model calls without, 17 with). The office holds inside such scripts as well, and every run records whether it was on.
 
 ## Helpers
 

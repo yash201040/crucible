@@ -48,7 +48,7 @@ Since v5 crucible could only tell agents what is closed to them and look afterwa
 | asked `$.session.usage()` after the first answer | the percent of the week that is used, and when it resets |
 | broke a rule of the validator (an event method not spelled `$.noun.event(…)` at the call, `process`) | the whole module was not loaded, and nothing said so in the session; `claude plugin validate <folder>` names the line |
 
-Tried in a headless session with `--plugin-dir` and in a session of the kind an app on the Agent SDK starts. In an interactive terminal session it is documented, not tried here.
+Tried in a headless session with `--plugin-dir`, in a session of the kind an app on the Agent SDK starts, and in an interactive terminal session with [Code Mode](/model-and-responses/code-mode/code-mode-overview.md) on. There an agent makes its calls from inside a script, and each of them passes the hooks one by one: five calls of one script were refused within 40 milliseconds, the script went on after each, a line of a closed file was left out of what `Grep` returned to it, and a note reached an agent that was working.
 
 # Result
 

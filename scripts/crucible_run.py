@@ -1123,10 +1123,17 @@ def _revision_failed(f: Path, td) -> bool:
     return False
 
 
-def _latest_plan(run_dir: Path, td=None):
-    """The plan the run executed: the layer-1 plan written last. A plan-only run writes plan[/continue]/plan-vN.json
-    (engine :346, :360, :399) and the desk launches the version it returned (the last one, unless a revision failed:
-    :401), or writes approved-plan.json after it on a change (SKILL.md :102, :104); earlier sessions' plan files are older."""
+def _latest_plan(run_dir: Path, td=None, res=None):
+    """The plan the run works by. Since v6 that is approved-plan.json, which `save` writes from a planning launch, or, in a run
+    that went on without approval, what its planner returned last. In older runs the planner wrote plan[/continue]/plan-vN.json
+    itself, and the desk wrote approved-plan.json only when the user changed something."""
+    if (run_dir / ".launches" / "options.json").exists() and not list((run_dir / "plan").glob("plan-v*.json")):
+        f = run_dir / "approved-plan.json"
+        if f.is_file():
+            d = json.loads(f.read_text())
+            return d.get("plan", d), str(f)
+        vs = [(int(m.group(1) or 1), p) for l, p in (res if res is not None else _returned(run_dir, td)[0]).items() for m in [re.fullmatch(r"planner(?::v(\d+))?", l)] if m and isinstance(p, dict) and p.get("scopes")]
+        return (max(vs, key=lambda v: v[0])[1] if vs else {}), None
     vs = [p for p in [run_dir / "approved-plan.json", *(run_dir / "plan").glob("plan-v*.json"), *(run_dir / "plan" / "continue").glob("plan-v*.json")] if p.is_file() and not _revision_failed(p, td)]
     if vs:  # same time (a copied run dir): approved-plan.json, then plan/continue/, then the highest version
         f = max(vs, key=lambda p: (p.stat().st_mtime_ns, p.name == "approved-plan.json", p.parent.name == "continue", int(re.sub(r"\D", "", p.stem) or 0)))
@@ -1209,7 +1216,7 @@ def build_checkpoint(run_dir: Path, transcript=None, write=True):
     res, started, td = _returned(run_dir, transcript)
     final = {}
     rj = run_dir / "result.json"
-    plan, plan_path = _latest_plan(run_dir, td)
+    plan, plan_path = _latest_plan(run_dir, td, res)
     if rj.exists() and not (plan_path and rj.stat().st_mtime < Path(plan_path).stat().st_mtime):  # an older result.json is an earlier session's
         try:
             final = {r["id"]: r for r in json.loads(rj.read_text()).get("results", [])}

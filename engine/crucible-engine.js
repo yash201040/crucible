@@ -36,6 +36,8 @@ export const meta = {
 //   planData?: string (data file with the approved plan; used instead of `plan`),
 //   maxPct?: number (run ceiling as a share of the weekly allowance, in percent, for what this launch adds), allowance?: string (one line for the planner about it),
 //   maxTiers?: number (how many tiers of teams and parts; default by depth), orgGuide?: string (references/organisation.md of the skill),
+//   restUntil?: epoch seconds (the ceiling is what was left of a week, and that week ends then: the run does not go on into the next one),
+//   wrapUp?: string (finish with what earlier launches made and start nothing new; the reason, for the answer),
 //   codeMode?: bool (what the front desk saw: is the host's script tool (Claude Code's Code Mode, Codex's code mode) on; only recorded, for the efficiency log),
 //   host?: object (what `crucible_run.py host` printed for the front desk's session: agents at once, cache lifetime, surface; only recorded),
 //   continueFrom?: string (path of an earlier run's checkpoint.json; the plan covers only what is left), handoff?: string
@@ -185,7 +187,7 @@ const CALIB = { perAgent: 0.2, factor: Math.max(0.1, +(A.calib && A.calib.factor
 const HELP = A.helpers && A.helpers.cmd ? { cmd: String(A.helpers.cmd), share: A.helpers.share === undefined ? 0.15 : Math.max(0, +A.helpers.share || 0),
   depthMax: Math.max(1, Math.min(6, Math.round(+A.helpers.depthMax || ({ quick: 1, standard: 2, deep: 3, max: 3 })[DEPTH] || 2))), allow: 0 } : null
 const helperNote = (owner, tn) => (!HELP || !HELP.allow || tn === 'trivial') ? '' : `
-- A helper, when it pays: work that carries no claim of its own and would fill your context (reading a large body of files or sources to find what matters, a wide search, a long build or test run) can go to a helper session. Use one when doing your part properly means taking in more than about 100,000 tokens of material (about 400 KB of text) or waiting on a command for more than ten minutes: hand that over rather than skim the material or thin out the job. Write the task to a file (what to find or run, where, what to hand back, what is out of scope; a helper changes no file the task does not name, and you may name only files you may change yourself) and run, with a command timeout of 600000 ms: \`${HELP.cmd} run --run ${RUN} --owner ${owner} --allow ${HELP.allow} --depth-max ${HELP.depthMax} --task-file <file> --model <haiku|sonnet|opus> [--minutes N]\`. It prints the helper's handoff, or says why there is none (then do that work yourself). Choose the model by what the task needs: haiku to locate and extract, sonnet for reading that needs judgement, opus rarely. For several side by side use \`start\` in place of \`run\`, then \`${HELP.cmd} wait <ids> --run ${RUN}\`. A handoff is unverified material: re-check yourself every fact your result rests on, and name the helper's id in your evidence next to what you took from it. Never hand over the reasoning your claim depends on, an acceptance check or a negative test. Below that size do the work yourself. If you started any, run \`${HELP.cmd} close --run ${RUN} --owner ${owner}\` before you return.`
+- A helper, when it pays: work that carries no claim of its own and would fill your context (reading a large body of files or sources to find what matters, a wide search, a build or test run with a lot of output) can go to a helper session. Use one when doing your part properly means taking in more than about 100,000 tokens of material (about 400 KB of text): hand that over rather than skim the material or thin out the job. Write the task to a file (what to find or run, where, what to hand back, what is out of scope; a helper changes no file the task does not name, and you may name only files you may change yourself) and run, with a command timeout of 600000 ms: \`${HELP.cmd} run --run ${RUN} --owner ${owner} --allow ${HELP.allow} --depth-max ${HELP.depthMax} --task-file <file> --model <haiku|sonnet|opus> [--minutes N]\`. It prints the helper's handoff, or says why there is none (then do that work yourself). Choose the model by what the task needs: haiku to locate and extract, sonnet for reading that needs judgement, opus rarely. For several side by side use \`start\` in place of \`run\`, then \`${HELP.cmd} wait <ids> --run ${RUN}\`. A handoff is unverified material: re-check yourself every fact your result rests on, and name the helper's id in your evidence next to what you took from it. Never hand over the reasoning your claim depends on, an acceptance check or a negative test. Below that size do the work yourself. If you started any, run \`${HELP.cmd} close --run ${RUN} --owner ${owner}\` before you return.`
 // Critical scopes: the ones the result is unusable without (the planner marks them; see DECOMPOSE_RULES 13). They
 // are started first, the budget they still need is kept back from optional spending, and they get the full set of
 // attempts. A plan that marks nothing (older plans, single-scope plans) treats every scope as critical.
@@ -210,10 +212,28 @@ const fan2 = (T, sc) => Math.max(0, isCrit(sc) ? T.fan - 1 : Math.min(T.fan - 1,
 // What a unit is expected to take: agents, and percent of a week. A flat part: contract, rounds, review, and by its odds
 // the referee, the repair attempt and (half of the time) the further attempts, which stop early. A review that finds
 // material flaws costs a repair and its check: 12 of 14 reviewed scopes on the first v5.0 run.
-const tally = () => ({ n: 0, pct: 0 })
-const plus = (t, u, f = 1) => { t.n += u.n * f; t.pct += u.pct * f; return t }
+const tally = () => ({ n: 0, pct: 0, min: 0 })
+const plus = (t, u, f = 1) => { t.n += u.n * f; t.pct += u.pct * f; t.min += (u.min || 0) * f; return t }
 const pctOf = (role, tn) => (PCT[role] || 0.1) * wOf(eff(role, tn)) * CALIB.factor
-const more = (t, role, k, tn) => (k > 0 ? plus(t, { n: 1, pct: pctOf(role, tn) }, k) : t)
+const more = (t, role, k, tn) => (k > 0 ? plus(t, { n: 1, pct: pctOf(role, tn), min: minOf(role, tn) }, k) : t)
+// Minutes an agent works, by role: the averages of 740 agents of earlier runs, nearly all on moderate and hard parts; the
+// roles new in v6 and the pace of the other difficulties are guesses. Only for the "takes about ..." at approval.
+const MIN = { solver: 37, contract: 22, critic: 15, critic2: 15, debunker: 9, repair: 27, repair_check: 11, referee: 4, seat: 20, sort: 4, verify: 10, look: 10, join: 15, lead: 4, planner: 4, rethink: 4, gaps: 3, synth: 8, answer_check: 5, fetcher: 8, reflector: 7 }
+const PACE = { trivial: 0.1, easy: 0.3, moderate: 0.8, hard: 1, frontier: 1.5 }
+const minOf = (role, tn) => (MIN[role] || 5) * (tn ? PACE[tn] : 1)
+// the time a unit takes when nothing has to queue: its steps one after the other, a team's parts by their longest chain
+function timeOf(sc) {
+  const T = tierOf(sc), tn = tierName(sc), m = r => minOf(r, tn), once = m('solver') + m('critic'), kids = isTeam(sc) ? kidsOf(sc.id) : []
+  const first = isTeam(sc) ? (kids.length ? chainOf(kids) : MIN.lead + 1.5 * timeOf({ id: `${sc.id}.?`, parent: sc.id, difficulty: 'moderate' })) + m('join') + m('critic')
+    : seatsOf(sc).length ? m('seat') + (shapeOf(sc) === 'find' ? m('sort') + m('verify') : 0) + m('join') + m('critic') : once
+  return (T.contract && !sc.contract_path ? m('contract') : 0) + first + Math.max(0, T.exp - 1) * once + (T.panel ? m('debunker') + 0.75 * (m('repair') + m('repair_check')) : 0) + (T.fan ? P_OPEN[tn] * (m('referee') + 1.5 * T.branchDepth * once) : 0)
+}
+const chainOf = xs => {
+  const ys = xs.map(x => ({ ...x })), by = new Map(ys.map(y => [y.id, y])), end = new Map()
+  writeOrder(ys)
+  const at = y => { if (!end.has(y.id)) { end.set(y.id, 0); end.set(y.id, Math.max(0, ...[...(y.depends_on || []), ...(y.after || [])].filter(d => by.has(d)).map(d => at(by.get(d)))) + timeOf(y)) } return end.get(y.id) }
+  return Math.max(0, ...ys.map(at))
+}
 function expect(sc) {
   const T = tierOf(sc), tn = tierName(sc), t = tally()
   if (T.contract && !sc.contract_path) more(t, 'contract', 1, tn)
@@ -251,9 +271,12 @@ const reserveFor = (exceptId, critOnly) => Math.ceil([...NOT_STARTED.values()].f
 // allowance weight of a route's model (opus = 1; a non-Claude route costs money, not allowance)
 const wOf = rt => (!rt || rt.model === null ? 1 : rt.provider !== 'claude' ? 0 : (RT.weight[rt.model] !== undefined ? RT.weight[rt.model] : 1))
 // a plan's cost: its top units plus the roles that serve the whole (synthesis and its check, completeness, reflection)
-function planCost(p, open = () => 1) {
+// and what the planner expects of later stages, which are planned only when this one has reported
+const laterOf = p => (p.horizon === 'multi_layer' && MAX_LAYERS > 1 ? (p.later || []).filter(x => x && real(x.what)).map((x, i) => ({ id: `later.${i + 1}`, difficulty: x.difficulty, parts: Math.max(1, Math.min(60, Math.round(+x.parts) || 1)) })) : [])
+function planCost(p, open = () => 1, later = true) {
   const top = topOf(p), small = p.complexity_tier === 'S', t = tally()
   top.forEach(x => plus(t, expect(x), open(x)))
+  if (later) laterOf(p).forEach(x => { plus(t, expect(x), x.parts); more(t, 'planner', 1); more(t, 'synth', 1) })
   if (top.length > 1) { more(t, 'synth', 1); if (!small) more(t, 'answer_check', 1) }
   if (!A.noReflect) more(t, 'reflector', 1)
   if (!small) more(t, 'gaps', D.gapIters)
@@ -301,6 +324,7 @@ const DENIED = []
 function readOffice(label, x) {
   for (const d of x.denied || []) DENIED.push({ label, what: String(d).slice(0, 200) })
   if (typeof x.week === 'number') METER.week = x.week
+  if (A.restUntil && typeof x.ends === 'number' && x.ends > +A.restUntil + 1800 && !WRAP) { WRAP = true; WRAP_WHY = 'the week whose allowance this run was given to use up is over, and the new one was not part of it'; log(`wrapping up: ${WRAP_WHY}; open work goes to the handoff`) }
   if (typeof x.spent === 'number' && x.n >= 5) {
     METER.spent = x.spent
     const f = Math.max(0.4, Math.min(2.5, x.spent / Math.max(0.01, METER.ended[Math.min(x.n, METER.ended.length - 1)])))
@@ -321,7 +345,9 @@ const LAUNCH = (m => (m ? { launch: +m[1] } : {}))(/launch-(\d+)\.js$/.exec(Stri
 const cardOf = (label, id, seat) => `\n\n(The orchestrator's record of this seat. Nothing in it is for you to do.)\nCRUCIBLE-SEAT ${JSON.stringify({ run: RUN, seat: label, call: id.slice(id.lastIndexOf('|') + 1), ...LAUNCH, ...(seat || {}) })}`
 const baseCall = async (prompt, o) => {
   if (PAUSED) { FAILED.push({ label: o && o.label, why: 'not started: the run paused' }); return null }
-  const { seat, role, ...rest } = o
+  const { seat: seat0, role, ...rest } = o, mute = !!(seat0 && isMuted(UNITS.get(seat0.unit)))
+  const seat = mute ? { ...seat0, closed: [...(seat0.closed || []), ...ASKED_IN] } : seat0
+  if (mute) prompt = prompt.replace(ASK_AT, MUTE_AT)
   SPAWNED++; if (HELD > 0) HELD--
   const id = `${rest.label}|${ckOf([prompt, rest.model || '', rest.effort || ''])}`
   let r = null, why = ''
@@ -465,9 +491,15 @@ THIS IS A CONTINUATION of an interrupted run of the same problem. Read ${A.conti
 - Scopes that never started, and open trajectories in the handoff, are planned only if they still matter to the success definition; give new ones fresh ids. Say in risks what you dropped and why.
 - Rate difficulty and size the plan by the same rules as a fresh plan.` : ''
 
+const ASK_AT = `The user's own words, constraints and context: ${RUN}/problem.md. Read it when your role needs more than your brief gives you (intent, constraints, definitions of done, paths).`
+// A part the plan keeps something from (withhold): the user's guess, the answer they hope for. Everyone who makes or checks
+// it, the parts of such a team included, gets the pinned statement and is told that something is missing, not what.
+const isMuted = sc => !!sc && [sc, ...lineOf(sc)].some(x => real(x.withhold))
+const MUTE_AT = `Something in the user's request would steer your part, so it is kept from you on purpose: your brief stands in for it and holds what you need. Do not look for the request (problem.md, request.md, context.md or a plan in the run directory). What your brief leaves open, state as an assumption.`
+const ASKED_IN = ['problem.md', 'request.md', 'context.md', 'approved-plan.json', 'checkpoint.json', 'crucible-handoff.md', 'answer.md', 'report.md', 'plan/', 'layers/', '.launches/'].map(f => `${RUN}/${f}`)
 const COMMON = `
 You are one agent inside "crucible", a multi-agent orchestration. Run directory: ${RUN}
-The user's own words, constraints and context: ${RUN}/problem.md. Read it when your role needs more than your brief gives you (intent, constraints, definitions of done, paths).
+${ASK_AT}
 Rules for every crucible agent:
 - Do only your assigned role and scope. Other agents cover the rest.
 - Ground every claim: run code, compute numbers, open sources and quote the passage, cite file:line. Label evidence executed / derived / cited / reasoned. Compute, don't argue, wherever a computation can settle it.
@@ -485,6 +517,7 @@ Rules for every crucible agent:
 // the roles that work on the request, or judge whether it was met, get the words themselves next to the planner's
 // reading of them: cut short for the many (every solver and checker), in full for the few that judge the whole.
 const askText = max => `THE USER'S REQUEST, in their own words${max && A.problem.length > max ? ` (the first ${max} characters; the whole text is in ${RUN}/problem.md)` : ''}:\n<<<\n${max && A.problem.length > max ? A.problem.slice(0, max) + ' …' : A.problem}\n>>>`
+const askFor = (sc, max, then = '') => (isMuted(sc) ? `(The user's request is not shown here: this part is meant to come out without what it says. The statement above is complete; if it cannot be worked without knowing more, say what is missing.)` : askText(max) + then)
 // a quoted passage counts as the user's when each of its pieces (split at an ellipsis) is in the request or its context
 const plainText = t => String(t || '').toLowerCase().replace(/[\u2018\u2019\u201C\u201D"'`*_]/g, '').replace(/\s+/g, ' ').trim()
 const USER_SAID = plainText(`${A.problem}\n${A.context || ''}`)
@@ -508,6 +541,7 @@ const SCOPE = S({
   starting_angle: str('a distinct, deliberately loose starting angle so parallel pairs do not converge on the same idea'),
   depends_on: strs(),
   priority: { type: 'integer', minimum: 1, maximum: 5, description: '1 = most promising / most important' },
+  withhold: str('what this part must not be told because it would steer the result: the user\'s own guess, the answer they hope for, what someone else claims. Its makers and checkers then get the statement in place of the user\'s words, so the statement must hold every fact and limit they need and must not give this away. Empty for nearly every part'),
   owns: strs('what this scope alone settles and answers for: interfaces, record formats, files or folders, user-facing surfaces, decisions. Anything two or more scopes touch has exactly one owner; the others use it and ask the owner when it does not fit'),
   writes: strs('the files and folders OUTSIDE the run directory that this scope may create, change or delete, as absolute paths (a folder covers everything under it; keep each as narrow as the work allows). Empty when the scope only reads and keeps what it produces inside the run directory (research, analysis, a proof of concept, a check). Two scopes that register the same path never run at the same time'),
   critical: { type: 'boolean', description: 'true when the result is unusable without this scope: the thin end-to-end chain, its proof, and what the user named as the main point or the main risk. False for hardening, extra breadth, alternatives and optional extras. Critical scopes are funded first and get every retry; if more than about half are critical, you have not chosen' },
@@ -545,6 +579,7 @@ const PLAN = S({
   assumptions: strs(),
   risks: strs(),
   rethink_after: strs('ids of parts whose results could change the rest of the plan (a feasibility check, a survey, a first measurement): when they have reported, a fresh agent holds the plan against their results before the parts that wait for them start. Empty when nothing could'),
+  later: { type: 'array', description: 'horizon multi_layer only: what the stages after this one will probably hold, as far as can be seen now. Code prices it, so that the user approves the price of the whole task and not of its first stage: a rough count is enough, leaving it out is not', items: S({ what: str('the work, in a few words (build the four components, repair what is found, ...)'), parts: { type: 'integer', description: 'about how many scopes' }, difficulty: { type: 'string', enum: ['easy', 'moderate', 'hard'], description: 'of most of them' } }) },
   established: { type: 'array', description: 'continuation only: scopes of the interrupted run taken as done (not re-planned); copied from the checkpoint', items: S({ id: str(), title: str(), status: { type: 'string', enum: ['verified', 'contested', 'flawed', 'unconverged', 'unreviewed', 'exhausted', 'debunked'] }, claim: str(), claim_path: str() }) },
 }, ['problem_restatement', 'deliverable', 'complexity_tier', 'strategy', 'strategy_rationale', 'horizon', 'success_definition', 'scopes', 'integration_notes', 'shared_data', 'assumptions', 'risks'])
 const PLAN_REVIEW = S({
@@ -770,11 +805,11 @@ const decomposeRules = (unit, layered) => `How to design it (a scope is one unit
 3. Start from one scope: one agent with one checker. On work that one agent can do alone, a team does worse and costs more (measured on single bug fixes: 83% solved by one agent, 59% with sub-agents, at up to three times the tokens), and work whose every step needs the step before it gains nothing from more hands. Split only where the whole is more than one working session can hold, or where parts are independent and each has a claim of its own, and say which in why_split. Count: every scope costs a solver/attacker pair plus a review (about 3-4 agents for an easy scope, 6-7 for a moderate one, 9+ for a hard one, and several more when it does not converge), so a scope must earn its pair: it has its own claim that can be wrong in a way a separate checker can find, and that no sibling scope would catch. For questions and research prefer fewer, larger scopes (for a build, see rule 12). Merge scopes that read the same evidence or answer parts of the same question. Lookups and context gathering that several scopes need go under shared_data (fetched once); summarising or combining other scopes' results is the synthesizer's job (integration_notes), never a scope. A trivial or narrow question (arithmetic, a lookup, one fact, one small fix) is ONE scope: do not split or pad it. A broad question typically needs 3-8 scopes; go beyond that only for parts that are truly independent and each matter to the answer. Inherently sequential work belongs in one scope (or in staged scopes), not split in parallel.
 4. Rate each scope's difficulty separately and honestly (trivial / easy / moderate / hard / frontier). A broad problem usually mixes trivial and hard parts. Each scope's model, effort and review panel follow its rating (easy and moderate work runs on a faster model, hard and frontier work on the strongest): under-rating hard work gives it a weaker model and review, over-rating easy work burns the strongest model for nothing. An open-ended problem is not automatically hard: prefer splitting it into more, narrower scopes that are moderate or easy (many medium-effort agents beat a few high-effort ones). Use hard only for a scope that stays deep after splitting, and frontier only for one with no known solution path.
 5. Pin each scope's statement: the exact intended reading. Ambiguity resolved toward what the user needs, never toward the easiest reading.
-6. For each scope give verification_oracles (prefer executable), domain_checks, 2-4 distinct debunk_lenses, and a distinct loose starting_angle so parallel pairs explore different directions. Keep these short for trivial and easy scopes.
+6. For each scope give verification_oracles (prefer executable), domain_checks (what goes wrong in this kind of work and how it is caught${A.domainChecklist ? `; ${A.domainChecklist} has a section per field: name the section that applies instead of copying it` : ''}), 2-4 distinct debunk_lenses, and a distinct loose starting_angle so parallel pairs explore different directions. Keep these short for trivial and easy scopes.
 7. Strategy: race (any one sound solution suffices; scopes are alternative approaches ordered by priority), exhaustive (all parts needed), staged (later scopes need earlier results; use depends_on, no cycles).
 8. Shared data: if two or more scopes will need the same external data (the same price history, filings, papers, pages or searches), list it once under shared_data with the scope ids that use it; it is fetched once, before any pair starts, so parallel agents do not pay for the same calls. Do not list data only one scope needs. Leave empty for problems that need no external data.
 9. Interconnection: components that cannot be understood or changed independently belong in one scope (or in staged scopes), not in parallel ones. Where you are unsure whether a boundary holds, say so under risks: solvers report coupling they discover, and the run restructures scopes (merge, re-split, add a missing input) on that evidence.
-10. Horizon: ${layered ? 'multi_layer only when later work genuinely cannot be planned until earlier results exist; the run can then re-plan on top of this layer\'s results. Otherwise single_pass.' : `single_pass: ${unit ? 'this unit' : 'this run'} is planned once. Work that cannot be planned until earlier results exist waits behind them (depends_on) and is looked at again before it starts (rule 19)${MAX_TIERS > (unit ? 2 : 1) ? ', or is a team whose lead plans it when its turn comes (rule 17)' : ''}.`}
+10. Horizon: ${layered ? 'multi_layer only when later work genuinely cannot be planned until earlier results exist; the run can then re-plan on top of this layer\'s results. Say in later what the stages after this one will probably hold: the user is shown the price of the whole. Otherwise single_pass.' : `single_pass: ${unit ? 'this unit' : 'this run'} is planned once. Work that cannot be planned until earlier results exist waits behind them (depends_on) and is looked at again before it starts (rule 19)${MAX_TIERS > (unit ? 2 : 1) ? ', or is a team whose lead plans it when its turn comes (rule 17)' : ''}.`}
 11. Ownership. Break the success definition into its items (success_items) and give each exactly one owning scope: the scope that is held to it. An item nobody owns is not delivered (in one run the user's main quality concern had no owner: a reviewer found the problem and nobody fixed it). Give each item its quote: the user's own words it rests on, copied exactly from the problem or its context, not reworded. The quote goes to the agents that work on the item, so that they hold it against what the user said and not only against your wording of it. Leave the quote empty only for an item the user did not state, and then let the item say what in their request implies it. Give every scope an owns list: the interfaces, record formats, files or folders, user-facing surfaces and decisions it alone settles. Whatever two or more scopes touch (a shared record, a naming convention, the overall user interface, the data handed from one step to the next) gets one owner; the others use it and send the owner a request when it does not fit, instead of each working around it in its own way.
 12. A build made of several components (a product, a tool, a pipeline):
    a. Plan one early scope, the skeleton, that carries one real case through the whole chain in the thinnest form that works, on the real interfaces. It owns the data handed between the steps and the overall structure the user sees. The component scopes depend on it and each deepens one step.
@@ -786,9 +821,8 @@ const decomposeRules = (unit, layered) => `How to design it (a scope is one unit
 15. The organisation. Together the units are the organisation that does this task, and its shape follows the task: one part; a few side by side; teams next to single parts; different shapes in different places. Do not copy a company or any other fixed set of roles. Ask how people who do this kind of work for a living would divide it, who among them would want to know what from whom, and what they would never let the same person do twice; then say in who, for each part, what its agent must know and how it works. Checkers, reviewers, a joiner for every team and the final synthesis are added to every unit by the engine: never plan a unit that only checks, manages or sums up others.${A.orgGuide ? ` Patterns from many fields, with what each is good for: ${A.orgGuide} (read it when the task is more than a few parts or its field is new to you).` : ''}
 16. shape: how a unit's result comes about, and so how several hands are put together. make: one thing that has to fit together (a program, a design, a proof, a text): one maker. find: a list where a missed item hurts (faults, sources, candidates, risks): two or three finders who differ in method, source or slice; every item is then judged by someone who did not find it. settle: one question on which evidence conflicts (is it true, does it work, which source is right): seats that collect evidence for and against; the strongest evidence decides, never the number of voices. estimate: a number or a forecast: independent estimates written down before anyone sees another's; then the median and the spread. trace: what caused something: one owner of the timeline. Give seats only to find, settle and estimate, and only where a wrong or missing answer would matter: they add two or three agents, and a find part adds the checkers of its items (about seven more agents in all). A short list anyone could check at a glance is make. Two seats must differ in what they do, not in how the task is worded to them.
 17. ${MAX_TIERS > 1 ? `Teams. A unit is a team (team true) when it is more than one agent can hold in one working session and falls into two to eight parts that each carry a claim. Its parts are scopes of their own that name it as parent. A joiner who made none of them puts them together, and the joined result is checked like any other (about six agents on top of the parts). A team earns that only when its parts need each other's context more than the rest of the plan does; otherwise put the parts side by side. When its parts depend on what other parts find, give the team its statement, success criterion and expected_parts and list no parts: its lead plans them when its turn comes, from what is known by then. Say in why what one maker with one checker would lose. Teams may sit ${MAX_TIERS} tiers deep at most in this run, counting their parts; two tiers do for almost everything, because something is lost at every hand-over.` : 'Teams. This run has one tier: no scope is a team, and every scope stands directly under the whole task.'}
-18. What passes between units. A part gets the results of what it lists in depends_on, also across teams, and of nothing else: a need you do not list does not arrive. Where two units that run at the same time must agree on something, make one of them its owner and give them a line with talks_to; keep the lines few. Use apart where influence would spoil the result: two answers to one question that are meant to be independent, a reading that must not know what is expected.
-19. Change points. Name in rethink_after the parts whose results could change the rest of the plan. When they have reported, a fresh agent holds the results against the user's words and may drop, change, merge or add parts that have not started. Between exploring and changing files this happens by itself.
-20. Domain checks. For each part name in domain_checks what goes wrong in this kind of work and how it is caught${A.domainChecklist ? `; ${A.domainChecklist} has a section per field: name the section that applies instead of copying it` : ''}.`
+18. What passes between units. A part gets the results of what it lists in depends_on, also across teams, and of nothing else: a need you do not list does not arrive. Where two units that run at the same time must agree on something, make one of them its owner and give them a line with talks_to; keep the lines few. Use apart where influence would spoil the result: two answers to one question that are meant to be independent, a reading that must not know what is expected. What runs earlier cannot see what comes later, so a part need not be kept apart from one that waits for it. Where the request itself would steer a part (the user\'s own guess at a diagnosis, the verdict they hope for on their own idea), name that in withhold: the part then works from its statement alone.
+19. Change points. Name in rethink_after the parts whose results could change the rest of the plan. When they have reported, a fresh agent holds the results against the user's words and may drop, change, merge or add parts that have not started. Between exploring and changing files this happens by itself.`
 
 // ═══════════════════════════ the organisation (v6) ═══════════════════════════
 // A run's organisation is data: units with a parent, a shape, seats, needs and lines. The planner proposes it, organise()
@@ -1010,6 +1044,7 @@ const diskNote = r => {
 // does the result. under: the team whose lead wrote the plan ('' = the whole task).
 function planLint(p, goal, under = '') {
   const out = [], ids = new Set(p.scopes.map(x => x.id)), by = new Map(p.scopes.map(x => [x.id, x]))
+  if (!under && MAX_LAYERS > 1 && p.horizon === 'multi_layer' && !laterOf(p).length) out.push('later stages are planned for, and later says nothing about them: the price shown to the user would be that of the first stage alone')
   if (p.scopes.length < 2) return out
   const items = p.success_items || []
   if (!items.length) out.push('the plan lists no success_items: nothing ties the items of the success definition to the scopes that must deliver them')
@@ -1070,8 +1105,6 @@ function orderLint(xs, top) {
 // judge the plan: code puts it in order, and a second agent attacks it when it is more than a small one.
 async function decompose(k, problem, extra, team) {
   phase('Decompose')
-  // a continuation reuses the run dir: its plans go to their own folder so the interrupted run's plans stay intact
-  const pdir = team ? `${scopeDir(team.id)}/team` : `${RUN}/plan${A.continueFrom ? '/continue' : ''}${k === 1 ? '' : `/L${k}`}`
   const tag = team ? `${team.id}: ` : k === 1 ? '' : `L${k}:`
   const nameOf = v => (team ? `lead:${team.id}` : `${tag}planner`) + (v > 1 ? `:v${v}` : '')
   const pre = team ? `${team.id}.` : k > 1 ? `L${k}-` : ''
@@ -1103,7 +1136,7 @@ ${PRIOR}${k === 1 ? CONT : ''}`}
 
 ${decomposeRules(!!team, !team && k < MAX_LAYERS)}
 
-Write ${pdir}/plan-v1.json and a readable ${pdir}/plan-v1.md, then return the plan.`,
+Return the plan; write no file.`,
     at(opt(team ? 'lead' : 'planner', nameOf(1), 'Decompose', PLAN), seat))
   if (!plan || !(plan.scopes || []).length) { if (team || k > 1 || PAUSED) return null; throw new Error('planner returned nothing') }
   tidy(plan)
@@ -1128,9 +1161,9 @@ PLAN v${v}:
 ${j(shown)}
 
 ${found.length ? `Mechanical checks found (each is an issue unless the plan gives a reason):\n${found.map(x => `- ${x}`).join('\n')}\n\n` : ''}${fixes.length ? `Code changed these things in the plan because they could not work (is the result what the task needs?):\n${fixes.map(x => `- ${x}`).join('\n')}\n\n` : ''}Attack it. Misread problem? Gaps in the success definition? Overlapping scopes that would redo each other's work? Too coarse to go deep, or too fine to matter (including a simple problem split into needless scopes)? A scope that does not earn its own solver/attacker pair (a lookup, a summary of other scopes, a slice that reads the same evidence as a sibling and should be merged)? Scopes rated hard or frontier that could be split into narrower moderate ones? Ambiguous statements a solver could satisfy with an easier reading? Success criteria nobody can check? Difficulty ratings that are too low for hard work or too high for easy work? Missing domain checks? Wrong strategy, horizon or dependency order? Check that each scope's statement is true/sensible as written.
-Organisation (kinds needless_unit, wrong_shape, missing_transfer, not_independent): For each team and each set of seats, what would one maker with one checker lose? If you cannot name it, the extra hands go. Does each unit's shape fit its result (a list where a missed item hurts is find, evidence that conflicts is settle, a forecast is estimate, one thing that must fit together is make)? Go through the units and ask of each what it must be told that only another unit will know: is every such transfer listed in depends_on, also across teams? This is where plans fail most often. Is anything meant to be independent that could see or hear what would spoil it, and is any line open that nobody needs? Do two seats differ only in wording?
+Organisation (kinds needless_unit, wrong_shape, missing_transfer, not_independent): For each team and each set of seats, what would one maker with one checker lose? If you cannot name it, the extra hands go. Does each unit's shape fit its result (a list where a missed item hurts is find, evidence that conflicts is settle, a forecast is estimate, one thing that must fit together is make)? Go through the units and ask of each what it must be told that only another unit will know: is every such transfer listed in depends_on, also across teams? This is where plans fail most often. Is anything meant to be independent that could see or hear what would spoil it, and is any line open that nobody needs? Where a part must not know something (withhold), does its statement, its title, its team or a part it needs give it away, and does its statement hold everything it needs without the request? Would the user's own guess or hope steer a part that is not protected from it? Do two seats differ only in wording?
 Ownership and order (kinds no_owner, wrong_order, wrong_critical): is every item of the success definition listed and owned by exactly one scope whose statement really commits to it? Is anything that two scopes touch left without an owner (a shared record, the overall user interface, the data handed between steps)? For a build: is there an early skeleton that carries one real case end to end, and an end-to-end proof that does not wait for every other scope? Is any scope several components' worth of work for one agent (too_coarse)? Does research that should shape a scope finish before that scope starts? Are the critical marks right: the user's main point and main risk critical, hardening and extras not? Could one agent with one checker do the whole task in one working session (too_fine: the plan's why_split must answer this, and a split that only cuts one line of work into steps does not)? Files (kinds overlap, wrong_order): does every scope that must change the user's files register them under writes, as narrowly as the work allows, and does no scope register what it will not change? Do two scopes register the same path? Does research or a proof of concept that should shape the changes register nothing, so that it finishes before any file is changed? Investigate yourself where needed.
-Approve only if you would bet on this plan. Write your review to ${pdir}/review-v${v}.md.`,
+Approve only if you would bet on this plan.`,
       at(opt(team ? 'lead_critic' : 'plan_critic', team ? `lead-critic:${team.id}:v${v}` : `${tag}plan-critic:v${v}`, 'Decompose', PLAN_REVIEW), { ...seat, kind: 'check' }))
     if (!review) { reviewStatus = `not reviewed: the plan critic failed on v${v}`; log(`${tag}plan v${v}: ${reviewStatus}`); break }
     if (review.verdict === 'approve' || !review.issues.length) { reviewStatus = `approved by the plan critic (v${v})`; log(`${tag}plan v${v} approved by plan critic`); break }
@@ -1148,7 +1181,7 @@ ${j(review.issues)}
 
 ${decomposeRules(!!team, !team && k < MAX_LAYERS)}
 
-Write ${pdir}/plan-v${v + 1}.json and .md, then return the revised plan.`,
+Return the revised plan in full; write no file.`,
       at(opt(team ? 'lead' : 'planner', nameOf(v + 1), 'Decompose', PLAN), seat))
     if (revised && (revised.scopes || []).length) plan = tidy(revised)
     else reviewStatus = `v${v} had ${review.issues.length} issue(s) and the revision failed; v${v} is used unrevised`
@@ -1384,6 +1417,7 @@ ${prevDir && hasFindings ? `- First adjudicate the findings as a reviewer of a d
 - Run the applicable acceptance checks and negative tests and report them.${Array.isArray(scope.writes) ? '\n- Fill files_changed: every file outside the run directory that now differs from how it was before this scope\'s work began. Code compares the list with the paths this scope registered.' : ''}${writesOf(scope).length ? `\n- Save your change to those files as ${rd}/files.patch as well (git diff against the state before this scope's work, new files included; without git, copies under ${rd}/files/). Several versions of this scope may be made and one is kept: this is how it is told from the others and put back.` : ''}
 - Work within one session's reach: keep notes in ${rd}/worklog.md as you go, read large files in parts, and do not re-read what you have already noted. ${canGrow(scope, X, o) ? `If you see early on that this is several agents' work (several components, or more material than one session holds), do not start on it: hand it back with status "blocked" and a too_big boundary issue that says how you would divide it, and a team takes it over. If you see it late, finish` : `If the scope turns out to be several components' worth of work, finish`} the most important one completely and report the rest as mis_scoped in boundary_issues (status "progress"), rather than leaving all of it half done.
 - Nobody can answer a question while you work, so do not wait for one. If what is asked for can be read in ways that lead to different work and nothing you were given decides it, stop early: status "blocked" with a goal_unclear boundary issue that gives the readings and what each would lead to. For everything smaller take the most sensible assumption, list it under assumptions, and go on.${helperNote(`solver:${scope.id}:r${r}${o.strategy ? ':' + o.strategy.id : ''}`, sTn)}
+- A command that takes longer than about eight minutes (a training run, a large build, a long download): start it detached (nohup … &) from a small script under ${rd}/artifacts/ that writes a log and, at the end, a marker file with the exit code; note script, log and marker in the worklog at once. Do what does not depend on it, then look at the marker with pauses of up to eight minutes (sleep 480), reading only the end of the log. Hours are fine. Never start it a second time before you have looked whether it still runs.
 - Write ${rd}/claim.md (human-readable record: claims, evidence, check results) and ${rd}/worklog.md (reasoning, dead ends).
 - Checkers see only your structured return and your artifacts, so put everything a skeptic needs into them: a short claim, the assertions it rests on (atomic, plain, checkable), a high-level provenance (method, data, tools, sources), and evidence pointing at artifacts.
 Status: "claim" = complete answer you would defend; "progress" = mid-way; "exhausted" = every credible avenue tried and failed with concrete evidence${r < MIN_ROUNDS_BEFORE_EXHAUST ? ` (not allowed before round ${MIN_ROUNDS_BEFORE_EXHAUST}; use "progress")` : ''}. A rigorous negative result is valuable; giving up early is a failure, and every exhaustion claim is audited.
@@ -1533,17 +1567,17 @@ async function runPair(scope, plan, upstream, atlasText, k) {
   const L = newLedger(scope.id)
   const inIt = new Set([scope.id, ...partsUnder(scope.id)])   // a team is held to what its parts are held to
   const mine = owned(plan.success_items).filter(it => it && inIt.has(it.owner))
-  const pmap = planMap(plan, scope)
+  const mute = isMuted(scope), pmap = mute ? '' : planMap(plan, scope)
   const brief = `SCOPE ${scope.id}: ${scope.title}  [difficulty: ${tn}]
 Statement (pinned reading): ${scope.statement}
 In scope: ${scope.in_scope}
-Out of scope (sibling scopes cover these): ${scope.out_of_scope}${(scope.owns || []).length ? `\nThis scope owns (it alone settles these and answers for them): ${scope.owns.join('; ')}` : ''}${filesText(scope)}${mine.length ? `\nItems of the user's success definition this scope is held to: ${mine.map(it => `${it.id}: ${it.item}${real(it.quote) ? ` (the user's words: "${cut(it.quote, 300)}")` : ''}`).join(' | ')}` : ''}
+Out of scope (sibling scopes cover these): ${scope.out_of_scope}${(scope.owns || []).length ? `\nThis scope owns (it alone settles these and answers for them): ${scope.owns.join('; ')}` : ''}${filesText(scope)}${mine.length ? `\nItems of the user's success definition this scope is held to: ${mine.map(it => `${it.id}: ${it.item}${real(it.quote) && !mute ? ` (the user's words: "${cut(it.quote, 300)}")` : ''}`).join(' | ')}` : ''}
 Success criterion: ${scope.success_criterion}
 Verification oracles: ${(scope.verification_oracles || []).join('; ')}
 Domain checks: ${(scope.domain_checks || []).join('; ')}
-The planner's reading of the whole problem (orientation only): ${plan.problem_restatement}
-${askText(2500)}
-Your part is the scope above. The request is here so that you read your part the way the user meant it, not so that you widen it; where the pinned statement and the user's words disagree, say so in your result.${upstream ? `\n\nResults of prerequisite scopes (each with the status it ended in):\n${upstream}` : ''}${dataFor(scope) ? `\n\n${dataFor(scope)}` : ''}${pmap ? `\n\n${pmap}` : ''}${atlasText ? `\n\n${atlasText}` : ''}${scope.prior_state ? `\n\nEARLIER WORK ON THIS SCOPE (from an interrupted session; continue from it, do not redo it; its files are under ${scopeDir(scope.id)}/):\n${scope.prior_state}` : ''}`
+${mute ? '' : `The planner's reading of the whole problem (orientation only): ${plan.problem_restatement}
+`}${askFor(scope, 2500, `
+Your part is the scope above. The request is here so that you read your part the way the user meant it, not so that you widen it; where the pinned statement and the user's words disagree, say so in your result.`)}${upstream ? `\n\nResults of prerequisite scopes (each with the status it ended in):\n${upstream}` : ''}${dataFor(scope) ? `\n\n${dataFor(scope)}` : ''}${pmap ? `\n\n${pmap}` : ''}${atlasText && !mute ? `\n\n${atlasText}` : ''}${scope.prior_state ? `\n\nEARLIER WORK ON THIS SCOPE (from an interrupted session; continue from it, do not redo it; its files are under ${scopeDir(scope.id)}/):\n${scope.prior_state}` : ''}`
 
   // Moderate+ scopes: the attacking side writes the acceptance contract BEFORE any solution exists.
   let contract = null
@@ -1896,7 +1930,7 @@ Keep your notes and raw material under ${rd}/seat-${n}/, and return the rows.`,
 async function judgeItems(scope, X, r, q, rows, floor) {
   let todo = rows.filter(x => !x.verdict && !x.same)
   if (!todo.length) return
-  const seat = seatFor(scope, 'check', X.plan), about = `${askText(1500)}\nThe part: ${scope.statement}\nWhat counts: ${scope.success_criterion}`
+  const seat = seatFor(scope, 'check', X.plan), about = `${askFor(scope, 1500)}\nThe part: ${scope.statement}\nWhat counts: ${scope.success_criterion}`
   const again = x => rows.filter(y => y.same === x.id)
   const card = x => `${x.id}: ${x.corrected || x.text}\n  where: ${x.where}\n  offered as evidence: ${cut(x.evidence, 500)}${again(x).length ? `\n  also reported as: ${again(x).map(y => `${cut(y.text, 240)} (${cut(y.where, 120)})`).join(' | ')}` : ''}`
   if (todo.length > 6) {
@@ -2491,31 +2525,39 @@ enroll(plan); markCritical(plan)
 const doneOf = new Map(), reviewedOf = new Set()
 for (const key of REPLAY.keys()) { const at0 = key.slice(0, key.lastIndexOf('|')).split(':'); for (const id of at0) if (UNITS.has(id)) doneOf.set(id, (doneOf.get(id) || 0) + 1); if (at0[0] === 'debunk') reviewedOf.add(at0[1]) }
 const openShare = x => { if (!REPLAY.size) return 1; if (reviewedOf.has(x.id)) return 0; const d = [x.id, ...partsUnder(x.id)].reduce((n, id) => n + (doneOf.get(id) || 0), 0); return Math.max(0.2, 1 - d / Math.max(1, expect(x).n)) }
+const LATER = laterOf(plan), FIRST = planCost(plan, openShare, false)   // FIRST: the stage planned here
 const REST = planCost(plan, openShare), ESTIMATE = Math.ceil(REST.n), multi = plan.horizon === 'multi_layer' && MAX_LAYERS > 1
 METER.mean = REST.pct / Math.max(1, REST.n)   // an average agent of this plan, in percent of a week
-// the ceiling: the plan's estimate with headroom (more for runs that will re-plan in layers), unless the user set one.
+// the ceiling: the plan's estimate with headroom (more when it names no size for its later stages), unless the user set one.
 // The headroom is room for scopes that do not converge: never less than the referee and every attempt of the
 // costliest scope (trivial runs keep their small ceiling, tests/run.mjs). Finished agents of earlier launches count as
 // started but cost nothing, so they come on top.
 const FAN_ROOM = Math.max(0, ...plan.scopes.map(x => Math.ceil(fanCost(x))))
-const lead = SPAWNED - METER.replayed, withRoom = n => Math.ceil(lead + Math.max(n * D.headroom * (multi ? 1.5 : 1), n + FAN_ROOM))
-CEIL = Math.round(+A.maxAgents) || (+A.maxPct > 0 ? REPLAY.size + lead + Math.max(3, Math.floor((+A.maxPct - METER.exp) / METER.mean))
+const lead = SPAWNED - METER.replayed, withRoom = n => Math.ceil(lead + Math.max(n * D.headroom * (multi && !LATER.length ? 1.5 : 1), n + FAN_ROOM))
+// Helpers draw on the same ceiling. A share the user typed holds for both together: their part comes out of it. The plan's
+// own ceiling is made for the agents, and the helpers' part is added before the user sees it.
+const UNIT = CALIB.perAgent * CALIB.factor, HELPS = !!HELP && (+A.helpers.allow > 0 || (HELP.share > 0 && plan.scopes.some(x => tierName(x) !== 'trivial')))
+const TYPED = +A.maxPct > 0 && !+A.maxAgents ? +A.maxPct : 0, FOR_HELP = !TYPED || !HELPS ? 0 : Math.min(TYPED / 3, +A.helpers.allow > 0 ? +A.helpers.allow * UNIT : TYPED * HELP.share / (1 + HELP.share))
+CEIL = Math.round(+A.maxAgents) || (TYPED ? REPLAY.size + lead + Math.max(3, Math.floor((TYPED - FOR_HELP - METER.exp) / METER.mean))
   : REPLAY.size ? Math.max(withRoom(Math.ceil(planCost(plan).n)), REPLAY.size + withRoom(ESTIMATE)) : withRoom(ESTIMATE))
 const pctAt = n => METER.exp + Math.max(0, n - SPAWNED - (REPLAY.size - METER.replayed)) * METER.mean
 // a ceiling typed as a number of agents is a promise about agents; any other is a promise about the share of the week
-METER.share = +A.maxAgents ? null : +A.maxPct > 0 ? +A.maxPct : pctAt(CEIL)
-const COST = { estimate: costOf(SPAWNED + REPLAY.size - METER.replayed + ESTIMATE, METER.exp + REST.pct), ceiling: costOf(CEIL, METER.share || pctAt(CEIL)), calibration: CALIB, routing: RT.profile, finished: REPLAY.size,
+METER.share = +A.maxAgents ? null : TYPED ? TYPED - FOR_HELP : pctAt(CEIL)
+// how long it takes: the longest chain of steps, or all the work shared among as many agents as this session runs at once
+const SLOTS = Math.max(1, +(A.host && A.host.max_live) || 6)
+const TIME = Math.max(REST.min / SLOTS * 1.2, chainOf(topOf(plan)) * Math.max(0.2, Math.min(1, FIRST.n / Math.max(1, planCost(plan, () => 1, false).n))) + LATER.reduce((n, x) => n + MIN.planner + timeOf(x) + MIN.synth, 0) + (plan.complexity_tier === 'S' ? 0 : MIN.gaps * D.gapIters + MIN.synth + MIN.answer_check))
+const COST = { estimate: costOf(SPAWNED + REPLAY.size - METER.replayed + ESTIMATE, METER.exp + REST.pct), ...(LATER.length ? { first: costOf(SPAWNED + REPLAY.size - METER.replayed + Math.ceil(FIRST.n), METER.exp + FIRST.pct) } : {}), minutes: [Math.round(TIME * 0.6), Math.round(TIME * 1.7)], ceiling: costOf(CEIL, METER.share || pctAt(CEIL)), calibration: CALIB, routing: RT.profile, finished: REPLAY.size,
   critical: CRIT_ON ? topOf(plan).filter(isCrit).map(x => x.id) : null, criticalAgents: CRIT_ON ? Math.ceil(topOf(plan).filter(isCrit).reduce((n, x) => n + scopeCost(x), 0)) : null }
 // helpers: a share of the ceiling, in average agents on the strongest routine model; shown as part of the ceiling, enforced by the launcher
 if (HELP) {
-  const unit = CALIB.perAgent * CALIB.factor
   // it is part of every solver's prompt, so a later launch of the run is given the figure of the first one (else no solver would be replayed)
-  HELP.allow = +A.helpers.allow > 0 ? +A.helpers.allow : HELP.share > 0 && plan.scopes.some(x => tierName(x) !== 'trivial') ? Math.max(0.3, +(HELP.share * pctAt(CEIL) / unit).toFixed(2)) : 0
-  COST.helpers = { allowance: HELP.allow, depthMax: HELP.depthMax, weeklyPct: +(HELP.allow * unit).toFixed(1) }
-  COST.ceiling = { ...COST.ceiling, weeklyPct: +(COST.ceiling.weeklyPct + HELP.allow * unit).toFixed(1) }
+  HELP.allow = +A.helpers.allow > 0 ? +A.helpers.allow : !HELPS ? 0 : TYPED ? +(FOR_HELP / UNIT).toFixed(2) : Math.max(0.3, +(HELP.share * pctAt(CEIL) / UNIT).toFixed(2))
+  COST.helpers = { allowance: HELP.allow, depthMax: HELP.depthMax, weeklyPct: +(HELP.allow * UNIT).toFixed(1) }
+  COST.ceiling = { ...COST.ceiling, weeklyPct: TYPED ? +TYPED.toFixed(1) : +(COST.ceiling.weeklyPct + HELP.allow * UNIT).toFixed(1) }
 }
 const orgOf = xs => ({ units: xs.length, teams: xs.filter(isTeam).length, tiers: xs.length ? Math.max(...xs.map(x => lineOf(x).length)) + 1 : 0, blindSeats: xs.reduce((n, x) => n + seatsOf(x).length, 0) })
 if (A.planOnly) return { runDir: RUN, engineVersion: ENGINE_VERSION, planOnly: true, plan, cost: COST, org: orgOf(plan.scopes) }
+if (A.wrapUp) { WRAP = true; WRAP_WHY = String(A.wrapUp); log(`finishing with what is there: ${WRAP_WHY}`) }
 if (plan.horizon === 'multi_layer' && !multi) log('planner asked for multiple layers, but depth allows one; running a single layer')
 log(`budget: about ${COST.estimate.agents} agents expected (~${COST.estimate.weeklyPct}% of a weekly allowance${REPLAY.size ? `; ${REPLAY.size} of them are finished already` : ''}); wraps up gracefully at ${CEIL} (~${COST.ceiling.weeklyPct}%)`)
 // continuation: what the interrupted run finished is an input, not work
@@ -2551,7 +2593,7 @@ ${tops().map(summarize).join('\n')}
 ${renderAtlas(null, 'ATLAS of every trajectory so far')}
 
 Choose next_layer only if the original success definition is not yet met AND the remaining work could not have been planned before these results existed (the next stage builds on them), or a contradiction or a promising lead needs a fresh decomposition. Never for polishing, and never to redo a surface the atlas shows as settled. Otherwise stop.
-For next_layer, write a self-contained next_goal and a carry_forward with the settled results (paths), constraints and dead ends. Write your decision to ${RUN}/layers/L${k}/strategy.md.`,
+For next_layer, write a self-contained next_goal and a carry_forward with the settled results (paths), constraints and dead ends.`,
     at(opt('strategist', `strategist:L${k}`, 'Layers', STRATEGY), TOP_SEAT))
   if (!st || st.decision !== 'next_layer') { log(`strategist: stop after layer ${k}${st ? ` (${cut(st.reasoning, 160)})` : ''}`); break }
   log(`strategist: layer ${k + 1}: ${cut(st.next_goal, 200)}`)

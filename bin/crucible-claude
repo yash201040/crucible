@@ -1,20 +1,23 @@
 #!/bin/sh
-# crucible-claude: start Claude Code in this terminal with the two session settings a crucible run profits from.
-# Both are read by Claude Code only when a session starts, so a front desk cannot set them later.
+# crucible-claude: start Claude Code in this terminal with the settings a crucible run profits from. Claude Code reads
+# all three only when a session starts, so a front desk cannot set them later.
 #
 #   CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS   how many agents of a run may work at once. Claude Code's default is
 #       16, or the number of CPUs minus two if that is less (6 on an 8-core laptop). Agents mostly wait for the model,
-#       not for the CPU. On the first large run 78% of the time was spent at the cap of 6. Default here: 64, which in
-#       practice lifts the cap: a plan decides how many agents can work at once. Set a lower number on a machine that
-#       struggles when many agents run builds or tests at the same time.
+#       not for the CPU: the first large run spent 78% of its time at the cap of 6. Here 64, which in practice lets the
+#       plan decide. Set a lower number on a machine that struggles when many agents run builds or tests.
 #   CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL        how long an agent's cached context lives. The default for agents is
-#       five minutes; a build or test run that takes longer makes the agent pay for its whole context again. On the
-#       first large run that was 57% of everything written to the cache. Default here: 1h.
+#       five minutes; after a build or test run that takes longer an agent pays for its whole context again. On the
+#       first large run that was 57% of everything written to the cache. Here 1h.
+#   CLAUDE_CODE_EXPERIMENTAL_CODE_MODE           agents write one script for many tool calls. Only a terminal session has
+#       it, and the agents of its runs get it too. In small tests it changed neither cost nor results; the office holds
+#       inside it. Here 1; start with CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 to leave it off. A session started with it can
+#       only be resumed with it, so resume with crucible-claude as well.
 #
-# A value you have already exported wins over these, and one in the `env` block of ~/.claude/settings.json wins over both. Code Mode (CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1) is left to you: in our tests it
-# made no measurable difference to model calls or tokens.
+# A value you have already set wins over these, and one in the `env` block of ~/.claude/settings.json wins over both.
 # Everything you add is passed to claude (for example: crucible-claude --resume).
 : "${CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS:=64}"
 : "${CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL:=1h}"
-export CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL
+: "${CLAUDE_CODE_EXPERIMENTAL_CODE_MODE:=1}"
+export CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL CLAUDE_CODE_EXPERIMENTAL_CODE_MODE
 exec claude "$@"

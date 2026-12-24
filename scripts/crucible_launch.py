@@ -3,16 +3,18 @@
 
   new <three to six word name> [--session ID] [--cwd DIR]
         a folder for a new run; prints the two files the front desk writes (request.md, context.md) and earlier runs here
-  launch <runDir | its handoff> --plan | --go | --approved | --resume | --continue [--changed] | --close   [options]
+  launch <runDir | its handoff> --plan | --check | --go | --approved | --resume | --continue [--changed] | --close   [options]
         prints {"workflow": {scriptPath, args}, ...}: exactly what to pass to the Workflow tool (or, as args.json, to the runner)
         --plan      plan only, for approval (the first launch)      --go       plan and work in one launch, no approval
-        --approved  work, with the plan in <runDir>/approved-plan.json (written by `save` from the planning result; it may be edited)
+        --check     after approved-plan.json was changed by hand: puts it in order and prices it again, no agent runs
+        --approved  work, with the plan in <runDir>/approved-plan.json (written by `save` from the planning result)
         --resume    the same launch again after a pause, a crash or a stop: finished agents are not run again
         --continue  a later session goes on with a run that was stopped or reached its ceiling; --changed when the user's
                     request changed (a new plan for what is left), else the same plan with a new ceiling
         --close     after a stop: one agent writes the best answer the finished work supports, and a handoff
      options, kept for the run's later launches: --depth quick|standard|deep|max  --mode race|exhaustive|staged  --profile NAME
-        --pct N|rest (ceiling as a share of the week; rest = what is left of it)  --agents N (ceiling in agents)  --no-evolve
+        --pct N|rest|own (ceiling as a share of the week; rest = what is left of it, up to its reset; own = the plan's own)
+        --agents N (ceiling in agents)  --no-evolve
         --no-helpers  --helper-depth N  --code-mode yes|no  --prior <atlas.md> (repeatable)  --flag /name (a flag of the local
         additions)  --data-budget $N  --set key=<json> (any other engine argument)  --session ID
      --new-engine takes the installed engine and model table instead of the ones the run started with; --refresh-data fetches
@@ -419,7 +421,7 @@ def _parse(argv: list) -> tuple:
     names = {"--depth": "depth", "--mode": "mode", "--profile": "profile", "--session": "session", "--data-budget": "dataBudget"}
     while i < len(argv):
         a, v = argv[i], argv[i + 1] if i + 1 < len(argv) else None
-        if a in ("--plan", "--go", "--approved", "--resume", "--continue", "--close"):
+        if a in ("--plan", "--check", "--go", "--approved", "--resume", "--continue", "--close"):
             phase = a[2:]
         elif a in ("--changed", "--new-engine", "--refresh-data"):
             once[a[2:]] = True
@@ -434,7 +436,7 @@ def _parse(argv: list) -> tuple:
             if a in names:
                 o[names[a]] = v
             elif a == "--pct":
-                o["maxPct"] = v if v == "rest" else float(v.rstrip("%"))
+                o["maxPct"] = v if v == "rest" else None if v == "own" else float(v.rstrip("%"))
                 o["maxAgents"] = None
             elif a == "--agents":
                 o["maxAgents"], o["maxPct"] = int(v), None
@@ -481,7 +483,7 @@ def launch(rd: Path, argv: list) -> int:
     rd = rd.parent if rd.is_file() else rd      # a handoff names its run
     phase, given, once = _parse(argv)
     if not phase:
-        print(json.dumps({"error": "say which launch this is: --plan, --go, --approved, --resume, --continue or --close"})); return 1
+        print(json.dumps({"error": "say which launch this is: --plan, --check, --go, --approved, --resume, --continue or --close"})); return 1
     if not rd.is_dir():
         print(json.dumps({"error": f"no run folder at {rd}"})); return 1
     if not any(p.exists() for p in (lay(rd) / "options.json", rd / "request.md", rd / "problem.md")):
@@ -525,7 +527,11 @@ def launch(rd: Path, argv: list) -> int:
         cr.build_checkpoint(rd)
     if phase == "close":
         hp.reap(rd, "the run was stopped")
-    if phase == "approved" and not plan_file.exists():
+    was = (_read(lay(rd) / "planned.json", {}) or {}).get("plan")
+    changed = bool(was) and plan_file.exists() and _plan_key(plan_file) != was
+    if asked == "approved" and changed:
+        print(json.dumps({"error": f"the plan was changed after it was priced: `launch {rd} --check`, pass its output to Workflow and `save` the result (no agent runs, it takes seconds). That puts the plan in order and prints its new price; then `--approved`"})); return 1
+    if phase in ("approved", "check") and not plan_file.exists():
         print(json.dumps({"error": f"there is no plan to approve in {plan_file}: launch with --plan first and `save` its result"})); return 1
 
     engine, note = _engine(rd, o, bool(once.get("new-engine")), given.get("profile"))
@@ -550,19 +556,31 @@ def launch(rd: Path, argv: list) -> int:
     args.update(o.get("set") or {})
 
     # the ceiling. One typed before the work starts is for the whole run, one typed later counts from there. The engine
-    # takes agents over all launches, and a share of the week for this launch alone.
-    say = None
+    # takes agents over all launches, and a share of the week for this launch alone. "rest" means the rest of the week it was
+    # said in: the run stops at that week's reset, and a later launch does not read it as the rest of the next one.
+    say, rest = None, o.get("maxPct") == "rest"
+    if rest and used and (typed or not o.get("restUntil")):
+        o["restUntil"] = used.get("resets_at")
+    over = bool(rest and o.get("restUntil") and time.time() > (_iso(o["restUntil"]) or 0))
     if typed:
         o["before"] = {"agents": len(store), "pct": round(drawn(rd), 2)} if worked else {}
     if o.get("maxAgents"):
         args["maxAgents"] = int(o["maxAgents"]) + (o.get("before") or {}).get("agents", 0)
-    elif o.get("maxPct") == "rest":
+    elif rest and over and asked == "resume" and worked:
+        args["wrapUp"] = "the week whose allowance this run was given to use up is over, and the new one was not part of it"
+        notes.append(f"the week whose rest this run was given has ended, so this launch only finishes: an answer from what is there, and a handoff. Then ask the user whether to go on in the new week (`launch {rd} --continue --pct N`)")
+    elif rest and over:
+        o["maxPct"] = None
+        notes.append("the week whose rest was meant has ended: the plan's own ceiling holds now. Tell the user; if this week's allowance may be used up too, add --pct rest again")
+    elif rest:
         if not used or used["minutes_old"] > FRESH:
             notes.append("what is left of the week is not known in this session" + (f" (the last reading is {used['minutes_old'] // 60} hours old)" if used else "") + ", so the plan's own ceiling holds; name a share to set one")
         else:
             args["maxPct"] = left = max(0.5, round(97 - float(used["used"]), 1))
-            say = (f"The user wants this task done as thoroughly as it deserves and gives it what is left of this week's allowance: about {left:g}% of a week"
-                   + (f", which lapses in {used['hours_to_reset']:g} hours" if used.get("hours_to_reset") else "") + ". That is room, not a target.")
+            if o.get("restUntil"):
+                args["restUntil"] = int(_iso(o["restUntil"]))
+            say = (f"The user wants this task done as thoroughly as it deserves and gives it what is left of this week's allowance: about {left:g}% of a week. That is room, not a target."
+                   + (f" It lapses in {used['hours_to_reset']:g} hours, and the run is wrapped up then with what it has: plan no more than fits into that time, and let what decides the answer come first." if used.get("hours_to_reset") else ""))
     elif o.get("maxPct"):
         args["maxPct"] = max(0.5, round(float(o["maxPct"]) - (drawn(rd) - (o.get("before") or {}).get("pct", 0)), 1))
         say = f"The user set a ceiling of about {float(o['maxPct']):g}% of a week for this run."
@@ -590,7 +608,7 @@ def launch(rd: Path, argv: list) -> int:
 
     if phase == "plan":
         args["planOnly"] = True
-    elif phase == "approved":
+    elif phase in ("approved", "check"):
         try:
             plan = json.loads(plan_file.read_text())
             plan = plan.get("plan", plan)
@@ -598,6 +616,10 @@ def launch(rd: Path, argv: list) -> int:
                 raise ValueError("it has no scopes")
         except Exception as x:
             print(json.dumps({"error": f"{plan_file} is not a usable plan: {x}"})); return 1
+        if phase == "check":
+            args["planOnly"] = True
+            if changed:
+                plan["review_status"] = "changed after its review; the change was put in order by code, no second agent has read it"
         pf = lay(rd) / f"plan-{n}.js"
         write_data(pf, plan, "the approved plan of this run")
         args["planData"] = str(pf)
@@ -624,7 +646,7 @@ def launch(rd: Path, argv: list) -> int:
     _write(lay(rd) / "args.json", small)         # for the standalone runner (--args)
     of_launch = (_read(lay(rd) / "office.json", {}) or {}).get("factors") or {}      # launches of one run may be priced differently (surface, promotion)
     _write(lay(rd) / "office.json", {"one_percent": USAGE.get("one_percent"), "weight": _weights(rd), "factor": calib["base"], "factors": {**of_launch, str(n): calib["base"]}})      # what the office mod counts with
-    o["last"], o["factor"] = phase, calib["factor"]
+    o["last"], o["factor"] = o.get("last") if phase == "check" else phase, calib["factor"]
     _write(of, o)
     print(json.dumps({"workflow": {"scriptPath": str(rd / "crucible-engine.js"), "args": small}, "launch": phase, "finished_agents_reused": len(store) if phase != "close" else 0,
                       **({"notes": notes} if notes else {})}, indent=1, ensure_ascii=False))
@@ -661,6 +683,21 @@ def _short(t, n):
 SHAPE = {"find": "looks for everything of a kind", "settle": "weighs the evidence for and against", "estimate": "independent estimates", "trace": "follows one chain to its end"}
 
 
+def _plan_key(f: Path) -> str:
+    """A plan's content, whatever its layout: has it been changed since it was priced?"""
+    p = _read(f, {}) or {}
+    return hashlib.sha1(json.dumps(p.get("plan", p) if isinstance(p, dict) else p, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _long(minutes) -> str:
+    lo, hi = minutes
+    if hi <= 100:
+        lo, hi = max(5, 5 * round(lo / 5)), max(10, 5 * round(hi / 5))
+        return f"{lo} to {hi} minutes" if lo < hi else f"{hi} minutes"
+    half = lambda x: f"{max(0.5, round(x / 30) / 2):g}"
+    return f"{half(lo)} to {half(hi)} hours"
+
+
 def tree(units: list, finals=None, width=150) -> str:
     """An organisation as an indented list: every unit under the team it belongs to."""
     kids, out = {}, []
@@ -678,6 +715,7 @@ def tree(units: list, finals=None, width=150) -> str:
                                f"needs {', '.join(u['depends_on'])}" if u.get("depends_on") else None,
                                f"changes {_short(', '.join(u['writes']), 90)}" if u.get("writes") else None,
                                f"kept apart from {', '.join(u['apart'])}" if u.get("apart") else None,
+                               f"is not told: {_short(u['withhold'], 90)}" if str(u.get("withhold") or "").strip() else None,
                                finals.get(u["id"]) if finals else None) if t]
             out.append(f"{'  ' * level}- {u['id']}: {_short(u.get('title'), width)}{' (' + '; '.join(tag) + ')' if tag else ''}")
             walk(u["id"], level + 1)
@@ -701,7 +739,7 @@ def keep_plan(rd: Path, result: dict) -> str:
                          for x in s.get("open_findings") or []]
             e["caveats"] = s.get("caveats") or list(dict.fromkeys(str(x) for v in s.get("review") or [] for k in ("material_flaws", "fixable_flaws") for x in v.get(k) or []))
     f.write_text(json.dumps(result["plan"], indent=1, ensure_ascii=False))
-    _write(lay(rd) / "planned.json", {"cost": result.get("cost"), "org": result.get("org"), "at": _now()})
+    _write(lay(rd) / "planned.json", {"cost": result.get("cost"), "org": result.get("org"), "at": _now(), "plan": _plan_key(f)})
     return plan_text(rd)
 
 
@@ -722,8 +760,6 @@ def plan_text(rd: Path) -> str:
         out.append("already settled and kept: " + "; ".join(_short(x.get("title") or x.get("id"), 90) for x in p["established"]))
     if p.get("integration_notes"):
         out.append(f"how the parts come together: {_short(p['integration_notes'], 500)}")
-    if p.get("horizon") == "multi_layer":
-        out.append("later stages are planned once the first findings are in")
     if p.get("rethink_after"):
         out.append(f"the plan is looked at again after: {', '.join(p['rethink_after'])}")
     for k, t in (("assumptions", "assumed"), ("risks", "risks")):
@@ -737,8 +773,19 @@ def plan_text(rd: Path) -> str:
     writes = [u["id"] for u in p.get("scopes") or [] if u.get("writes")]
     if writes:
         out.append(f"files are changed by {', '.join(writes)} only, and only after the exploring parts have reported")
+    later = [x for x in p.get("later") or [] if isinstance(x, dict) and x.get("what")] if p.get("horizon") == "multi_layer" else []
+    if d.get("plan") and _plan_key(rd / "approved-plan.json") != d["plan"]:
+        out.append(f"cost: OUT OF DATE, the plan was changed after it was priced (it was {est.get('weeklyPct')}%, at most {top.get('weeklyPct')}%). `launch {rd} --check`, then Workflow and `save`, gives the new one; no agent runs")
+        return "\n".join(out)
     cost = f"about {est.get('weeklyPct')}% of a week expected, wraps up at {top.get('weeklyPct')}% ({est.get('agents')} agents expected, at most {top.get('agents')}; {org.get('units')} parts, {org.get('teams')} teams)"
     out.append(f"cost: {cost}" + (f"; this week {w['used']:g}% is used" + (f" and it resets in {w['hours_to_reset']:g} hours" if w.get("hours_to_reset") else "") if w else ""))
+    if p.get("horizon") == "multi_layer":
+        out.append("SAY: the work goes in stages. " + (f"Of that price about {(c.get('first') or {}).get('weeklyPct')}% is for the stage planned here; the rest is a rough estimate of what comes after it (" + "; ".join(f"{_short(x['what'], 90)}: about {x.get('parts') or 1} {x.get('difficulty') or 'moderate'} part(s)" for x in later) + "), planned once the first findings are in"
+                   if later else "What comes after this stage is planned once the first findings are in, and is not in that price"))
+    if c.get("minutes"):
+        out.append(f"time: roughly {_long(c['minutes'])}, a rough guess" + (f"; SAY: that may be longer than the {w['hours_to_reset']:g} hours to the reset" if w.get("hours_to_reset") and c["minutes"][1] > 60 * w["hours_to_reset"] else ""))
+    if (_read(lay(rd) / "options.json", {}) or {}).get("maxPct") == "rest":
+        out.append("SAY: it uses this week's allowance only. At the reset it stops and gives what it has; going on after that is their decision")
     if c.get("critical"):
         out.append(f"essential parts (they start first and their budget is kept): {', '.join(c['critical'])}; the others give way if the budget runs short")
     return "\n".join(out)
@@ -749,6 +796,8 @@ def status(rd: Path) -> int:
     import crucible_run as cr
     rd = Path(rd).expanduser().resolve()
     ds = launches_of(rd)
+    if not ds and list(lay(rd).glob("launch-*.js")):
+        print(json.dumps({"state": "starting: no agent has begun yet"})); return 0
     if not ds:
         print(json.dumps({"error": f"no launch of {rd} found"})); return 1
     ev = _events(ds[-1])
@@ -757,11 +806,13 @@ def status(rd: Path) -> int:
     ck = json.loads(cr.build_checkpoint(rd, str(ds[-1]), write=False))
     first = [s for a in list(started)[:5] for s in [cr._agent_stats(ds[-1] / f"agent-{a}.jsonl")["first"]] if s]
     tops = [s for s in ck["scopes"] if not s.get("parent")]
-    say = {"finished": "finished", "reviewed": "checked and reviewed", "in_review": "under review", "in_rounds": "being worked on and checked", "contract_only": "started", "not_started": "not started"}
+    say = {"finished": "finished", "reviewed": "checked and reviewed", "in_review": "under review", "in_rounds": "being worked on and checked", "gathering": "being worked on", "contract_only": "started", "not_started": "not started"}
+    begun = {str(l).split(":")[1] for l in started.values() if ":" in str(l)}      # the first result of a part has no verdict yet
+    busy = lambda s: s["stage"] in ("not_started", "contract_only") and any(b == s["id"] or b.startswith(f"{s['id']}.") or b in (s.get("parts") or []) for b in begun)
     act = _last_activity(rd)
     print(json.dumps({"minutes": round((time.time() - _iso(min(first))) / 60) if first else None, "agents_working": len(started) - len(done & set(started)), "agents_finished": len(done),
                       "last_activity_seconds_ago": round(act) if act is not None else None, "week_percent_drawn": round(drawn(rd), 1),
-                      "parts": [{"part": s.get("title") or s["id"], "state": say.get(s["stage"], s["stage"])} for s in tops]}, indent=1, ensure_ascii=False))
+                      "parts": [{"part": s.get("title") or s["id"], "state": say["gathering"] if busy(s) else say.get(s["stage"], s["stage"])} for s in tops]}, indent=1, ensure_ascii=False))
     return 0
 
 

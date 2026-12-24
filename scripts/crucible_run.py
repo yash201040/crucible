@@ -642,6 +642,30 @@ def _epoch(ts):
 # the seats that work on one unit: label = <role>:<unit id>:...
 SCOPE_ROLES = {"contract", "solver", "critic", "critic2", "referee", "debunk", "appeal", "repair", "repair-check",
                "lead", "lead-critic", "join", "seat", "sort", "verify", "look"}
+# who does what in a run, for the question where the week went: the makers of results, those who judge what others made,
+# and those who arrange the work. A role not named here (an old name) counts as "other".
+MAKERS = {"solver", "join", "seat"}
+SIDE = {**{r: "making" for r in MAKERS | {"repair", "synthesizer", "final-synthesizer", "closer", "answer-fix"}},
+        **{r: "checking" for r in ("contract", "critic", "critic2", "referee", "debunk", "appeal", "repair-check", "sort", "verify", "look", "plan-critic", "lead-critic", "answer-check", "completeness", "race-check")},
+        **{r: "arranging" for r in ("planner", "lead", "rethink", "strategist", "reflector")}, "fetch": "fetching"}
+
+
+def week_split(run_dir: Path, agents: list) -> dict | None:
+    """Percent of a week the agents drew, from their tokens: in all, per side (making, checking, arranging) and per role."""
+    try:
+        import crucible_launch as cl
+        w, base = cl._weights(run_dir), cl.base_factor()
+        side, role, model, total = {}, {}, {}, 0.0
+        for a in agents:
+            x = cl.share_of_week(a, a.get("model"), w) * base
+            total += x
+            m = re.search(r"(haiku|sonnet|opus|fable)", a.get("model") or "")
+            for d, k in ((side, SIDE.get(a["role"], "other")), (role, a["role"]), (model, m.group(1) if m else "?")):
+                d[k] = d.get(k, 0) + x
+        share = lambda d: {k: round(v / total, 2) for k, v in sorted(d.items(), key=lambda kv: -kv[1])} if total else {}
+        return {"drawn": round(total, 2), "per_agent": round(total / len(agents), 3), "by_side": share(side), "by_role": share(role), "by_model": share(model)} if agents else None
+    except Exception:       # a figure for the review: it must never stop a save
+        return None
 
 
 def build_efficiency(run_dir: Path, agents: list, returned: dict, write: bool = True) -> dict:
@@ -653,7 +677,8 @@ def build_efficiency(run_dir: Path, agents: list, returned: dict, write: bool = 
       low_live_share    share of active time with only one or two agents alive (the tail the user sees as a slow run)
       part.span_s       first start to last end of a part's agents;  part.chain_s = sum of its agents' durations
       part.idle_s       time inside the span when none of its agents was alive (waiting for a slot or a prerequisite)
-      loop_out_tokens   output tokens of solver and attacker agents after a part's first round (what looping cost)
+      loop_out_tokens   output tokens of makers and attackers after a part's first round (what looping cost); the makers of a
+                        team or of a part worked by blind seats are its joiner and its seats
       first_round_ok    parts whose first attack found no blocking finding, per solver model and per attacker model
       attempts          the solver and attacker agents of the attempts after the serial rounds; "kept" = those of the attempt
                         whose submission became the part's result (the rest of that work was discarded)
@@ -705,7 +730,7 @@ def build_efficiency(run_dir: Path, agents: list, returned: dict, write: bool = 
             else:
                 cur[1] = max(cur[1], r["t1"])
         cover += (cur[1] - cur[0]) if cur else 0
-        rounds = sorted({r["round"] for r in rs if r["role"] == "solver" and r["round"]})
+        rounds = sorted({r["round"] for r in rs if r["role"] in MAKERS and r["round"]})
         first = min(rounds) if rounds else None
         c1 = returned.get(f"critic:{pid}:r{first}") if first else None
         ok1 = None
@@ -713,9 +738,9 @@ def build_efficiency(run_dir: Path, agents: list, returned: dict, write: bool = 
             ok1 = not any(_blocking(o) for o in c1.get("objections") or []) and c1.get("verdict") not in ("refuted",)
         part_rows.append({"part": pid, "span_s": round(s1 - s0), "chain_s": round(sum(r["t1"] - r["t0"] for r in rs)), "idle_s": round((s1 - s0) - cover),
                           "agents": len(rs), "rounds": len(rounds), "referee": any(r["role"] == "referee" for r in rs), "first_round_ok": ok1,
-                          "solver_model": next((r["m"] for r in rs if r["role"] == "solver" and r["round"] == first), None),
+                          "solver_model": next((r["m"] for r in rs if r["role"] in ("solver", "join") and r["round"] == first), None),
                           "critic_model": next((r["m"] for r in rs if r["role"] == "critic" and r["round"] == first), None),
-                          "loop_out_tokens": sum(r["output"] for r in rs if r["role"] in ("solver", "critic", "critic2") and r["round"] and r["round"] != first),
+                          "loop_out_tokens": sum(r["output"] for r in rs if r["role"] in MAKERS | {"critic", "critic2", "sort", "verify", "look"} and r["round"] and r["round"] != first),
                           "ends_at_share": round((s1 - start) / wall, 2)})
     part_rows.sort(key=lambda x: -x["span_s"])
     by = {}
@@ -777,7 +802,7 @@ def build_efficiency(run_dir: Path, agents: list, returned: dict, write: bool = 
         for x in res.get("results") or []:
             fin[x.get("final")] = fin.get(x.get("final"), 0) + 1
         extra["finals"] = fin
-    sol = sorted(r.get("ctx_peak") or 0 for r in rows if r["role"] == "solver")
+    sol = sorted(r.get("ctx_peak") or 0 for r in rows if r["role"] in MAKERS)
     if sol and sol[-1]:
         extra["context"] = {"solver_ctx_peak_median": sol[len(sol) // 2], "solver_ctx_peak_max": sol[-1], "solvers_over_300k": sum(1 for x in sol if x > 300000),
                             "cache_read_tokens": sum(r.get("cache_read") or 0 for r in rows)}
@@ -794,6 +819,9 @@ def build_efficiency(run_dir: Path, agents: list, returned: dict, write: bool = 
                           "rebuild_share_of_writes": round(rb / cw, 2), "one_hour_share_of_writes": round(sum(r.get("cache_write_1h") or 0 for r in rows) / cw, 2)}
     if res.get("host"):
         extra["host"] = res.get("host")
+    wk = week_split(run_dir, rows)
+    if wk:
+        extra["week"] = wk
     import crucible_helper as hp
     hs = hp.summary(run_dir)
     if hs:           # helper sessions under solvers: outside the workflow, so counted by their launcher (scripts/crucible_helper.py)
@@ -812,7 +840,8 @@ def build_efficiency(run_dir: Path, agents: list, returned: dict, write: bool = 
                        "loop_share_of_output is what rounds after the first cost. first_round shows, per model, how often a part's first attack found nothing blocking. "
                        "attempts.discarded_share_of_busy is agent time spent on versions that were not kept; attempts.repair_alone_enough against attempts.parts shows how often the first, cheap attempt settled it. "
                        "budget.used_over_estimate far from 1 means the approval-time estimate was wrong; budget.critical_not_started should always be empty. "
-                       "context.solvers_over_300k counts solvers whose part was too large for one session. "
+                       "context.solvers_over_300k counts makers (solvers, joiners, seats) whose part was too large for one session. "
+                       "week.drawn is the percent of a week this run's tokens come to; week.by_side says how much of it went into making, checking and arranging. "
                        "helpers (when a solver started any): weighted_agents is what they cost in average agents on the strongest routine model, against allowance; unread counts handoffs no owner read (wasted work), still_alive must be 0, refused_by says which limit turned requests away. "
                        "steps.turns_per_agent is model calls per agent (each re-reads the context so far); steps.agents_using_scripts above 0 means agents ran scripts that call tools (Code Mode), which should lower turns and cached tokens per agent.",
     }

@@ -168,6 +168,42 @@
    "why": "two agents writing the same files was the largest single cause of failure where agents changed code side by side (26.5% in one study). Holds only for runs in which a part registered paths. A part above zero means an agent ignored its brief: code finds that afterwards and cannot prevent it, and separate working copies would be the next step",
    "status": "open",
    "checked": []
+  },
+  {
+   "id": "v6.0-nothing-lost-in-a-join",
+   "since": "v6.0",
+   "change": "a joiner accounts for every numbered item it was given and code compares the list",
+   "metric": "org.items_unaccounted",
+   "baseline": null,
+   "op": "==",
+   "target": 0,
+   "why": "what goes missing when results are handed upwards is the loss that studies of layered teams find most often and that nobody notices",
+   "status": "open",
+   "checked": []
+  },
+  {
+   "id": "v6.0-week-forecast",
+   "since": "v6.0",
+   "change": "the budget is kept in percent of a week, by role and model, and corrected by what earlier launches drew",
+   "metric": "week.drawn_over_expected",
+   "baseline": null,
+   "op": "<=",
+   "target": 1.3,
+   "why": "the user approves a share of the week: drawing much more than that breaks the promise made at approval",
+   "status": "open",
+   "checked": []
+  },
+  {
+   "id": "v6.0-organising-stays-cheap",
+   "since": "v6.0",
+   "change": "teams have leads, and the plan is looked at again after the first results",
+   "metric": "week.arranging_share",
+   "baseline": 0.03,
+   "op": "<=",
+   "target": 0.12,
+   "why": "a guard: hierarchy must pay for itself in better parts, not eat the budget",
+   "status": "open",
+   "checked": []
   }
  ]
 }

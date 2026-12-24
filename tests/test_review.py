@@ -160,7 +160,7 @@ class Digest(unittest.TestCase):
 
     def test_the_text_form_carries_the_figures(self):
         md = rv.digest_md(self.d)
-        for piece in ("used / estimate 2.0", "essential parts never started: ['proof']", "{'p1': 1}", "| p1 | hard |"):
+        for piece in ("used / estimate 2.0", "essential parts never started: ['proof']", "{'p1': 1}", "| p1 | - | one agent | hard |", "not recorded (a run from before v6)"):
             self.assertIn(piece, md)
 
     def test_a_run_from_before_finding_kinds_says_so(self):
@@ -205,6 +205,66 @@ class Expectations(unittest.TestCase):
         self.assertEqual(listed, set(rv.METRICS))
         shipped = json.loads((cr.REPO / "references" / "expectations.json").read_text())["expectations"]
         self.assertTrue(shipped and all(e["metric"] in rv.METRICS and e["op"] in rv.OPS for e in shipped))
+
+
+class Organisation(unittest.TestCase):
+    """A run of v6: a team whose parts are joined, a part worked by blind seats, the office's register and the week."""
+    @classmethod
+    def setUpClass(cls):
+        rd = TMP / "runs" / "20261225-team-run"; td = TMP / "projects" / "proj" / "sess-team" / "subagents" / "workflows" / "wf_t"
+        (rd / "org").mkdir(parents=True); td.mkdir(parents=True)
+        labels = [("planner", {}), ("lead:t", {}), ("solver:a:r1", {"claim": "c", "evidence": ["e"]}), ("critic:a:r1", {"verdict": "survives", "objections": []}),
+                  ("seat:b:r1:1", {"rows": [1]}), ("seat:b:r1:2", {"rows": []}), ("verify:b:r1:1.1", {"verdicts": []}), ("join:b:r1", {"claim": "list", "evidence": ["e"]}), ("critic:b:r1", {"verdict": "major_issues", "objections": [obj("o1", cls="behaviour")]}),
+                  ("join:b:r2", {"claim": "", "evidence": [], "assertions": []}), ("join:t:r1", {"claim": "all", "evidence": ["e"]}), ("fetch:d1", {})]
+        lines = []
+        for n, (label, result) in enumerate(labels):
+            lines += [json.dumps({"type": "started", "agentId": f"a{n}", "label": label, "phase": "Pairs"}), json.dumps({"type": "result", "agentId": f"a{n}", "result": result})]
+            (td / f"agent-a{n}.jsonl").write_text("\n".join(json.dumps({"type": "assistant", "timestamp": f"2026-12-25T04:{n:02d}:{k}0Z", "message": {"id": f"m{n}{k}", "model": "claude-opus-5-6", "content": [],
+                                                  "usage": {"input_tokens": 1000, "cache_read_input_tokens": 350000 if label == "join:t:r1" else 10, "output_tokens": 11000}}}) for k in range(2)) + "\n")
+        (td / "journal.jsonl").write_text("\n".join(lines) + "\n")
+        P = lambda i, **k: {"id": i, "difficulty": "hard", "final": "verified", "pairOutcome": "survived", "rounds": 1, "roundLog": [{"round": 1, "attempt": "main", "blocking": 0}], "fanout": None, **k}
+        (rd / "result.json").write_text(json.dumps({"runDir": str(rd), "engineVersion": "v6.0", "depth": "standard", "budget": {"agents": 12, "estimate": 12, "ceiling": 20}, "skipped": [],
+            "plan": {"scopes": [{"id": x} for x in ("t", "a", "b")], "whySplit": "two bodies of knowledge"}, "meter": {"expected": 0.2, "measured": 0.3, "factor": 1.25, "share": 5, "weekUsed": 25},
+            "org": {"units": 3, "teams": 1, "tiers": 2, "blindSeats": 2, "maxTiers": 3, "fixes": ["x"], "denied": [{"label": "critic:a:r1", "what": "Read"}],
+                    "edits": [{"at": "t", "op": "merge", "id": "c", "why": "one piece of work", "from": ["d"]}, {"at": "top", "op": "add", "id": "e", "why": "missing"}]},
+            "results": [P("t", team=True, made={"by": "team", "parts": [], "items": 4, "unaccounted": ["a.2"], "dropped": []}), P("a", parent="t"), P("s", made={"by": "one agent after all"}),
+                        P("b", parent="t", shape="find", made={"by": "seats", "shape": "find", "seats": 2, "back": 2, "rows": 7, "items": 5, "refuted": 2, "unaccounted": [], "dropped": ["R3"]})], "synthesis": {}}))
+        (rd / "run-meta.json").write_text(json.dumps({"transcriptDir": str(td), "savedAt": "2026-12-25T11:00:00"}))
+        reg = [{"did": "start", "seat": "solver:a:r1"}, {"did": "start", "seat": "critic:a:r1"}, {"did": "note", "from": "a", "to": "b"}, {"did": "end", "seat": "solver:a:r1", "how": "answer"},
+               {"did": "refused", "seat": "critic:a:r1", "what": "Read: /r/scopes/b/x is closed to this seat: two parts. Go on without it"}, {"did": "refused", "seat": "critic:a:r1", "what": "Bash: git stash changes the whole working tree at /p, which others read"},
+               {"did": "refused", "seat": "critic:a:r1", "what": "AskUserQuestion: nobody here speaks for the run"}]
+        (rd / "org" / "register-wf_t-1.jsonl").write_text("\n".join(map(json.dumps, reg[:4])) + "\nnot json\n"); (rd / "org" / "register-wf_t-2.jsonl").write_text("\n".join(map(json.dumps, reg[4:])) + "\n")
+        cls.d = rv.run_digest(rd, {}); cls.rd = rd
+
+    def test_the_shape_and_what_changed_in_it(self):
+        o = self.d["org"]
+        self.assertEqual((o["units"], o["teams"], o["tiers"], o["blind_seats"], o["put_in_order"], o["edits"], o["one_agent_after_all"]), (3, 1, 2, 2, 1, {"merge": 1, "add": 1}, ["s"]))
+
+    def test_items_lost_on_the_way_are_counted(self):
+        o = self.d["org"]
+        self.assertEqual((o["joins"], o["items_joined"], o["items_unaccounted"], o["items_dropped"], o["found_by_seats"], o["refuted_by_others"]), (2, 9, 1, 1, 7, 2))
+        self.assertEqual(rv.metric(self.d, "org.items_unaccounted"), 1)
+
+    def test_joiners_and_seats_count_as_makers(self):
+        parts = {p["part"]: p for p in rv.cr.build_metrics(self.rd, {"transcriptDir": self.d["transcript_dir"]}, write=False)["efficiency"]["parts"]}
+        self.assertEqual((parts["b"]["rounds"], parts["b"]["first_round_ok"], parts["a"]["first_round_ok"], parts["b"]["loop_out_tokens"]), (2, False, True, 22000))
+        self.assertEqual(parts["b"]["solver_model"], "opus"); self.assertEqual(self.d["empty_handbacks"], ["join:b:r2"]); self.assertEqual(self.d["context"]["solvers_over_300k"], 1)
+
+    def test_the_week_drawn_expected_and_by_side(self):
+        w = self.d["week"]
+        self.assertEqual((w["expected"], w["measured"], w["drawn_over_expected"]), (0.2, 0.3, 1.5)); self.assertGreater(w["drawn"], 0)
+        self.assertAlmostEqual(sum(w["by_side"].values()), 1, delta=0.03); self.assertEqual(set(w["by_side"]), {"making", "checking", "arranging", "fetching"})
+        self.assertEqual(rv.metric(self.d, "week.arranging_share"), w["by_side"]["arranging"])
+
+    def test_the_register_of_the_office(self):
+        o = self.d["office"]
+        self.assertEqual((o["seats"], o["ended"], o["refused"], o["notes_by_pair"]), (2, {"answer": 1}, 3, {"a -> b": 1}))
+        self.assertEqual(o["refused_by"], {"a closed file": 1, "changes the whole working tree": 1, "a tool no seat may use": 1}); self.assertEqual(rv.metric(self.d, "office.refused_per_seat"), 1.5)
+
+    def test_the_text_form(self):
+        md = rv.digest_md(self.d)
+        for piece in ("3 units, of which 1 team(s), on 2 level(s) of at most 3", "1 unaccounted for", "drawn / expected 1.5", "| b | t | seats, find | hard |", "actions refused 3"):
+            self.assertIn(piece, md)
 
 
 class Probes(unittest.TestCase):

@@ -179,6 +179,62 @@ def _blocking(o: dict) -> bool:
     return o.get("class") not in NEVER_BLOCKS and cr._blocking(o)
 
 
+# what the office refuses, by a phrase of its message (hooks/register.js, `refusal`); the first that fits
+REFUSALS = (("a closed file", "closed to this seat"), ("changes the whole working tree", "changes the whole working tree"), ("a file its part did not register", "did not register"),
+            ("a file changed by a seat that makes nothing", "makes nothing"), ("a note with no line or a wrong name", "no line to"), ("a note with no line or a wrong name", "is signed by"),
+            ("the work of another part", "belongs to"), ("the work of another part", "work of other agents"))
+
+
+def office_digest(run_dir: Path) -> dict | None:
+    """What the office (hooks/register.js) wrote down while the agents worked: seats filled, how they ended, what was
+    refused and why, notes between parts. None for a run without it (an older run, the Codex runner, mods switched off)."""
+    out = {"seats": 0, "ended": {}, "refused": 0, "refused_by": {}, "refused_seats": [], "notes": 0, "notes_by_pair": {}}
+    files = sorted((run_dir / "org").glob("register-*.jsonl")) if (run_dir / "org").is_dir() else []
+    for f in files:
+        for line in f.read_text(errors="replace").splitlines():
+            try:
+                x = json.loads(line)
+            except Exception:
+                continue
+            did = x.get("did")
+            if did == "start":
+                out["seats"] += 1
+            elif did == "end":
+                out["ended"][x.get("how") or "?"] = out["ended"].get(x.get("how") or "?", 0) + 1
+            elif did == "refused":
+                what = str(x.get("what") or "")
+                kind = next((k for k, w in REFUSALS if w in what), "a tool no seat may use")
+                out["refused"] += 1
+                out["refused_by"][kind] = out["refused_by"].get(kind, 0) + 1
+                if len(out["refused_seats"]) < 20:
+                    out["refused_seats"].append(f"{x.get('seat')}: {what[:160]}")
+            elif did == "note":
+                k = f"{x.get('from')} -> {x.get('to')}"
+                out["notes"] += 1
+                out["notes_by_pair"][k] = out["notes_by_pair"].get(k, 0) + 1
+    return out if files else None
+
+
+def org_digest(res: dict) -> dict | None:
+    """The shape the run had, what changed in it on the way, and what the joiners and the judges did with the items handed over."""
+    o = res.get("org")
+    if not o:
+        return None
+    made = [(x.get("id"), x.get("made") or {}) for x in res.get("results") or []]
+    joins = [(i, m) for i, m in made if m.get("items") is not None]
+    ops = {}
+    for e in o.get("edits") or []:
+        ops[e.get("op")] = ops.get(e.get("op"), 0) + 1
+    return {"units": o.get("units"), "teams": o.get("teams"), "tiers": o.get("tiers"), "blind_seats": o.get("blindSeats"), "max_tiers": o.get("maxTiers"),
+            "why_split": (res.get("plan") or {}).get("whySplit") or "", "put_in_order": len(o.get("fixes") or []), "edits": ops,
+            "edit_list": [f"{e.get('op')} {e.get('id')} at {e.get('at')}: {str(e.get('why') or '')[:160]}" for e in (o.get("edits") or [])[:20]],
+            "one_agent_after_all": [i for i, m in made if m.get("by") == "one agent after all"],
+            "joins": len(joins), "items_joined": sum(m.get("items") or 0 for _, m in joins), "items_unaccounted": sum(len(m.get("unaccounted") or []) for _, m in joins),
+            "items_dropped": sum(len(m.get("dropped") or []) for _, m in joins),
+            "found_by_seats": sum(m.get("rows") or 0 for _, m in made), "refuted_by_others": sum(m.get("refuted") or 0 for _, m in made),
+            "denied": len(o.get("denied") or [])}
+
+
 def run_digest(run_dir: Path, row: dict | None = None) -> dict:
     """The figures a review needs about one run, recomputed from its records. Nothing in the run folder is changed."""
     row = row or {}
@@ -210,8 +266,8 @@ def run_digest(run_dir: Path, row: dict | None = None) -> dict:
             fin["by_severity"][o.get("severity") or "?"] = fin["by_severity"].get(o.get("severity") or "?", 0) + 1
     fin["never_blocking_share"] = round(sum(fin["by_class"].get(c, 0) for c in NEVER_BLOCKS) / fin["total"], 2) if fin["classified"] else None
 
-    # solvers that handed back nothing to attack
-    empty = [label for label, r in returned.items() if role_of(label)[0] == "solver" and isinstance(r, dict)
+    # makers that handed back nothing to attack
+    empty = [label for label, r in returned.items() if role_of(label)[0] in ("solver", "join") and isinstance(r, dict)
              and not str(r.get("claim") or "").strip() and not r.get("evidence") and not r.get("assertions")]
     nothing = [a["label"] for a in m.get("agents") or [] if not a.get("returned")]
 
@@ -233,6 +289,7 @@ def run_digest(run_dir: Path, row: dict | None = None) -> dict:
         main = [g.get("blocking") for g in log if g.get("attempt") in (None, "main") and g.get("blocking") is not None]
         fo = x.get("fanout") or {}
         parts.append({"id": x.get("id"), "difficulty": x.get("difficulty"), "critical": x.get("id") in crit if crit else None, "final": x.get("final"), "pair": x.get("pairOutcome"),
+                      "in": x.get("parent"), "made_by": (x.get("made") or {}).get("by") or "one agent", "shape": x.get("shape"),
                       "rounds": x.get("rounds"), "route": x.get("route"), "blocking_by_round": [[g.get("round"), g.get("attempt") or "main", g.get("blocking")] for g in log],
                       "rounds_not_shrinking": sum(1 for a, b in zip(main, main[1:]) if b >= a and b > 0),
                       "attempts": [f"{a.get('strategy')}:{a.get('outcome')}" for a in fo.get("attempts") or []], "attempt_winner": fo.get("winner") if fo else None,
@@ -259,7 +316,8 @@ def run_digest(run_dir: Path, row: dict | None = None) -> dict:
     items = syn.get("success_items") or []
     ac = res.get("answerCheck") or None
     asked = (res.get("plan") or {}).get("successItems") or []
-    sol = [a for a in m.get("agents") or [] if a.get("role") == "solver"]
+    sol = [a for a in m.get("agents") or [] if a.get("role") in cr.MAKERS]
+    mt = res.get("meter") or {}
     b = res.get("budget") or {}
     skipped = list(res.get("skipped") or []) + [x.get("id") for x in results if x.get("final") == "not_started"]
     st = session_transcript({**row, "runDir": str(run_dir), "transcriptDir": td})
@@ -275,6 +333,10 @@ def run_digest(run_dir: Path, row: dict | None = None) -> dict:
         "finals": finals, "critical_finals": {p["id"]: p["final"] for p in parts if p["critical"]} if crit else None,
         "findings": fin, "empty_handbacks": empty, "open_clauses": open_bar,
         "between_parts": {"issues_raised": raised, "by_pair": dict(sorted(pairs.items(), key=lambda kv: -kv[1])[:15]), "requests": len(asks), "requests_unanswered": [a for a in asks if a not in replies]},
+        "org": org_digest(res), "office": office_digest(run_dir),
+        # percent of a week: what the run was expected to draw (by role and model), what the office measured, what its tokens come to
+        "week": ({**(eff.get("week") or {}), "expected": mt.get("expected"), "measured": mt.get("measured"), "factor": mt.get("factor"), "ceiling_share": mt.get("share"), "week_used_at_end": mt.get("weekUsed"),
+                  "drawn_over_expected": round((mt.get("measured") or (eff.get("week") or {}).get("drawn") or 0) / mt["expected"], 2) if mt.get("expected") else None} if eff.get("week") or mt else None),
         "context": eff.get("context"), "steps": eff.get("steps"), "cache": eff.get("cache"), "host": eff.get("host"), "helpers": eff.get("helpers"), "solvers": len(sol), "first_round": eff.get("first_round"), "by_role_model": eff.get("by_role_model"),
         "answer": {"solved": syn.get("solved"), "confidence": syn.get("confidence"), "contradictions": len(syn.get("contradictions") or []), "human_review_items": len(syn.get("human_review_items") or []),
                    "answer_file": (run_dir / "answer.md").exists(), "handoff_file": (run_dir / "crucible-handoff.md").exists(), "inline": bool(syn.get("inline")),
@@ -307,7 +369,15 @@ def digest_md(d: dict) -> str:
          f"- {d.get('agents')} agents, wall {h(t.get('wall_s'))}, active {h(t.get('active_s'))}, agent time {h(t.get('busy_s'))}; alive at once: mean {t.get('mean_live')}, peak {t.get('peak_live')} (share of time at the peak {t.get('at_peak_share')}: high with a low peak means the host's cap held the run back); share of time with two or fewer alive {t.get('low_live_share')}",
          f"- estimate {b.get('estimate')}, ceiling {b.get('ceiling')}, used {b.get('used')} (used / estimate {b.get('used_over_estimate')}); wrapped up at the ceiling: {b.get('wrapped')}",
          f"- never started: {b.get('not_started') or 'none'}; essential parts never started: {b.get('critical_not_started') or 'none'}",
-         f"- agents that returned nothing: {len(d.get('agents_returned_nothing') or [])}; solvers that handed back nothing to attack: {len(d.get('empty_handbacks') or [])}", "",
+         f"- agents that returned nothing: {len(d.get('agents_returned_nothing') or [])}; makers that handed back nothing to attack: {len(d.get('empty_handbacks') or [])}",
+         (lambda w: f"- share of a week: drawn {w.get('drawn')}% (measured by the office: {w.get('measured')}), expected {w.get('expected')}% (drawn / expected {w.get('drawn_over_expected')}); by side {json.dumps(w.get('by_side'))}; by model {json.dumps(w.get('by_model'))}")(d.get("week") or {}), "",
+         "## Organisation",
+         (lambda o: "- not recorded (a run from before v6)" if not o else
+          f"- {o.get('units')} units, of which {o.get('teams')} team(s), on {o.get('tiers')} level(s) of at most {o.get('max_tiers')}; blind seats {o.get('blind_seats')}. Why it was split: {o.get('why_split') or 'not said'}\n"
+          f"- put in order by code before the start: {o.get('put_in_order')}; changed on the way: {json.dumps(o.get('edits')) if o.get('edits') else 'nothing'}; teams that turned out to be one agent's work: {o.get('one_agent_after_all') or 'none'}\n"
+          f"- joins {o.get('joins')}: {o.get('items_joined')} items handed over, {o.get('items_dropped')} dropped with a reason, {o.get('items_unaccounted')} unaccounted for; seats reported {o.get('found_by_seats')} rows, others refuted {o.get('refuted_by_others')}")(d.get("org")),
+         (lambda o: "- the office kept no register for this run" if not o else
+          f"- register: {o.get('seats')} seats filled, ended {json.dumps(o.get('ended'))}; actions refused {o.get('refused')} {json.dumps(o.get('refused_by'))}; notes between parts {o.get('notes')} {json.dumps(o.get('notes_by_pair'))}")(d.get("office")), "",
          "## Rounds and attempts",
          f"- output spent after first rounds: {(d.get('loops') or {}).get('loop_share_of_output')}; parts over two rounds: {(d.get('loops') or {}).get('parts_over_two_rounds')}",
          f"- parts whose serial rounds did not shrink the blocking findings: {(d.get('loops') or {}).get('parts_with_rounds_not_shrinking') or 'none'}",
@@ -324,7 +394,7 @@ def digest_md(d: dict) -> str:
          f"- {(d.get('between_parts') or {}).get('issues_raised')} issue(s) raised about another part; most frequent: {json.dumps((d.get('between_parts') or {}).get('by_pair'))}",
          f"- requests on the board: {(d.get('between_parts') or {}).get('requests')}, unanswered: {len((d.get('between_parts') or {}).get('requests_unanswered') or [])}", "",
          "## Context",
-         f"- solver context peak: median {c.get('solver_ctx_peak_median')}, max {c.get('solver_ctx_peak_max')}; solvers over 300K: {c.get('solvers_over_300k')} of {d.get('solvers')}; cached tokens re-read {c.get('cache_read_tokens')}", "",
+         f"- context peak of the makers: median {c.get('solver_ctx_peak_median')}, max {c.get('solver_ctx_peak_max')}; over 300K: {c.get('solvers_over_300k')} of {d.get('solvers')}; cached tokens re-read {c.get('cache_read_tokens')}", "",
          "## Steps",
          f"- model calls per agent: mean {(d.get('steps') or {}).get('turns_per_agent')}, median {(d.get('steps') or {}).get('turns_median')}; cached tokens re-read per agent {(d.get('steps') or {}).get('cache_read_per_agent_m')} M",
          f"- cache: {(d.get('cache') or {}).get('write_m')} M tokens written, of which {(d.get('cache') or {}).get('rebuild_tokens_m')} M in {(d.get('cache') or {}).get('rebuilds')} rebuilds after the cache had expired (share {(d.get('cache') or {}).get('rebuild_share_of_writes')}); written with the one-hour lifetime: share {(d.get('cache') or {}).get('one_hour_share_of_writes')}",
@@ -334,9 +404,9 @@ def digest_md(d: dict) -> str:
           f"- {x.get('count')} helper session(s) under {x.get('owners')} solver(s), deepest level {x.get('max_depth')}, by level {json.dumps(x.get('by_depth'))}, by model {json.dumps(x.get('by_model'))}; "
           f"ended {json.dumps(x.get('by_status'))}; cost {x.get('weighted_agents')} weighted agents of {x.get('allowance')} allowed ({x.get('share_of_agents')} per agent of the run); "
           f"handoffs never read {x.get('unread')}; still alive after the run {x.get('still_alive')}; refused {x.get('refused')} {json.dumps(x.get('refused_by'))}")(d.get("helpers") or {}), "",
-         "## Parts", "", "| part | difficulty | essential | final | rounds | blocking by round (round, attempt, count) | attempts | open-set clauses |", "|---|---|---|---|---|---|---|---|"]
+         "## Parts", "", "| part | in | made by | difficulty | essential | final | rounds | blocking by round (round, attempt, count) | attempts | open-set clauses |", "|---|---|---|---|---|---|---|---|---|---|"]
     for p in d.get("parts") or []:
-        L.append(f"| {p['id']} | {p['difficulty']} | {p['critical']} | {p['final']} | {p['rounds']} | {json.dumps(p['blocking_by_round'])} | {', '.join(p['attempts']) or '-'} | {p['open_clauses']} |")
+        L.append(f"| {p['id']} | {p.get('in') or '-'} | {p.get('made_by')}{', ' + p['shape'] if p.get('shape') not in (None, 'make') else ''} | {p['difficulty']} | {p['critical']} | {p['final']} | {p['rounds']} | {json.dumps(p['blocking_by_round'])} | {', '.join(p['attempts']) or '-'} | {p['open_clauses']} |")
     return "\n".join(L) + "\n"
 
 
@@ -371,6 +441,11 @@ METRICS = {
     "between_parts.requests_unanswered": lambda d: len((d.get("between_parts") or {}).get("requests_unanswered") or []),
     "answer.open_blocking_recorded": lambda d: (d.get("answer") or {}).get("open_blocking_recorded"),
     "answer.check_points": lambda d: ((d.get("answer") or {}).get("check") or {}).get("points") if not str(((d.get("answer") or {}).get("check") or {}).get("status") or "not").startswith("not") else None,
+    "week.drawn_over_expected": lambda d: (d.get("week") or {}).get("drawn_over_expected"),
+    "week.arranging_share": lambda d: ((d.get("week") or {}).get("by_side") or {}).get("arranging", 0) if (d.get("week") or {}).get("by_side") else None,
+    "org.items_unaccounted": lambda d: (d.get("org") or {}).get("items_unaccounted") if (d.get("org") or {}).get("joins") else None,
+    "org.one_agent_after_all": lambda d: len((d.get("org") or {}).get("one_agent_after_all") or []) if (d.get("org") or {}).get("teams") else None,
+    "office.refused_per_seat": lambda d: _share((d.get("office") or {}).get("refused", 0), (d.get("office") or {}).get("seats")),
     "files.breach_parts": lambda d: (d.get("files") or {}).get("breach_parts") if (d.get("files") or {}).get("writing_parts") else None,
     "plan.items_quoted_share": lambda d: _share((d.get("plan") or {}).get("items_quoted", 0), (d.get("plan") or {}).get("items")),
 }

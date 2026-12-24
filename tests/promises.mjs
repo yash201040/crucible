@@ -50,6 +50,13 @@ export async function promises(engine, check) {
     check('ceiling: a typed share is shown as typed, and the helpers come out of it', typed.cost.ceiling.weeklyPct === 9 && typed.cost.helpers.allowance > 0, JSON.stringify(typed.cost))
     check('ceiling: the plan\'s own ceiling has room for the helpers it promises', own.cost.ceiling.weeklyPct > without.cost.ceiling.weeklyPct, JSON.stringify([own.cost, without.cost])) }
 
+  // ── a price that follows how hard a part is: earlier runs paid thirty times as much for the maker of a hard part as for that of a trivial one ──
+  { const of = d => planOf([unit('a', { difficulty: d })], { complexity_tier: 'S' }), tiers = ['trivial', 'easy', 'moderate', 'hard'], shown = []
+    for (const d of tiers) shown.push((await priced(of(d))).cost.estimate.weeklyPct)
+    check('price: small work is shown as cheap, hard work as dear', shown[0] > 0 && shown[0] < 0.1 && shown.every((x, i) => !i || x > 2 * shown[i - 1]), JSON.stringify(shown))
+    const [easy, hard] = [await go(of('easy')), await go(of('hard'))].map(x => x.res.meter.expected / x.calls.length)
+    check('price: while a run goes on its agents are counted at the price of their part', hard > 3 * easy, JSON.stringify([easy, hard])) }
+
   // ── how long ──
   { const side = planOf(['a', 'b', 'c', 'd'].map(i => unit(i, { difficulty: 'moderate' }))), chain = planOf(['a', 'b', 'c', 'd'].map((i, n, all) => unit(i, { difficulty: 'moderate', depends_on: n ? [all[n - 1]] : [] })))
     const many = { host: { max_live: 64 } }, s = (await priced(side, 'standard', many)).cost.minutes, c = (await priced(chain, 'standard', many)).cost.minutes, few = (await priced(side, 'standard', { host: { max_live: 1 } })).cost.minutes

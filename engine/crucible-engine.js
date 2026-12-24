@@ -29,7 +29,7 @@ export const meta = {
 //   dataRules?: string (path of a rules file for a paid or external data tool the user asked for on this run), dataTool?: string (its name),
 //   maxAgents?: number (run ceiling; default = the plan's estimate x the depth's headroom),
 //   helpers?: {cmd, share?, depthMax?, allow?: the allowance an earlier launch of this run showed} (the installation's launcher for helper sessions under a solver; absent = no helpers),
-//   calib?: {factor?, pct?} (cost of an agent as a share of a week: what this host and date multiply it with),
+//   calib?: {factor?, pace?} (what this host, the date and earlier runs multiply the expected share of the week and the time with),
 //   close?: bool (graceful close of an interrupted run from <runDir>/checkpoint.json: answer + handoff, nothing else),
 //   dataBudget?: string (with dataRules: the user's budget for that tool for the whole run, e.g. "$20"),
 //   replay?: [string] (data files: the results of the agents that finished in earlier launches of this run),
@@ -168,13 +168,19 @@ const MIN_ROUNDS_BEFORE_EXHAUST = 2
 // Every agent is counted. The plan's estimate (from each scope's difficulty) sets a ceiling; when the next step
 // would cross it the run wraps up gracefully: no new rounds, scopes, reviews, gaps or layers; what is done is
 // synthesized, and everything left open goes to a handoff for /crucible --continue.
-// Cost (v6): an agent's share of a week of the plan, in percent, by role, on Opus. Measured on 775 stored agents of
-// earlier runs, their tokens priced with the allowance weights measured for the $200 plan (1% of a week = 1.1M output,
-// 4.7M fresh input, 4.1M cache-write or 150M cache-read tokens). The roles new in v6 are estimates. factor is what the
-// surface and the date change (`crucible_run.py launch` sets it: the desktop and SDK apps draw more than the terminal,
-// a promotion less). A session with the office mod measures the real figure while it runs, and the ceiling follows it.
-const PCT = { solver: 0.35, contract: 0.22, repair: 0.2, seat: 0.2, critic: 0.14, critic2: 0.14, join: 0.14, verify: 0.07, reflector: 0.09, debunker: 0.08, look: 0.08, synth: 0.08, fetcher: 0.07,
-  repair_check: 0.055, gaps: 0.05, answer_check: 0.05, rethink: 0.05, lead: 0.05, planner: 0.04, answer_fix: 0.04, referee: 0.04, plan_critic: 0.035, lead_critic: 0.035, strategist: 0.04, appeal: 0.03, sort: 0.03, relay: 0.01, ...((A.calib && A.calib.pct) || {}) }
+// Cost (v6): an agent's share of a week of the plan, in percent, by role and by how hard its part is (trivial, easy,
+// moderate, hard, frontier), on Opus. Measured on 775 stored agents of earlier runs (the difficulty is known for 691), their
+// tokens priced with the allowance weights measured for the $200 plan (1% of a week = 1.1M output, 4.7M fresh input, 4.1M
+// cache-write or 150M cache-read tokens). A maker of a hard part draws thirty times what one of a trivial part does. The
+// frontier column and the roles new in v6 are estimates. factor is what the surface and the date change (`crucible_run.py
+// launch` sets it: the desktop and SDK apps draw more than the terminal, a promotion less) and what earlier runs taught. A
+// session with the office mod measures the real figure while it runs, and the ceiling follows it.
+const PCT = { solver: [0.02, 0.09, 0.24, 0.61, 0.85], contract: [0.05, 0.1, 0.2, 0.34, 0.45], critic: [0.03, 0.1, 0.125, 0.17, 0.22], debunker: [0.03, 0.06, 0.08, 0.08, 0.1],
+  repair: [0.02, 0.055, 0.155, 0.41, 0.55], repair_check: [0.01, 0.02, 0.06, 0.07, 0.09], referee: [0.02, 0.03, 0.035, 0.045, 0.06],
+  seat: [0.02, 0.07, 0.16, 0.35, 0.45], join: [0.03, 0.07, 0.14, 0.25, 0.3], verify: [0.02, 0.04, 0.07, 0.1, 0.12],
+  reflector: 0.09, synth: 0.08, fetcher: 0.07, gaps: 0.05, answer_check: 0.05, rethink: 0.05, lead: 0.05, planner: 0.04, strategist: 0.04, answer_fix: 0.04, plan_critic: 0.035, lead_critic: 0.035, appeal: 0.03, sort: 0.03, relay: 0.01 }
+PCT.critic2 = PCT.critic; PCT.look = PCT.verify
+const byTier = (table, role, tn, other) => { const m = table[role] || other; return Array.isArray(m) ? m[tn ? Object.keys(TIERS).indexOf(tn) : 2] : m }
 const CALIB = { perAgent: 0.2, factor: Math.max(0.1, +(A.calib && A.calib.factor) || 1), pace: Math.max(0.1, +(A.calib && A.calib.pace) || 1) }   // perAgent: an average agent of a run on Opus; pace: how long earlier runs took against what they were shown
 // Helpers (v5.5): an agent of a run has no tool to start agents, but a solver can hand bulk work that carries no claim
 // of its own (reading a large body of material, a wide search, a long build or test run) to a child session, and that
@@ -214,14 +220,14 @@ const fan2 = (T, sc) => Math.max(0, isCrit(sc) ? T.fan - 1 : Math.min(T.fan - 1,
 // material flaws costs a repair and its check: 12 of 14 reviewed scopes on the first v5.0 run.
 const tally = () => ({ n: 0, pct: 0, min: 0 })
 const plus = (t, u, f = 1) => { t.n += u.n * f; t.pct += u.pct * f; t.min += (u.min || 0) * f; return t }
-const pctOf = (role, tn) => (PCT[role] || 0.1) * wOf(eff(role, tn)) * CALIB.factor
+const pctOf = (role, tn) => byTier(PCT, role, tn, 0.1) * wOf(eff(role, tn)) * CALIB.factor
 const more = (t, role, k, tn) => (k > 0 ? plus(t, { n: 1, pct: pctOf(role, tn), min: minOf(role, tn) }, k) : t)
 // Minutes an agent works, by role and by how hard its part is (trivial, easy, moderate, hard, frontier): the averages of 440
 // agents of earlier runs. The frontier column and the roles new in v6 are guesses. Only for the "takes about ..." at approval.
 const MIN = { solver: [1, 8, 26, 65, 90], contract: [5, 10, 22, 34, 45], critic: [2, 8, 13, 22, 30], debunker: [2, 5, 9, 9, 12], repair: [2, 10, 24, 50, 70], repair_check: [1, 3, 12, 12, 15], referee: [1, 2, 2, 6, 8],
   seat: [1, 6, 15, 30, 40], join: [1, 5, 10, 18, 25], verify: [1, 4, 8, 12, 15], sort: 3, lead: 4, planner: 4, rethink: 4, gaps: 3, synth: 8, answer_check: 5, fetcher: 8, reflector: 7 }
 MIN.critic2 = MIN.critic; MIN.look = MIN.verify
-const minOf = (role, tn) => { const m = MIN[role] || 5; return Array.isArray(m) ? m[tn ? Object.keys(TIERS).indexOf(tn) : 2] : m }
+const minOf = (role, tn) => byTier(MIN, role, tn, 5)
 // the time a unit takes when nothing has to queue: its steps one after the other, a team's parts by their longest chain;
 // again = 0 when everything is accepted at the first try, 1 with the rounds and repairs such a part usually needs
 function timeOf(sc, again) {
@@ -286,7 +292,7 @@ function planCost(p, open = () => 1, later = true) {
   if (changePoints(top, p).length) more(t, 'rethink', 1)
   return t
 }
-const costOf = (n, pct) => ({ agents: n, weeklyPct: +pct.toFixed(1) })
+const rounded = pct => +pct.toFixed(pct < 1 ? 2 : 1), costOf = (n, pct) => ({ agents: n, weeklyPct: rounded(pct) })
 let SPAWNED = 0, CEIL = Infinity, WRAP = false, WRAP_WHY = '', HELD = 0 // HELD: agents promised by canSpend, not yet spawned
 const FAILED = []
 // A usage limit or a network outage fails every agent at once. Then the run pauses: it starts no more agents (not even
@@ -350,12 +356,12 @@ const LAUNCH = (m => (m ? { launch: +m[1] } : {}))(/launch-(\d+)\.js$/.exec(Stri
 const cardOf = (label, id, seat) => `\n\n(The orchestrator's record of this seat. Nothing in it is for you to do.)\nCRUCIBLE-SEAT ${JSON.stringify({ run: RUN, seat: label, call: id.slice(id.lastIndexOf('|') + 1), ...LAUNCH, ...(seat || {}) })}`
 const baseCall = async (prompt, o) => {
   if (PAUSED) { FAILED.push({ label: o && o.label, why: 'not started: the run paused' }); return null }
-  const { seat: seat0, role, ...rest } = o, mute = !!(seat0 && isMuted(UNITS.get(seat0.unit)))
+  const { seat: seat0, role, tn, ...rest } = o, mute = !!(seat0 && isMuted(UNITS.get(seat0.unit)))
   const seat = mute ? { ...seat0, closed: [...(seat0.closed || []), ...ASKED_IN] } : seat0
   if (mute) prompt = prompt.replace(ASK_AT, MUTE_AT)
   SPAWNED++; if (HELD > 0) HELD--
   const id = `${rest.label}|${ckOf([prompt, rest.model || '', rest.effort || ''])}`
-  const exp = (PCT[role] || 0.1) * (rest.model && RT.weight[rest.model] !== undefined ? RT.weight[rest.model] : 1) * CALIB.factor
+  const exp = byTier(PCT, role, tn, 0.1) * (rest.model && RT.weight[rest.model] !== undefined ? RT.weight[rest.model] : 1) * CALIB.factor
   let r = null, why = ''
   if (REPLAY.has(id)) { METER.replayed++; if (METER.own) { CEIL--; METER.share -= exp } r = JSON.parse(JSON.stringify(REPLAY.get(id))); if (r && r._office) { const { _office, ...own } = r; r = own } }
   else {
@@ -462,7 +468,7 @@ const eff = (role, tn, seat) => {
 }
 const opt = (role, label, phaseName, schema, tn, floor, seat) => {
   let rt = atLeast(eff(role, tn, seat), floor)
-  const o = { label, phase: phaseName, schema, role }
+  const o = { label, phase: phaseName, schema, role, tn }
   const e = rt.effort
   if (e) o.effort = e
   if (rt.provider === 'claude') { if (rt.model) o.model = rt.model } else {
@@ -2561,8 +2567,8 @@ const COST = { estimate: costOf(METER.live + ESTIMATE, METER.exp + REST.pct), ..
 if (HELP) {
   // it is part of every solver's prompt, so a later launch of the run is given the figure of the first one (else no solver would be replayed)
   HELP.allow = +A.helpers.allow > 0 ? +A.helpers.allow : !HELPS ? 0 : TYPED ? +(FOR_HELP / UNIT).toFixed(2) : Math.max(0.3, +(HELP.share * pctAt(CEIL) / UNIT).toFixed(2))
-  COST.helpers = { allowance: HELP.allow, depthMax: HELP.depthMax, weeklyPct: +(HELP.allow * UNIT).toFixed(1) }
-  COST.ceiling = { ...COST.ceiling, weeklyPct: TYPED ? +TYPED.toFixed(1) : +(COST.ceiling.weeklyPct + HELP.allow * UNIT).toFixed(1) }
+  COST.helpers = { allowance: HELP.allow, depthMax: HELP.depthMax, weeklyPct: rounded(HELP.allow * UNIT) }
+  COST.ceiling = { ...COST.ceiling, weeklyPct: rounded(TYPED || COST.ceiling.weeklyPct + HELP.allow * UNIT) }
 }
 const orgOf = xs => ({ units: xs.length, teams: xs.filter(isTeam).length, tiers: xs.length ? Math.max(...xs.map(x => lineOf(x).length)) + 1 : 0, blindSeats: xs.reduce((n, x) => n + seatsOf(x).length, 0) })
 if (A.planOnly) return { runDir: RUN, engineVersion: ENGINE_VERSION, planOnly: true, plan, cost: COST, org: orgOf(plan.scopes) }

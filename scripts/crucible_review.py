@@ -182,7 +182,7 @@ def _blocking(o: dict) -> bool:
 # what the office refuses, by a phrase of its message (hooks/register.js, `refusal`); the first that fits
 REFUSALS = (("a closed file", "closed to this seat"), ("changes the whole working tree", "changes the whole working tree"), ("a file its part did not register", "did not register"),
             ("a file changed by a seat that makes nothing", "makes nothing"), ("a note with no line or a wrong name", "no line to"), ("a note with no line or a wrong name", "is signed by"),
-            ("the work of another part", "belongs to"), ("the work of another part", "work of other agents"))
+            ("the work of another part", "belongs to"), ("the work of another part", "work of other agents"), ("processes ended by name", "also ends what others"))
 
 
 def office_digest(run_dir: Path) -> dict | None:
@@ -282,6 +282,10 @@ def run_digest(run_dir: Path, row: dict | None = None) -> dict:
         if hits:
             open_bar[p[1]] = hits
 
+    # hand-ins whose maker disputed a test of the contract: a test that does not work costs everyone who reads it afterwards
+    made = [r for label, r in returned.items() if role_of(label)[0] == "solver" and isinstance(r, dict)]
+    disputed = sum(1 for r in made if any(len(str(t)) > 25 for t in r.get("contract_disputes") or []))      # shorter ones say "none"
+
     # parts: did the rounds shrink what was open, and what did the further attempts give
     parts = []
     for x in results:
@@ -328,7 +332,8 @@ def run_digest(run_dir: Path, row: dict | None = None) -> dict:
         "agents": (m.get("totals") or {}).get("agents"), "agents_returned_nothing": nothing, "output_tokens": (m.get("totals") or {}).get("output"),
         "time": {k: eff.get(k) for k in ("wall_s", "active_s", "stalled_s", "busy_s", "mean_live", "peak_live", "at_peak_share", "low_live_share", "second_half_mean_live", "slowest_part", "slowest_part_span_share")},
         "loops": {"loop_share_of_output": eff.get("loop_share_of_output"), "parts_over_two_rounds": eff.get("parts_over_two_rounds"),
-                  "parts_with_rounds_not_shrinking": [p["id"] for p in parts if p["rounds_not_shrinking"]], "parts_with_open_clauses": {k: len(v) for k, v in open_bar.items()}},
+                  "parts_with_rounds_not_shrinking": [p["id"] for p in parts if p["rounds_not_shrinking"]], "parts_with_open_clauses": {k: len(v) for k, v in open_bar.items()},
+                  "hand_ins": len(made), "hand_ins_disputing_a_test": disputed},
         "attempts": eff.get("attempts"), "budget": eff.get("budget") or ({"estimate": b.get("estimate"), "ceiling": b.get("ceiling"), "used": b.get("agents"), "wrapped": bool(b.get("wrapped")), "not_started": skipped, "critical_not_started": [s for s in skipped if s in crit]} if b else None),
         "finals": finals, "critical_finals": {p["id"]: p["final"] for p in parts if p["critical"]} if crit else None,
         "findings": fin, "empty_handbacks": empty, "open_clauses": open_bar,
@@ -384,6 +389,7 @@ def digest_md(d: dict) -> str:
          f"- output spent after first rounds: {(d.get('loops') or {}).get('loop_share_of_output')}; parts over two rounds: {(d.get('loops') or {}).get('parts_over_two_rounds')}",
          f"- parts whose serial rounds did not shrink the blocking findings: {(d.get('loops') or {}).get('parts_with_rounds_not_shrinking') or 'none'}",
          f"- parts whose acceptance list has a clause over an open set (clauses): {(d.get('loops') or {}).get('parts_with_open_clauses') or 'none'}",
+         f"- hand-ins that dispute a test of their acceptance list: {(d.get('loops') or {}).get('hand_ins_disputing_a_test')} of {(d.get('loops') or {}).get('hand_ins')}",
          (f"- further attempts: {a.get('parts')} part(s), {a.get('agents')} agents of which {a.get('agents_kept')} on the kept attempt; agent time on discarded attempts {a.get('discarded_share_of_busy')} of the run; repair alone was enough in {a.get('repair_alone_enough')}; no attempt won in {a.get('no_winner')}; by strategy {json.dumps(a.get('by_strategy'))}" if a else "- further attempts: none"),
          (lambda x: f"- repairs after a review: {x.get('parts') or 0} part(s); smaller points handed to them {x.get('points_given') or 0}, still there {x.get('points_left') or 0}")(d.get("repairs") or {}), "",
          "## Findings",
@@ -430,6 +436,7 @@ METRICS = {
     "loops.loop_share_of_output": lambda d: (d.get("loops") or {}).get("loop_share_of_output"),
     "loops.parts_not_shrinking": lambda d: len((d.get("loops") or {}).get("parts_with_rounds_not_shrinking") or []),
     "loops.open_clause_parts": lambda d: len((d.get("loops") or {}).get("parts_with_open_clauses") or {}),
+    "loops.disputed_test_share": lambda d: _share((d.get("loops") or {}).get("hand_ins_disputing_a_test", 0), (d.get("loops") or {}).get("hand_ins")),
     "time.low_live_share": lambda d: (d.get("time") or {}).get("low_live_share"),
     "time.mean_live": lambda d: (d.get("time") or {}).get("mean_live"),
     "time.at_peak_share": lambda d: (d.get("time") or {}).get("at_peak_share"),

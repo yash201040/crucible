@@ -47,9 +47,9 @@ def make_run(name, engine="v5.1", saved="2026-11-18T10:00:00", register=True, ag
     (rd / "board").mkdir(parents=True); td.mkdir(parents=True)
     labels = {"contract:p1": {"acceptance_tests": [{"id": "T1", "test": "run the suite", "threshold": "every mutant the checker writes must be killed"},
                                                     {"id": "T2", "test": "mutants", "threshold": "every mutant M1-M3 is killed"}], "negative_tests": ["a wrong sort fails"]},
-              "solver:p1:r1": {"status": "claim", "claim": "c", "assertions": ["a"], "evidence": [{"kind": "executed"}]},
+              "solver:p1:r1": {"status": "claim", "claim": "c", "assertions": ["a"], "evidence": [{"kind": "executed"}], "contract_disputes": ["none"]},
               "critic:p1:r1": {"verdict": "major_issues", "objections": [obj("o1", cls="behaviour"), obj("o2", cls="test_strength"), obj("o3", "minor", "evidence")]},
-              "solver:p1:r2": {"status": "progress", "claim": "", "assertions": [], "evidence": []},
+              "solver:p1:r2": {"status": "progress", "claim": "", "assertions": [], "evidence": [], "contract_disputes": ["T2 asks for 171 passes; the untouched project gives 170"]},
               "critic:p1:r2": {"verdict": "major_issues", "objections": [obj("o4", cls="behaviour"), obj("o5", cls="out_of_part")]}}
     lines = []
     for n, (label, result) in enumerate(list(labels.items())[:max(agents, 1)] if agents < 5 else labels.items()):
@@ -168,6 +168,10 @@ class Digest(unittest.TestCase):
     def test_rounds_that_did_not_shrink_the_open_findings(self):
         self.assertEqual(self.d["loops"]["parts_with_rounds_not_shrinking"], ["p1"])
 
+    def test_hand_ins_that_dispute_a_test_are_counted(self):
+        self.assertEqual((self.d["loops"]["hand_ins_disputing_a_test"], self.d["loops"]["hand_ins"]), (1, 2)); self.assertEqual(rv.metric(self.d, "loops.disputed_test_share"), 0.5)
+        self.assertIsNone(rv.metric({}, "loops.disputed_test_share")); self.assertIn("dispute a test of their acceptance list: 1 of 2", rv.digest_md(self.d))
+
     def test_empty_hand_back_budget_and_essential_part_not_started(self):
         self.assertEqual(self.d["empty_handbacks"], ["solver:p1:r2"]); self.assertEqual(self.d["budget"]["critical_not_started"], ["proof"]); self.assertEqual(self.d["budget"]["used_over_estimate"], 2.0)
 
@@ -285,6 +289,10 @@ class Organisation(unittest.TestCase):
         o = self.d["office"]
         self.assertEqual((o["seats"], o["ended"], o["refused"], o["notes_by_pair"]), (2, {"answer": 1}, 3, {"a -> b": 1}))
         self.assertEqual(o["refused_by"], {"a closed file": 1, "changes the whole working tree": 1, "a tool no seat may use": 1}); self.assertEqual(rv.metric(self.d, "office.refused_per_seat"), 1.5)
+
+    def test_every_phrase_a_refusal_is_known_by_is_one_the_office_uses(self):
+        words = (Path(rv.__file__).resolve().parent.parent / "hooks" / "register.js").read_text()
+        self.assertEqual([w for _, w in rv.REFUSALS if w not in words], [])
 
     def test_the_text_form(self):
         md = rv.digest_md(self.d)

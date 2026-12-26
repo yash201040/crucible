@@ -216,6 +216,18 @@
    "why": "in the live runs of 24 December 2026 every repaired part kept such points: three to sixteen went out with each finished part, some named by three agents",
    "status": "open",
    "checked": []
+  },
+  {
+   "id": "v6.1-checks-tried-before-they-are-frozen",
+   "since": "v6.1",
+   "change": "whoever writes the acceptance checks runs each of them in its final form, on the untouched state and on a small right and wrong example, before they are frozen",
+   "metric": "loops.disputed_test_share",
+   "baseline": 0.48,
+   "op": "<=",
+   "target": 0.25,
+   "why": "in four large runs of v4 and v5.0 the makers disputed a test in 111 of 229 hand-ins; about 10 of the 25 different disputes read would have shown in one such run (a number the untouched state does not give, a probe that passes whatever it is given)",
+   "status": "open",
+   "checked": []
   }
  ]
 }

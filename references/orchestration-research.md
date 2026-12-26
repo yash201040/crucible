@@ -1,6 +1,6 @@
 # What the research on agent teams says, and what crucible does with it
 
-Two readings: 1 December 2026 (below) and 24 December 2026 ("Organisations", further down), which revised two decisions of the first.
+Three readings: 1 December 2026 (below), 24 December 2026 ("Organisations", further down), which revised two decisions of the first, and 26 December 2026 ("Two sources the owner named").
 
 Read on 2026-12-01 from the primary sources, after a talk that summarised them ("7 agent orchestration patterns backed by research", CS Dojo, 30 Nov 2026; its article version is "5 agent orchestration patterns backed by research", Google Cloud, 19 Nov 2026). A review that wants to add or remove an orchestration mechanism reads this first, and adds to it what it reads. Figures are the papers' own; "not verified" marks what was not read in the source.
 
@@ -69,6 +69,39 @@ What this changed in the decisions above:
 - **Separate working copies** stay out for makers. Checkers and anyone who needs to turn the whole tree around take a copy of their own in the run folder.
 
 Still open, because nobody was found to have measured it: whether a merge by someone who did not plan is better or worse; whether reviewing an organisation plan improves results; what an angle in the wording alone adds with today's models.
+
+## Two sources the owner named: read on 26 December 2026, for v6.1
+
+The question was whether crucible can learn something from two others:
+- **AC2 Swarms** by Applied Compute (shown on 22 December 2026): some 70 agents under a lead build and test training environments for hours, from a task board, with a chat, a reporter, a "fixer" and ten agents that only watch the others. A closed beta.
+- **ECC** (github.com/affaan-m/ecc, read at commit 88e768f5, nothing of it run): 72 agents, 329 skills and many hooks for Claude Code, mostly helpers for a single session.
+
+Five reports by separate agents: both sources, what their users and critics found, some 140 papers around the same ideas. Whatever they disagreed on was counted again in the stored transcripts of crucible's own runs (about 780 agents and 45,000 tool calls, nearly all on v4 and v5.0).
+
+**Neither does the whole better.** Applied Compute has published nothing on how its swarm does against fewer agents; the reason it gives (one agent "would suffer from mode collapse" where there is much to cover) is a claim, and the gains it shows are those of models trained on the data. ECC's one thorough trial, 336 paid sessions, did not establish that its best known hook helps, at 35 to 45% more cost. But both name failures that nobody had counted in crucible's runs. Six were there, or cannot be undone when they come:
+
+| Failure | How often, and what it did | In v6.1 |
+| --- | --- | --- |
+| An agent ends processes by name and hits a neighbour's | 34 of 778 agents, with patterns such as `artifacts/mutants.py`, which every part has. In other workflows on the same machine the tests and searches of five agents ended within a fraction of a second of a neighbour's `pkill`, and could be read as a result | A rule for every agent and helper; the office refuses `pkill` and `killall` by a bare name, `kill` with what `pgrep` found by one, and `kill -9 -1` |
+| A check is frozen that does not work | 111 of 229 hand-ins disputed a test of their contract. About 10 of the 25 different disputes read would have shown if the check had been run once as it stood: a number the untouched project does not give, a probe that passes whatever it is given, a path comparison that no right result can pass. No round was bought by one, but everyone who came after had to deal with it. ECC's first trial said nothing because "the checks could not fail"; its graders are now tried on an untouched, a naive and a right state before anything is paid for. Of repair tests that models wrote, 62% failed on the right patch (2606.16062) | Whoever writes the checks runs each in its final form before the freeze, on the untouched state and on a right and a wrong example |
+| The fingerprint of the frozen checks changes by itself | 75 of 221 checkers had a remark on it: it held the folder's path as somebody had spelled it, and the caches that a test run leaves. A defect of the engine, found while counting | One command that gives the same for everyone |
+| The exit code of a filter is taken for that of the command | 150 of 796 agents read `$?` behind a pipe; 53 outputs showed an error beside a zero. No wrong final result was found | Half a sentence for every agent |
+| An agent whose session the host has shortened gets no more warnings when it fills up again | ECC had the same fault in its counter and mended it. No agent of ours was ever shortened; seen on a copy of the office | One line in the office |
+| Something private goes out in a search query | Named as a risk by Applied Compute. None in 420 calls of ours | Half a sentence for every agent, because it cannot be taken back |
+
+**Weighed and left out.** What would bring one of them back is in brackets.
+- *Agents that watch, stop or restart others.* No agent of ours repeated a call with the same result three times running; the rows found elsewhere were nearly all commands that wait. Judges of running agents cost more than they save on ordinary tasks and stop 1 to 10% of good runs (2610.25525); cheap monitors raise 27 to 30% false alarms (2607.07368). The host restarts a stalled agent by itself. (A run whose review shows agents going round inside their own session.)
+- *A repeated-call detector in code.* Same count. ECC had to loosen its own three times, because it fired on polling, on edits to one file and on reading page by page.
+- *An agent for shared trouble ("fixer").* What several agents of one run stumbled over cost each about one call; an outage or a limit already pauses the run in code.
+- *Telling agents what they have cost.* ECC's agents took the line for an order and gave up their task. The office's lines state facts, and ask for the end only where the end is meant.
+- *A company cast with ranks.* Anthropic's own report on many agents: role prompts and a hierarchy with a CEO "did not make much difference". The plan names who must know what.
+- *A gate that makes an agent state its facts before the first edit*, *lessons collected automatically*, *memory carried from session to session*. No gain established, or harm: ECC's own trial; about 260 learned "instincts" of which a user found a quarter new and useful; playbooks between +12 and -70 points (2610.18427, 2612.07455). What works in those studies is what the review does here: a rule after a proven repair, approved.
+- *More reviewers or rounds.* One team's log: 83% of tickets shipped, 60 to 66% with more of both (the model changed at the same time).
+- *Fixed forms for handing over, a ban on shorthand.* Strong models keep at least 97% of the facts over six hand-overs in any form (2607.09678).
+- *Tests first, for the maker.* 91.7 against 90.0% at 11% more cost (preregistered, 480 runs).
+- *A second, cheap checker before the real one; checks hidden from the maker; proof that a checker used its tools.* The first saves money and adds no accuracy (2609.26550, 2607.13918); the second also lowers honest results; of 253 checkers of ours none had left its tools unused.
+
+**What it confirms.** A checker who never sees the maker's reasoning (METR's reading agents took over the view of the agent they read); refusals in code rather than words (2611.04086); a way to dispute a faulty test (cheating down from 23.6 to 5.3%, 2608.29460); checks that never say which answer it is (2609.16816); one independent check at the end.
 
 ## What a model costs, as a share of the weekly allowance
 

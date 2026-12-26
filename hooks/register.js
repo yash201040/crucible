@@ -94,36 +94,50 @@ export const veil = (text, closed, run, cwd, home0, command) => {
 // (edit: a file that is there), rm, and the git commands that change a working tree (how = their name, path = the tree).
 // read: the words that name files for a command that shows what is in them, as paths; one with a pattern keeps it. What a
 // variable holds or a program does is not seen.
-const TOKEN = /[ \t]+|\\\n|(?:\d*>&\d?-?|<&\d?)|(\d*>>?\|?|&>>?|<<<|<)|(&&|\|\|?|[;&\n(){}])|((?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.|[^\s'"\\;|&<>()])+)/g
+// ended: the commands that end processes by a name or a pattern which others on this machine may share (pkill, killall, kill with
+// what pgrep found), or all of the user's at once (kill -9 -1). By number, by a variable or by a full path of one's own is fine.
+const TOKEN = /[ \t]+|\\\n|(?<=^|[\s;])#[^\n]*|(?:\d*>&\d?-?|<&\d?)|(\d*>>?\|?|&>>?|<<<|<)|(&&|\|\|?|[;&\n(){}])|((?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.|[^\s'"\\;|&<>()])+)/g
 const TREE = ['checkout', 'switch', 'restore', 'clean', 'rebase', 'merge', 'pull', 'cherry-pick', 'revert', 'am']
-const BEFORE = ['sudo', 'time', 'command', 'env', 'nohup', 'then', 'do', 'else', 'if', 'while', '!']
+const BEFORE = ['sudo', 'time', 'timeout', 'command', 'exec', 'env', 'nohup', 'then', 'do', 'else', 'if', 'while', '!']
 const LISTS = ['ls', 'find', 'stat', 'test', '[', '[[', 'echo', 'printf', 'mkdir', 'touch', 'cd', 'pushd', 'popd', 'git']      // they do not show what is in a file they name
 const PROGRAM = ['grep', 'egrep', 'fgrep', 'rg', 'sed', 'awk', 'gawk', 'jq']      // their first word is what to look for or to do, not a file
 const VALUED = /^(?:--(?:exclude|include|filter|exclude-from|include-from|files-from|rsh|log-file|suffix|mode|owner|group)|-[efSmog])$/      // an option of cp, install or rsync whose value is a word of its own
 const WORD = `(?:"[^"]*"|'[^']*'|\\\\.|[^\\s"'\\\\])+`
 // what a search is told to leave out, it does not show
 const LEFT_OUT = new RegExp(`--exclude(?:-dir|-from)?(?:=|\\s+)${WORD}|(?:!|-not)\\s+-(?:path|wholename|name)\\s+${WORD}|-(?:path|wholename|name)\\s+${WORD}\\s+-prune`, 'g')
+// pkill and its like: options whose value is the next word; those that are exact (a parent, a group, a file with the number) or
+// end nothing; and where installed programs lie, whose path is everybody's
+const VALUE = /^-(?:[uUGtr]|-(?:euid|uid|group|terminal|signal|runstates))$/, EXACT = /^-(?:0$|[Pgs](?:[\d$]|$)|F(?!PE$)|-(?:parent|pgroup|session|pidfile)\b)/
+const INSTALLED = /^\/(?:usr|bin|sbin|opt|etc|nix|Library|System|Applications)\//
 const LONG = 60000        // characters: a longer command is material, not a command somebody typed
 const wordOf = raw => {
-  const bare = raw.replace(/'[^']*'/g, ''), known = !/[$`]/.test(bare)
+  const bare = raw.replace(/'[^']*'/g, ''), known = !/`|\$[\w{(*@#?$!-]|\$$/.test(bare)      // a $ before a closing quote is only a character
   const text = raw.replace(/'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|\\(.)/g, (m, a, b, c) => (a !== undefined ? a : b !== undefined ? b.replace(/\\(["\\$`])/g, '$1') : c))
   const wild = bare.replace(/"(?:\\[\s\S]|[^"\\])*"/g, '').search(/[*?[{]/) >= 0 ? text.search(/[*?[{]/) : -1      // a pattern counts from the folder above it
   return { text: wild < 0 ? text : text.slice(0, text.lastIndexOf('/', wild) + 1) || '.', known, full: wild < 0 ? '' : text }
 }
 export const doings = (command, cwd, home0) => {
-  if (String(command || '').length > LONG) return { changed: [], read: [] }
-  const text = String(command || '').replace(/<<-?\s*(['"]?)([\w.-]+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, '$3')      // what a heredoc holds is no command
-  const out = [], read = [], outer = [], left = []      // outer: the folder in force before each open bracket; left: those pushd left
-  let base = cwd, words = [], into = ''
+  if (String(command || '').length > LONG) return { changed: [], read: [], ended: [] }
+  const text = String(command || '').replace(/<<-?\s*\\?(['"]?)([\w.-]+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, '$3')      // what a heredoc holds is no command
+  const out = [], read = [], ended = [], outer = [], left = []      // outer: the folder in force before each open bracket; left: those pushd left
+  let base = cwd, words = [], into = '', cmd = '', listed = '', asks = ''      // listed: what this pipeline has found by name; asks: the command that $( feeds
   const at = w => (!w || !w.known || !w.text || (base === null && !/^[/~]/.test(w.text)) ? null : clean(w.text, base, home0))
   const put = (w, how) => { const p = at(w); if (p && !under(p, '/dev')) out.push({ path: p, how }) }
   const see = w => { const p = at(w); if (p) read.push(w.full ? { path: clean(w.full, base, home0), pattern: true } : { path: p }) }
+  // does it go by a name that others may share: no number, no variable, no full path of one's own (the folder all work in, or one above it, is not)
+  const own = s => (cwd && s.includes(`${cwd}/`)) || [...s.matchAll(/(?:^|[^\w.*+?)\]}])[/~][^\s/]*\/\S|\/(?:private|tmp|var|Users|home)\/\S/g)].some(m => { const p = clean(s.slice(m.index + m[0].search(/[/~]/)), base || '/', home0); return !INSTALLED.test(p) && !`${clean(cwd || '/')}/`.startsWith(p) })
+  const byName = rest => {
+    const goes = rest.filter((x, i) => !x.text.startsWith('-') && !(i && VALUE.test(rest[i - 1].text)))
+    return !rest.some(x => EXACT.test(x.text)) && (goes.length ? goes.every(x => x.known && !own(x.full || x.text)) : rest.some(x => VALUE.test(x.text)))
+  }
+  const FOUND = 'kill with the numbers that a search by name finds'
   const end = () => {
-    let w = words
-    words = []
-    while (w.length && (/^\w+=/.test(w[0].text) || BEFORE.includes(w[0].text))) w = w.slice(1)
+    let w = words, led = false
+    words = []; cmd = ''
+    if (w.some((x, i) => x.text === 'command' && /^-[vV]/.test((w[i + 1] || {}).text || ''))) return      // it only asks where a command is
+    while (w.length && (/^\w+=/.test(w[0].text) || BEFORE.includes(w[0].text) || (led && /^(?:-|\d+[smh]?$)/.test(w[0].text)))) { led = led || BEFORE.includes(w[0].text); w = w.slice(1) }
     if (!w.length) return
-    const name = w[0].text.replace(/.*\//, ''), rest = w.slice(1), plain = rest.filter(x => !x.text.startsWith('-')), flag = r => rest.some(x => r.test(x.text))
+    const name = cmd = w[0].text.replace(/.*\//, ''), rest = w.slice(1), plain = rest.filter(x => !x.text.startsWith('-')), flag = r => rest.some(x => r.test(x.text))
     if (!LISTS.includes(name)) plain.slice(PROGRAM.includes(name) && !flag(/^(?:-\w*[ef]|--(?:regexp|expression|file)(?:=.*)?)$/) ? 1 : 0).forEach(see)
     if (['cd', 'pushd'].includes(name)) { if (name === 'pushd') left.push(base); base = plain.length ? at(plain[0]) : home0 || null }
     else if (name === 'popd') base = left.length ? left.pop() : null
@@ -134,6 +148,10 @@ export const doings = (command, cwd, home0) => {
       const t = rest.findIndex(x => /^(?:-\w*t|--target-directory)$/.test(x.text)), named = name !== 'rsync' && t >= 0 ? rest[t + 1] : null
       put(named || rest.filter((x, i) => !x.text.startsWith('-') && !(i && VALUED.test(rest[i - 1].text))).pop(), 'write')
     }
+    else if (['pkill', 'killall'].includes(name) ? byName(rest) : name === 'kill' && rest.slice(1).some(x => x.text === '-1')) ended.push(w.map(x => x.full || x.text).join(' '))
+    else if (name === 'ps') listed = 'all'
+    else if (['pgrep', 'pidof'].includes(name) || (name === 'grep' && listed && !flag(/^-\w*v/))) listed = byName(rest) && listed !== 'own' ? 'by name' : 'own'
+    else if (name === 'xargs' && listed === 'by name' && rest.some(x => x.text === 'kill')) ended.push(FOUND)
     else if (name === 'git') {
       let tree = base, i = 0
       for (; i < rest.length && rest[i].text.startsWith('-'); i++) { if (rest[i].text === '-C') tree = at(rest[++i]); else if (rest[i].text === '-c') i++ }
@@ -152,12 +170,15 @@ export const doings = (command, cwd, home0) => {
   for (const m of text.matchAll(TOKEN)) {
     if (m[1]) into = m[1].includes('>>') ? 'add' : m[1].includes('>') ? 'write' : m[1] === '<' ? 'in' : 'text'
     else if (m[2]) {
+      const feeds = m[2] === '(' && words.length && words[words.length - 1].text.endsWith('$')
       end(); into = ''
+      if (m[2] === ')' && asks === 'kill' && listed === 'by name') ended.push(FOUND)
+      if (m[2] !== '|') { listed = ''; asks = feeds ? cmd : '' }
       if (m[2] === '(') outer.push(base); else if (m[2] === ')' && outer.length) base = outer.pop()      // a cd in brackets ends with them
     } else if (m[3]) { const w = wordOf(m[3]); if (into) { if (into === 'in') see(w); else if (into !== 'text') put(w, into); into = '' } else words.push(w) }
   }
   end()
-  return { changed: out, read }
+  return { changed: out, read, ended }
 }
 export const changes = (command, cwd, home0) => doings(command, cwd, home0).changed
 // can a pattern of a shell word (its * stays inside one folder and does not start a hidden name) and a closed path (its * is any
@@ -231,11 +252,12 @@ export async function refusal(e, card, cwd, home0, exists) {
     const text = String(e.command || '')
     if (text.length > LONG) return ''
     // a file's text written down with cat or tee is no command either
-    const plain = text.replace(/(\b(?:cat|tee)\b[^\n;|&]*)<<-?\s*(['"]?)([\w.-]+)\2([^\n]*)\n[\s\S]*?\n[ \t]*\3[ \t]*(?=\n|$)/g, '$1$4')
+    const plain = text.replace(/(\b(?:cat|tee)\b[^\n;|&]*)<<-?\s*\\?(['"]?)([\w.-]+)\2([^\n]*)\n[\s\S]*?\n[ \t]*\3[ \t]*(?=\n|$)/g, '$1$4')
       .replace(LEFT_OUT, '')
     const shut = closed.find(c => names(c, plain, run, cwd, home0))
     if (shut) return `the command names ${shut}, which is closed to this seat: ${why(shut)}`
-    const { changed, read } = doings(text, cwd, home0)
+    const { changed, read, ended } = doings(text, cwd, home0)
+    if (ended.length) return `${ended[0]} also ends what others on this machine have running, often under the same name. End your own by number: note it when you start one (cmd & echo $!), and for a script end its children first (pkill -P <number>). If you did not note it, pgrep -fl shows numbers with their command lines: end only what is surely yours`
     for (const { path, pattern } of read) for (const c of closed) if (pattern ? await reaches(c, path, exists) : shuts(c, path)) return `the command would show ${pattern ? `what ${path} stands for, and that includes ` : ''}${c}, which is closed to this seat: ${why(c)}. Name the files you need one by one`
     const own = /\bgit\b[^;&|\n]*\s(?:init|clone|worktree\s+add)\b|\b(?:cp|rsync)\s+-\w*[rRa]/.test(text)      // the command makes a copy of its own first
     for (const { path, how } of changed) {
@@ -406,6 +428,7 @@ export function register(on) {
       let n = 0, k = 0
       try { n = await sizeOf($, e.agentId, seat.wf) } catch (x) { n = 0 }
       while (k < SIZES.length && n >= SIZES[k][0]) k++
+      if (n && k < seat.size) seat.size = k      // the host has shortened the session, and it fills up again
       if (k > seat.size) { seat.size = k; add.push(`${OFFICE}: your session holds about ${Math.round(n / 10000) * 10},000 tokens. ${SIZES[k - 1][1]}`) }
     }
     return add.length ? { ...r, context: [...(r.context || []), ...add] } : r

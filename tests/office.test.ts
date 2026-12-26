@@ -170,6 +170,21 @@ test('a command that changes the whole working tree is refused, except in a copy
   expect(await bash('cd src && git stash', card({ writes: [CWD] }), git)).toBe('')
 })
 
+test('a process is ended by its number or by a path of one\'s own, never by a name that others share', async () => {
+  // agents of one run ended test runs with patterns such as artifacts/mutants.py, a file that every other part has as well
+  for (const cmd of ['pkill -f artifacts/mutants.py', 'sleep 1; pkill -9 -f "round-01/artifacts/mutate.py" 2>/dev/null; ls', 'killall node', 'pkill -x yes', 'if true; then pkill -f junitxml; fi', 'npm test | tail -3 && sudo -n pkill -f "find / -name x.log"', 'kill -9 -1', 'kill -- -1', 'kill -s KILL -1',
+    'timeout 5 pkill -f "mutants.py$"', 'pkill -9 -x sleep -U $(id -u)', 'pkill -u me', 'pkill -PIPE node', 'pkill -f "pytest-.*/test_a.*/box/d.py"',      // a $ that stands for itself; the value of an option; a signal that starts like one
+    'pkill -f "/opt/homebrew/bin/node server.js"', `pkill -f "${CWD}"`, 'pkill -f /work',                                                               // paths, and everybody's
+    'kill -9 $(pgrep -f mutants.py | head -1)', 'pgrep -f mutants.py | xargs kill', "ps aux | grep mutants.py | grep -v grep | awk '{print $2}' | xargs kill -9"])      // the same by a detour
+    for (const who of [card(), checker()]) expect([cmd, await bash(cmd, who)]).toEqual([cmd, expect.stringMatching(/also ends what others on this machine have running.* End your own by number/)])
+  for (const cmd of ['python3 x.py & echo $!', 'kill 4711 4712 2>/dev/null', 'kill -9 "$PID"', 'kill -1 4711', 'kill %1', 'pkill -P 4711; kill 4711', 'pkill -TERM --parent 4711', 'pkill -P $$', 'pkill -f "$OUT/run.py"', `pkill -f "${RUN.replace(' ', '\\ ')}/scopes/s1/round-01/x.py"`,
+    `pkill -f "node .*${RUN}/scopes/s1/x.js"`, 'pkill -f "x.py /private/tmp/own/t"', 'pkill -f "^/private/tmp/own/run.py"', 'pkill -f "basetemp=/private/tmp/own/t1"', 'pgrep -fl mutants.py', 'pkill -0 -f server.js', 'command -v pkill killall >/dev/null',
+    'kill 4711   # by number; pkill -f would hit the neighbours', "# it's ours; pkill x is not\nkill $PID; [ -z \"$(pgrep -f run.py)\" ] && echo gone", 'ps aux | grep node | grep "$OUT" | xargs kill',
+    "echo 'pkill -f x'", 'grep -n pkill run.sh', `cat > "${RUN}/scopes/s1/stop.sh" <<'EOF'\npkill -f server.js\nEOF`, `cat <<\\EOF > "${RUN}/scopes/s1/stop.sh"\npkill -f server.js\nEOF`]) expect([cmd, await bash(cmd)]).toEqual([cmd, ''])
+  // a comment is no command, whatever it holds
+  expect(changes("rm a   # don't rm b; rm c\nrm d", '/w', '/home/u').map(x => x.path)).toEqual(['/w/a', '/w/d'])
+})
+
 test('a folder of the run belongs to its unit, and its records to code', async () => {
   expect(await ask({ tool: 'Write', file_path: `${RUN}/scopes/s2/round-01/claim.md` })).toMatch(/belongs to s2, and you work for s1/)
   expect(await bash(`echo x > "${RUN}/scopes/s2/x"`)).toMatch(/belongs to s2/)
@@ -340,6 +355,11 @@ test('an agent hears how full its session is, once per step', async ($, on) => {
   holds(131000); expect(await six()).toEqual(["Crucible's office: your session holds about 130,000 tokens. A good moment to bring your notes file up to date."])
   holds(140000); expect(await six()).toEqual([])
   holds(345000); expect((await six()).join()).toMatch(/345|350,000 tokens\. Hand in what you have/)
+  // the host shortens a session that is full; it fills up again, and the agent is told again
+  holds(50000); expect(await six()).toEqual([])
+  holds(131000); expect((await six()).join()).toMatch(/130,000 tokens\. A good moment/)
+  h.files.delete(f); expect(await six()).toEqual([])      // a transcript that cannot be read says nothing about the session
+  holds(131000); expect(await six()).toEqual([])
 })
 
 test('what the search tool found in closed files is taken out too', async ($, on) => {

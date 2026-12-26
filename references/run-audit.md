@@ -19,10 +19,10 @@ Open: the slowest parts in `digest.json` (`parts`), `efficiency.json`.
 A problem looks like: a long thin tail on one serial chain; most attempt time discarded; use far above the estimate shown at approval; more spent on arranging than the parts gained by it.
 
 **2. loops: did any part go round without getting closer?**
-Figures: parts over two rounds, parts whose rounds did not shrink the blocking findings, findings by kind, parts whose acceptance list has a clause over an open set.
+Figures: parts over two rounds, parts whose rounds did not shrink the blocking findings, findings by kind, parts whose acceptance list has a clause over an open set, hand-ins that dispute a test of that list.
 Open: for the two longest parts, the attacker's findings round by round (`scopes/<part>/round-NN/critique.md`, or the journal).
 Sort a sample of the blocking findings yourself: a wrong behaviour, a failed listed check, a test that could be stronger, bookkeeping, a cause in another part, nothing handed back. Only the first two should buy a round.
-A problem looks like: rounds bought by findings of the last four kinds; the same finding returning reworded; an acceptance bar that no finite work can meet.
+A problem looks like: rounds bought by findings of the last four kinds; the same finding returning reworded; an acceptance bar that no finite work can meet; a test that one run before it was frozen would have shown to be wrong.
 
 **3. depth_breadth: was the effort where it mattered?**
 Figures: final states, final states of the essential parts, parts that never started, the difficulty given to each part against the rounds it took.
@@ -64,5 +64,7 @@ A problem looks like: parts accepted one by one that did not work together; a de
 A lead becomes a finding only with evidence a second reader can open. Rank by what it cost across the runs audited, not by how interesting it is. One run is enough only for a clear bug; a pattern needs two runs or one run where the cost was large (a fifth of the run or more, or a wrong result).
 
 Every change that is applied names one number it should move, with the value it has now and the value wanted (the names are listed at the end of `expectations.md`). The next reviews measure that number on later runs: a change that did not move it is reworked or reverted.
+
+Before a rule goes into a prompt, count in the stored transcripts how many agents already keep it. A rule that nearly all keep costs every agent of every run a line and moves nothing.
 
 A change to what a prompt says is also checked on small cases with a known right answer (`calibration/calibrate_rules.py`), on the engine before and after. A case that was right before and is wrong after is reverted. A case that is right on both does not show that the change helped: say so, and let the expectation decide.

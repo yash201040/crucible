@@ -181,6 +181,7 @@ class Nesting(Base):
         self.assertIn("helper h002: done", r.stdout)
         self.assertIn("I was told to do all of the work myself", (self.run_dir / "helpers" / "h002" / "result.md").read_text())
         self.assertIn("Do all of the work yourself.", (self.run_dir / "helpers" / "h002" / "prompt.md").read_text())
+        self.assertIn("End only processes you started yourself, by their number", (self.run_dir / "helpers" / "h002" / "prompt.md").read_text())      # the office does not see a helper
         env = {**self.env, "CRUCIBLE_HELPER_ID": "h002", "CRUCIBLE_HELPER_RUN": str(self.run_dir), "CRUCIBLE_HELPER_DEPTH": "2", "CRUCIBLE_HELPER_OWNER": "solver:s1:r1"}
         r = self.call("run", "--task-file", self.task("FAKE:ok"), env=env)
         self.assertEqual(r.returncode, 3); self.assertIn("helper refused (depth)", r.stdout)

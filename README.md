@@ -32,9 +32,9 @@ They work unattended and can run commands and write files in the folder you star
 
 ## Status
 
-Version 6.0, December 2026.
+Version 6.1, December 2026.
 
-- **Tested without a model:** about 590 checks of the engine with scripted agents, 400 random organisations per run of the suite that must break none of its rules, 154 tests of the scripts and 31 of the office. Three reviewers who had not seen the work found 48 faults before the release; each has a test now.
+- **Tested without a model:** about 590 checks of the engine with scripted agents, 400 random organisations per run of the suite that must break none of its rules, 156 tests of the scripts and 32 of the office. Three reviewers who had not seen the work found 48 faults before the release; each has a test now.
 - **Tested live, in small:** sixteen tasks with a known answer or one that can be checked line by line, among them a broken tool, a training reward that an agent can game, papers and posts that contradict each other, an insurance claim from a folder of bills, a business question whose obvious advice is wrong, a health question, a question each from biology and the stock market, a production line whose owner is sure of the wrong cause, and a booklet made by teams inside a team whose writers may not read each other's papers. They took 3 to 71 agents, one to 84 minutes and less than 1% of a week each, and every answer was right. They also showed faults that the tests had not; `CHANGELOG.md` lists them, and the tests know them now.
 - **Not yet proven:** a large run. The last ones (280 and 302 agents) were made on v4 and v5.0. The first on v6 will show faults that small ones do not.
 - **Codex:** written from the documented flags of its CLI and tested against a stand-in. It has not run against the real Codex yet. Expect to fix a detail, and please report it.
@@ -112,7 +112,7 @@ You can also just say it: "how far is it", "stop", "one more thing: …", "use w
 
 A workflow script starts agents, but cannot see what they do. The office (`hooks/register.js`, a hooks module of the plugin) can. For the agents of a run, and for nobody else in your session, it
 - keeps the register: who works for which part, and what came of it;
-- refuses to open what is closed to that seat, and to change a file its part has not registered;
+- refuses to open what is closed to that seat, to change a file its part has not registered, and to end processes by a name that others on the machine use too;
 - delivers notes to agents that are already working: a note to a team reaches everyone at work in it, an answer whoever asked;
 - tells an agent when its session gets long, before the host cuts it short;
 - measures what the run draws of your week, so that the ceiling is held by what was used and not by what was expected.

@@ -206,7 +206,29 @@ for (const sc of ['trivial', 'race', 'exhaustive', 'staged', 'multi', 'frontier'
 { const { logs, prompts } = await run(engine, 'exhaustive', 'standard', { emptyFrozen: true })
   check('fingerprint: a contract whose fingerprint covers no files is not trusted as a tamper check', logs.some(l => /covers no files/.test(l)) && !/must equal e3b0/.test(prompts['critic:a:r1'] || ''))
   const { prompts: p2 } = await run(engine, 'exhaustive')
-  check('fingerprint: the command is quoted and null-separated (paths with spaces)', /find "\/tmp\/run\/scopes\/a\/contract" -type f -print0 \| sort -z \| xargs -0/.test(p2['contract:a'] || '')) }
+  const said = ((p2['contract:a'] || '').match(/fingerprint with `(.+?)` and return/) || [])[1] || ''
+  check('fingerprint: the path in the command is quoted (it may hold spaces)', said.startsWith('(cd "/tmp/run/scopes/a/contract" && find . -type f '), said)
+  // the command itself: whoever computes it gets the same, from wherever and after the tests have run; an edit still shows
+  const fs = await import('fs'), os = await import('os'), cp = await import('child_process')
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'fp ')), d = path.join(top, 'the contract')
+  const print = (as, cwd = '/') => cp.execSync(said.replace('/tmp/run/scopes/a/contract', as), { cwd, encoding: 'utf8' }).slice(0, 64)
+  fs.mkdirSync(path.join(d, 'data'), { recursive: true }); fs.writeFileSync(path.join(d, 'B test.py'), 'assert True\n'); fs.writeFileSync(path.join(d, 'data', 'a.csv'), '1,2\n')
+  const first = print(d), same = [print(fs.realpathSync(d)), print('./the contract', top)]
+  for (const x of ['__pycache__', '.pytest_cache/v', 'data/__pycache__', '.hypothesis/examples/1f']) { fs.mkdirSync(path.join(d, x), { recursive: true }); fs.writeFileSync(path.join(d, x, 'x.pyc'), 'x') }
+  same.push(print(d))
+  fs.writeFileSync(path.join(d, 'data', 'a.csv'), '1,3\n'); const edited = print(d)
+  fs.writeFileSync(path.join(d, 'data', 'a.csv'), '1,2\n'); fs.mkdirSync(path.join(d, '.conf')); fs.writeFileSync(path.join(d, '.conf', 'x.toml'), 'x'); const added = print(d)
+  fs.rmSync(path.join(d, '.conf'), { recursive: true }); const back = print(d)
+  fs.renameSync(path.join(d, 'B test.py'), path.join(d, 'b.txt')); const renamed = print(d)
+  fs.mkdirSync(path.join(top, 'none')); const none = print(path.join(top, 'none'))
+  fs.rmSync(top, { recursive: true })
+  check('fingerprint: the same for every spelling of the folder and after a test run left its caches', /^[0-9a-f]{64}$/.test(first) && same.every(x => x === first) && back === first, JSON.stringify([first, same, back]))
+  check('fingerprint: an edited, an added (also in a hidden folder) and a renamed file change it', new Set([first, edited, added, renamed]).size === 4, JSON.stringify([first, edited, added, renamed]))
+  check('fingerprint: no files give the hash of empty input, by which the engine knows them', none === cp.execSync('shasum -a 256 < /dev/null', { encoding: 'utf8' }).slice(0, 64) && fs.readFileSync(engine, 'utf8').includes(`EMPTY_SHA = '${none}'`), none)
+  check('checks are tried in their final form before they are frozen', /run every one of them in its final form \(.+?\): on the untouched starting state.+a small right and a small wrong example.+A few minutes are enough/.test(p2['contract:a'] || ''))
+  const everyone = re => ['contract:a', 'solver:a:r1', 'critic:a:r1', 'synthesizer'].every(l => re.test(p2[l] || ''))
+  check('every agent: a process is ended by its number, a script with its children, never by a name others may share', everyone(/End only what you started yourself, by its number .+ its children first \(pkill -P <number>\); never by a name/))
+  check('every agent: what is typed into a search or a form leaves the machine too; $? behind a pipe is that of the filter', everyone(/put into a search query, a web address or a form leaves it too/) && everyone(/Behind a pipe \$\? is the filter's exit code/)) }
 { const { res, logs } = await run(engine, 'exhaustive', 'standard', { throwOn: '^(plan-critic:v1|critic:a:r1|debunk:d:1)$' })
   check('failures: a throwing agent never crashes the run', res && res.synthesis && !logs.some(l => /ERR/.test(l)), logs.filter(l => /ERR/.test(l)).join(' | '))
   check('failures: failed agents are recorded and reach the synthesizer', res.failedAgents.length === 3)
@@ -267,6 +289,8 @@ for (const sc of ['trivial', 'race', 'exhaustive', 'staged', 'multi', 'frontier'
   const table = JSON.parse(fs.readFileSync(path.join(here, '..', 'routing.json'), 'utf8'))
   const canonical = o => JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(x => [x, v[x]])) : v))
   check('routing: the engine fallback table equals routing.json (default profile)', canonical(inEngine) === canonical(table.profiles[table.default]))
+  const own = fs.readFileSync(path.join(here, '..', 'engine', 'crucible-engine.js'), 'utf8').match(/const ENGINE_VERSION = 'v([^']+)'/)[1], plugin = JSON.parse(fs.readFileSync(path.join(here, '..', '.claude-plugin', 'plugin.json'), 'utf8')).version
+  check('version: the plugin carries the one of the engine (who installed it as a plugin gets an update only by that number)', plugin === `${own}.0.0`.split('.').slice(0, 3).join('.'), `engine ${own}, plugin ${plugin}`)
   const bad = Object.entries(table.profiles).flatMap(([n, p]) => JSON.stringify(p.roles).match(/@max/g) ? [n] : [])
   check('routing: no profile uses effort max', !bad.length, bad.join(' ')) }
 { const weakCritic = { roles: { critic: { trivial: 'haiku@low', easy: 'haiku@low', moderate: 'haiku@low', hard: 'haiku@low', frontier: 'haiku@low' } } }

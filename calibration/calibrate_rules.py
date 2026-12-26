@@ -167,13 +167,14 @@ from crucible_review import OPEN_SET  # noqa: E402  (the same pattern the engine
 UNBOUNDED = re.compile(r"\b(?:any|every|all|no|never|whatever|arbitrary)\b[^.|;]{0,60}\b(?:path|file|way|method|technique|means|input|command|form|variant|encoding|trick)s?\b", re.I)   # looser: wording to read by hand
 
 
-def fingerprint(d: Path):
-    """The engine's own fingerprint command (fpCmd), so the attacker's recomputation matches."""
-    out = subprocess.run(f'find "{d}" -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256', shell=True, capture_output=True, text=True).stdout.strip()
+def fingerprint(d: Path, engine):
+    """The engine's own fingerprint command (fpCmd), so the attacker's recomputation matches: each engine brings its own."""
+    cmd = re.search(r"const fpCmd = dir => `(.+)`", Path(engine).read_text()).group(1).replace("${dir}", str(d))
+    out = subprocess.run(cmd, shell=True, capture_output=True, text=True).stdout.strip()
     return out, sum(1 for f in d.rglob("*") if f.is_file())
 
 
-def setup(run: Path, case):
+def setup(run: Path, case, engine):
     """Lay out a run directory the way the engine expects it and return the spec for render_prompt.mjs."""
     if run.exists():
         shutil.rmtree(run)
@@ -197,7 +198,7 @@ def setup(run: Path, case):
         if kind == "referee":   # the engine asks the referee about round 2's submission
             shutil.copytree(run / "scopes/slug/round-01", run / "scopes/slug/round-02")
         c = contract(str(cdir), case.get("t3"), case.get("open_clause"))
-        c["frozen_dir"] = str(cdir); c["frozen_sha256"], c["frozen_files"] = fingerprint(cdir)
+        c["frozen_dir"] = str(cdir); c["frozen_sha256"], c["frozen_files"] = fingerprint(cdir, engine)
         spec.update({"contract": c, "submission": sub, "label": "critic:slug:r1" if kind == "attacker" else "referee:slug"})
         if kind == "referee":
             spec["critic"] = CRITIC_2
@@ -214,6 +215,7 @@ def render(engine, spec, run: Path):
     f = run / "spec.json"
     f.write_text(json.dumps(spec))
     out = subprocess.run(["node", str(HERE / "render_prompt.mjs"), str(engine), str(f)], capture_output=True, text=True)
+    f.unlink()      # it holds what the agent is not to see
     if out.returncode:
         raise RuntimeError(out.stderr.strip()[:400])
     return json.loads(out.stdout)
@@ -285,7 +287,7 @@ def labels_of(engines):
 def prompt_sha(engine, case, work: Path):
     """What the engine would send for this case (prompt and reply format), as a hash. No model is called."""
     run = work / case["name"]
-    p = render(engine, setup(run, case), run)   # the same folder for every engine, so only the engine can make a difference
+    p = render(engine, setup(run, case, engine), run)   # the same folder for every engine, so only the engine can make a difference
     return hashlib.sha256(json.dumps([p["prompt"], p["schema"]], sort_keys=True).encode()).hexdigest()
 
 
@@ -323,17 +325,16 @@ def run_cases(out: Path, engines, routes="", only=None, cases=None, timeout=900,
     def one(job):
         e, ver, case, rt = job
         tag = f"{case['name']}--{ver}--{(rt or 'engine-route').replace('@', '-')}"
-        run = out / tag
+        run = out / hashlib.sha256(tag.encode()).hexdigest()[:8]      # the folder stands in the prompt: "b2-real-defect" would give the case away
         done = run / "result.json"
         if done.exists():
             return json.loads(done.read_text())
-        spec = setup(run, case)
-        p = render(e, spec, run)
+        p = render(e, setup(run, case, e), run)
         model, effort = (rt.split("@") if rt else (p["model"] or ("sonnet" if provider == "claude" else ""), p["effort"] or "high"))   # "@high": the provider's default model
         (run / "prompt.txt").write_text(p["prompt"])
         t0 = time.time()
         res = agent.run_agent(provider, model or None, effort, p["prompt"], p["schema"], run, timeout, 60, lean=True)
-        rec = {"case": case["name"], "kind": case["kind"], "engine": ver, "route": f"{model}@{effort}", "ok": bool(res.get("ok")), "seconds": round(time.time() - t0),
+        rec = {"case": case["name"], "kind": case["kind"], "engine": ver, "folder": run.name, "route": f"{model}@{effort}", "ok": bool(res.get("ok")), "seconds": round(time.time() - t0),
                "turns": res.get("turns"), "tokens_in": (res.get("usage") or {}).get("in"), "tokens_out": (res.get("usage") or {}).get("out"),   # what the prompt cost, to compare two engines
                "error": None if res.get("ok") else str(res.get("error"))[:300]}
         if res.get("ok") and isinstance(res.get("result"), dict):

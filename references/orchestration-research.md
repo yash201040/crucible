@@ -76,7 +76,7 @@ The question was whether crucible can learn something from two others:
 - **AC2 Swarms** by Applied Compute (shown on 22 December 2026): some 70 agents under a lead build and test training environments for hours, from a task board, with a chat, a reporter, a "fixer" and ten agents that only watch the others. A closed beta.
 - **ECC** (github.com/affaan-m/ecc, read at commit 88e768f5, nothing of it run): 72 agents, 329 skills and many hooks for Claude Code, mostly helpers for a single session.
 
-Five reports by separate agents: both sources, what their users and critics found, some 140 papers around the same ideas. Whatever they disagreed on was counted again in the stored transcripts of crucible's own runs (about 780 agents and 45,000 tool calls, nearly all on v4 and v5.0).
+Five reports by separate agents: both sources, what their users and critics found, some 140 papers around the same ideas, of which about 35 were read beyond the abstract. Whatever they disagreed on was counted again in the stored transcripts of crucible's own runs (about 780 agents and 45,000 tool calls, nearly all on v4 and v5.0).
 
 **Neither does the whole better.** Applied Compute has published nothing on how its swarm does against fewer agents; the reason it gives (one agent "would suffer from mode collapse" where there is much to cover) is a claim, and the gains it shows are those of models trained on the data. ECC's one thorough trial, 336 paid sessions, did not establish that its best known hook helps, at 35 to 45% more cost. But both name failures that nobody had counted in crucible's runs. Six were there, or cannot be undone when they come:
 

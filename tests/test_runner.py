@@ -2,12 +2,13 @@
 """Tests of the standalone runner (runner/crucible-runner.mjs) and of the Codex side of scripts/crucible_agent.py.
 No model is called: the runner gets a stand-in agent command, and the Codex adapter a stand-in `codex` binary that
 records how it was called.   python3 tests/test_runner.py"""
-import json, os, stat, subprocess, sys, tempfile, time, unittest
+import atexit, json, os, shutil, stat, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNNER = ROOT / "runner" / "crucible-runner.mjs"
 TMP = Path(tempfile.mkdtemp(prefix="crucible-runner-test-"))
+atexit.register(shutil.rmtree, TMP, ignore_errors=True)
 sys.path.insert(0, str(ROOT / "scripts"))
 import crucible_agent as ca      # noqa: E402
 
@@ -224,12 +225,15 @@ class Codex(unittest.TestCase):
         keep_path, keep_file = os.environ.get("PATH", ""), ca.PROVIDERS_FILE
         os.environ.update({"PATH": f"{FAKE.parent}:{keep_path}", "FAKE_LOG": str(log), "FAKE_MODE": mode})
         ca.PROVIDERS_FILE = TMP / f"providers-{time.time_ns()}.json"
+        own, keep_tmp = TMP / f"tmp-{time.time_ns()}", tempfile.tempdir
+        own.mkdir(); tempfile.tempdir = str(own)
         if cfg is not None:
             ca.PROVIDERS_FILE.write_text(json.dumps({"codex": cfg}))
         try:
             out = ca.run_agent("codex", model, effort, "do the thing", schema, TMP, 30)
         finally:
-            os.environ["PATH"] = keep_path; ca.PROVIDERS_FILE = keep_file
+            os.environ["PATH"] = keep_path; ca.PROVIDERS_FILE = keep_file; tempfile.tempdir = keep_tmp
+        self.assertEqual(list(own.iterdir()), [], "however it ends, an agent leaves no temporary folder behind")
         return out, lines(log) if log.exists() else []
 
     def test_the_command_is_the_documented_headless_one(self):

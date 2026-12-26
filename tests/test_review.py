@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Tests of the review pack (scripts/crucible_review.py) on made-up runs. No model is called and nothing outside a temp
 folder is written.   python3 tests/test_review.py"""
-import json, os, sys, tempfile, unittest
+import atexit, json, os, shutil, sys, tempfile, unittest
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="crucible-review-test-"))
+atexit.register(shutil.rmtree, TMP, ignore_errors=True)
 os.environ["CRUCIBLE_REGISTRY"] = str(TMP / "state" / "registry.jsonl")
 os.environ["CRUCIBLE_PROPOSALS"] = str(TMP / "state" / "proposals")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
@@ -355,7 +356,7 @@ class OwnerFile(unittest.TestCase):
     """expectation.md is the owner's: a review's commit that changes it is undone, the owner's own change is left alone."""
     def setUp(self):
         import subprocess
-        self.repo = Path(tempfile.mkdtemp(prefix="crucible-owner-test-"))
+        self.repo = Path(tempfile.mkdtemp(prefix="crucible-owner-test-")); self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
         self.git = lambda *a: subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *a], capture_output=True, text=True)
         self.git("init", "-q")
         (self.repo / "expectation.md").write_text("only the owner edits this\n"); (self.repo / "code.txt").write_text("a\n")

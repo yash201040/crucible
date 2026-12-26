@@ -16,6 +16,7 @@ Five agents read both, what users and critics found, and some 140 papers around 
 - **The review** counts the hand-ins that dispute a test. Its guide says to count in the stored runs how many agents already keep a rule before the rule goes into a prompt: two ideas of this round fell for that reason.
 - **The fixed cases** (`calibration/calibrate_rules.py`) worked in folders named after the case, so a checker could read "real-defect" in the path of what it was to check. The names say nothing now, and each engine is given the fingerprint by its own command.
 - **The plugin carries the engine's number**, and a test holds the two together: who installed crucible as a plugin gets an update only by that number.
+- **Nothing is left in the temporary folder.** Every Codex agent left a small folder there, and so did every run of the tests: 2,200 in two days on one machine. Both remove theirs now, however an agent ends; only one that is killed in the middle of its work still leaves one.
 
 **Reviewed before release.** One agent who had not seen the work read the change and tried it: ten faults, all mended, and those that a test can hold have one. Among them: ending a script by its number left its children running; advice to use `pipefail` would have made passing test runs look failed; the office took a comment for a command and a path behind `=` or `^` for a bare name; the periodic review could no longer have raised the version by itself.
 

@@ -486,9 +486,11 @@ def run_codex(model, effort, prompt, schema, cwd: Path, timeout, _plain=False, _
     cmd = codex_cmd(exe, model, effort, tmp / "schema.json" if native else None, tmp / "last.txt", cfg, code_mode)
     try:
         r = subprocess.run(cmd + [prompt + (schema_hint(schema) if schema and not native else "")], cwd=str(cwd), capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        text = (tmp / "last.txt").read_text(errors="replace") if (tmp / "last.txt").exists() else ""
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": f"timeout after {timeout}s", "kind": "timeout"}
-    text = (tmp / "last.txt").read_text(errors="replace") if (tmp / "last.txt").exists() else ""
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     usage = _codex_usage(r.stdout or "")
     if r.returncode or not text.strip():
         msg = (r.stderr.strip() or r.stdout.strip())[-400:]

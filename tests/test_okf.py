@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the knowledge bundle about the host and of its tool (scripts/crucible_okf.py). No network, no model.
     python3 tests/test_okf.py"""
-import hashlib, io, json, contextlib, sys, tempfile, unittest
+import hashlib, io, json, contextlib, shutil, sys, tempfile, unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -66,7 +66,7 @@ class TheBundle(unittest.TestCase):
 
 class Build(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="crucible-okf-test-"))
+        self.tmp = Path(tempfile.mkdtemp(prefix="crucible-okf-test-")); self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.stage = self.tmp / "stage"; self.stage.mkdir()
         self.old, k.BUNDLE = k.BUNDLE, self.tmp / "bundle"
         block = lambda path, title: f"=====FILE: {path}=====\n---\ntype: \"Feature\"\ntitle: \"{title}\"\ndescription: \"d\"\norchestration: \"HIGH\"\nmaturity: \"Research Preview\"\nidentifiers:\n  - \"X_VAR\"\nsources:\n  - id: \"p\"\n    resource: \"https://example.invalid/p\"\n---\n\n# What it is\n\nbody\n"
@@ -97,7 +97,7 @@ class Refresh(unittest.TestCase):
     PAGE = lambda self, name, text: f"# {name}\nSource: https://example.invalid/docs/en/{name}\n\n{text}\n"
 
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="crucible-okf-refresh-"))
+        self.tmp = Path(tempfile.mkdtemp(prefix="crucible-okf-refresh-")); self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.old, k.BUNDLE = k.BUNDLE, self.tmp / "bundle"
         (k.BUNDLE / "cat" / "alpha").mkdir(parents=True)
         (k.BUNDLE / "cat" / "alpha" / "c.md").write_text(k.dump_frontmatter(FM) + "\nbody\n")

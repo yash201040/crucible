@@ -2,6 +2,14 @@
 
 Every change to the framework, newest first. Automatic entries come from `crucible-evolve` (run = after one run, periodic = weekly/monthly review) and cite the run and evidence they rest on.
 
+## 2026-12-27 (manual): corrections to what this folder says, no change to the engine
+
+Found while the explainer page was redrawn and its statements were checked against the sources, the engine and the stored runs.
+
+- **The usage of the v6 test runs looked smaller than it is.** The shares of a week in the entries for v6 below are what the runs drew at the time, and until 4 January 2027 usage counts half. In a normal week, from a terminal, the same runs take 1.6 to 2 times as much: at most about 1.5% each, not "less than 1%". The README says so now. The estimates that crucible shows before a run were right: they take the factor of the day into account.
+- **Two studies were quoted wrongly in `references/orchestration-research.md`.** The factors 17.2 and 4.4 of arXiv 2512.08296 measure extra work caused by trouble between agents, not errors let through; failed tasks rose by a factor of 1.1 to 1.3. The fall from 0.89 to 0.35 in arXiv 2611.16526 is one model on one kind of question under forced delegation, not what rewriting a request costs in general. Neither changes a rule of crucible: that every result is checked, and that agents get the user's own words, rests on more than these two figures.
+- The README said that every run ends with notes on the framework. A run of a single part that went well has none. It also says now how to update, and the count of the engine's checks is about 580.
+
 ## 2026-12-26 (manual; asked for by the user): v6.1, what two outside sources showed about our own runs
 
 Asked for by the user: see whether crucible can learn something from the agent swarm that Applied Compute showed on 22 December, and from ECC, a large collection of helpers for Claude Code.

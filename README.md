@@ -34,8 +34,8 @@ They work unattended and can run commands and write files in the folder you star
 
 Version 6.1, December 2026.
 
-- **Tested without a model:** about 590 checks of the engine with scripted agents, 400 random organisations per run of the suite that must break none of its rules, 156 tests of the scripts and 32 of the office. Three reviewers who had not seen the work found 48 faults before the release; each has a test now.
-- **Tested live, in small:** sixteen tasks with a known answer or one that can be checked line by line, among them a broken tool, a training reward that an agent can game, papers and posts that contradict each other, an insurance claim from a folder of bills, a business question whose obvious advice is wrong, a health question, a question each from biology and the stock market, a production line whose owner is sure of the wrong cause, and a booklet made by teams inside a team whose writers may not read each other's papers. They took 3 to 71 agents, one to 84 minutes and less than 1% of a week each, and every answer was right. They also showed faults that the tests had not; `CHANGELOG.md` lists them, and the tests know them now.
+- **Tested without a model:** about 580 checks of the engine with scripted agents, 400 random organisations per run of the suite that must break none of its rules, 156 tests of the scripts and 32 of the office. Three reviewers who had not seen the work found 48 faults before the release; each has a test now.
+- **Tested live, in small:** sixteen tasks with a known answer or one that can be checked line by line, among them a broken tool, a training reward that an agent can game, papers and posts that contradict each other, an insurance claim from a folder of bills, a business question whose obvious advice is wrong, a health question, a question each from biology and the stock market, a production line whose owner is sure of the wrong cause, and a booklet made by teams inside a team whose writers may not read each other's papers. They took 3 to 71 agents, one to 84 minutes and at most about 1.5% of a normal week each, and every answer was right. They also showed faults that the tests had not; `CHANGELOG.md` lists them, and the tests know them now.
 - **Not yet proven:** a large run. The last ones (280 and 302 agents) were made on v4 and v5.0. The first on v6 will show faults that small ones do not.
 - **Codex:** written from the documented flags of its CLI and tested against a stand-in. It has not run against the real Codex yet. Expect to fix a detail, and please report it.
 
@@ -65,6 +65,8 @@ Then ask for crucible by name ("use crucible to …"). Each agent is one `codex 
 { "codex": { "model": "<default model id>", "models": { "haiku": "<small>", "sonnet": "<medium>", "opus": "<large>", "fable": "<large>" },
              "effort": { "xhigh": "high" }, "network": true } }
 ```
+
+**To update:** `git pull` in the folder you cloned. For Codex run the `install` command again as well, because Codex reads a copy of the front desk.
 
 **A plain terminal, without either:** `scripts/crucible_run.py new` and `launch` prepare a run, `runner/crucible-runner.mjs` carries it out with `--provider codex` or `claude`, and `save` takes in the result. `hosts/codex/SKILL.md` shows the commands.
 
@@ -145,7 +147,7 @@ Claude Code gives the agents of a run no tool to start agents. A maker with a ve
 ## How it improves itself
 
 - `expectation.md` is the standard: the owner's own lines on what crucible is for. Only the owner edits it. If you fork crucible, write your own.
-- Every run ends with one agent's notes on what the framework did badly. Nothing changes during or after a run.
+- A run ends with one agent's notes on what the framework did badly; a run of a single part that went well skips them. Nothing changes during or after a run.
 - `/crucible --review` reads the runs you name, or all runs on the current version, the way a person would after a long run (`references/run-audit.md`), with figures computed by code and with what you said after the result. It applies at most five changes, each with evidence a second agent has confirmed, tests, one commit, and one number it should move (`references/expectations.json`). Later reviews measure that number, and a change that did not move it is reworked or taken back. A changed prompt is also tried on small cases with known answers, before and after.
 - `PROTECTED.md` lists what a review may never change by itself. Such findings go to `PROPOSALS.md` for you.
 - `knowledge/claude-code/` holds about 1,680 notes on what the host can do, so that a review looks there before it invents something. `python3 scripts/crucible_okf.py refresh` says what changed since.

@@ -83,16 +83,15 @@ const ASKED = 'Build a tool that runs end to end, the way I would run it, on a r
   check('reflect: launched together with the synthesizer', Math.abs(calls.indexOf('reflector') - calls.indexOf('synthesizer')) === 1)
   const slow = await run(engine, 'exhaustive', 'standard', { delay: l => (l === 'reflector' ? 60 : 0) })
   check('reflect: the check of the reply does not wait for it, and its findings are still recorded', (slow.beside['answer-check'] || []).includes('reflector') && slow.res.reflection.findings.length === 1, (slow.beside['answer-check'] || []).join(' ')) }
-// effort policy set by the user: never max; xhigh only for the attacking side of frontier scopes; attacker never below solver
+// settings chosen by the user on 28 Dec 2026: every agent runs on one of four, Sonnet at low or medium effort and Opus at medium or high;
+// attacker never below solver
+const FOUR = ['sonnet@low', 'sonnet@medium', 'opus@medium', 'opus@high']
 for (const sc of ['trivial', 'race', 'exhaustive', 'staged', 'multi', 'frontier', 'resplit', 'saturate', 'sched', 'own', 'fix', 'stop', 'reg', 'chain']) for (const depth of ['standard', 'max']) {
   const { efforts } = await run(engine, sc, depth)
   const vals = Object.entries(efforts)
   check(`effort ${sc}/${depth}: never max`, !vals.some(([, e]) => e === 'max'))
-  const { res } = await run(engine, sc, depth)
-  const frontier = new Set((res.plan.scopes || []).filter(x => x.difficulty === 'frontier').map(x => x.id))
-  const attackerRole = l => /^(critic|contract|debunk|appeal|repair-check):/.test(l)
-  const okX = ([l, e]) => e !== 'xhigh' || (attackerRole(l) && frontier.has(l.split(':')[1].replace(/--.*/, '')))
-  check(`effort ${sc}/${depth}: xhigh only on frontier attackers`, vals.every(okX), vals.filter(v => !okX(v)).map(([l]) => l).join(' '))
+  const all = await run(engine, sc, depth), other = Object.keys(all.models).filter(l => !FOUR.includes(`${all.models[l]}@${all.efforts[l]}`))
+  check(`settings ${sc}/${depth}: every agent runs on one of the four`, Object.keys(all.models).length > 2 && !other.length, other.map(l => `${l} ${all.models[l]}@${all.efforts[l]}`).join(', '))
   const lvl = { low: 0, medium: 1, high: 2, xhigh: 3, max: 4 }
   const bad = vals.filter(([l, e]) => l.startsWith('critic:') && lvl[e] < lvl[efforts[l.replace('critic:', 'solver:')]])
   check(`effort ${sc}/${depth}: attacker never below solver`, !bad.length, bad.map(([l]) => l).join(' '))
@@ -102,7 +101,7 @@ for (const sc of ['trivial', 'race', 'exhaustive', 'staged', 'multi', 'frontier'
   check(`model ${sc}/${depth}: a weaker model never attacks a stronger one`, !weak.length, weak.join(' '))
 }
 { const { efforts } = await run(engine, 'frontier')
-  check('frontier: solver high, attacker xhigh', efforts['solver:deep:r1'] === 'high' && efforts['critic:deep:r1'] === 'xhigh', JSON.stringify(efforts)) }
+  check('frontier: its maker, its checker and its reviewers all work at high effort', ['solver:deep:r1', 'critic:deep:r1', 'debunk:deep:1', 'debunk:deep:4'].every(l => efforts[l] === 'high'), JSON.stringify(efforts)) }
 // periodic evolve gating: only confirmed, significant, unprotected, budgeted fixes reach the applier
 { const fs = await import('fs')
   const src = fs.readFileSync(path.join(here, '..', 'engine', 'crucible-evolve.js'), 'utf8').replace(/^export const meta/m, 'const meta')
@@ -124,8 +123,8 @@ for (const sc of ['trivial', 'race', 'exhaustive', 'staged', 'multi', 'frontier'
   check('evolve: zero findings ends after one agent', none.findings.length === 0 && !none.applied.length)
   // the run audit (2026-11-19): a review reads each run under review the way a person would, before it selects changes
   const EX = { metric: 'attempts.discarded_share_of_busy', baseline: 0.52, op: '<=', target: 0.3, why: 'w' }
-  const run2 = async (primaryRuns, more = {}) => { const seen = [], prompts = {}
-    const ag = async (prompt, o) => { seen.push(o.label); prompts[o.label] = prompt
+  const run2 = async (primaryRuns, more = {}) => { const seen = [], prompts = {}, settings = {}
+    const ag = async (prompt, o) => { seen.push(o.label); prompts[o.label] = prompt; settings[o.label] = `${o.model}@${o.effort}`
       if (o.label.startsWith('audit:')) return more.auditFails === o.label ? null : { answers: [{ question: 'loops', verdict: 'problem', figures: 'two parts ran ten rounds', note: 'n' }, { question: 'efficiency', verdict: 'fine', figures: 'f', note: 'n' }], leads: [{ title: 'open acceptance bar ' + o.label, stage: 'contract', evidence: [{ path: 'p', locator: 'l', shows: 's' }], cost: '40 agents', recurs: 'yes' }], digest_corrections: ['blocking is 142 not 141'], notes: '' }
       if (o.label === 'reflector') return { findings: [{ ...F('prompt-fix', 'small', false), change_kind: 'prompt', probe: 'case', expect: EX, from_audits: ['big/work: open acceptance bar'] }, { ...F('code-fix', 'small', false), change_kind: 'code', probe: '', expect: { ...EX, metric: '' } }, { ...F('not-applied', 'small', false), change_kind: 'code', expect: EX }],
         expectations: [{ id: 'v5.1-staged-attempts', status: 'met', reason: 'r' }, { status: 'open', reason: 'no id' }], checked_clean: [], notes: '' }
@@ -134,9 +133,10 @@ for (const sc of ['trivial', 'race', 'exhaustive', 'staged', 'multi', 'frontier'
       throw new Error('unexpected ' + o.label) }
     const logs = []
     const res = await new Function('args', 'agent', 'parallel', 'phase', 'log', `return (async () => { ${src} })()`)({ repo: '/tmp/repo', historyPack: '/tmp/pack', primaryRuns, feedback: more.feedback }, ag, parallel, () => {}, m => logs.push(m))
-    return { res, seen, prompts, logs } }
+    return { res, seen, prompts, settings, logs } }
   const R = (name, agents, more = {}) => ({ dir: '/runs/' + name, name, engine: 'v5.1', agents, audit: true, digest: `/tmp/pack/runs/${name}/digest.md`, after: `/tmp/pack/runs/${name}/after-run.md`, ...more })
-  { const { res, seen, prompts } = await run2([R('big', 302), R('small', 9)], { feedback: '/tmp/pack/user-feedback.md' })
+  { const { res, seen, prompts, settings } = await run2([R('big', 302), R('small', 9)], { feedback: '/tmp/pack/user-feedback.md' })
+    check('review: whoever judges or changes the framework works on the strongest setting, whatever the session runs on', Object.keys(settings).length >= 8 && Object.values(settings).every(s => s === 'opus@high'), JSON.stringify(settings))
     check('audit: a large run gets one auditor per lens, a small run one for all', JSON.stringify(seen.filter(l => l.startsWith('audit:'))) === '["audit:big:work","audit:big:answer","audit:big:after","audit:small:all"]', seen.join(' '))
     check('audit: auditors run before the selector', seen.indexOf('reflector') > seen.indexOf('audit:small:all'))
     check('audit: an auditor gets the digest, the rubric, the user\'s words after the run and the feedback file', ['/tmp/pack/runs/big/digest.md', '/tmp/pack/run-audit.md', '/tmp/pack/runs/big/after-run.md', '/tmp/pack/user-feedback.md'].every(x => prompts['audit:big:after'].includes(x)))
@@ -164,9 +164,9 @@ for (const sc of ['trivial', 'race', 'exhaustive', 'staged', 'multi', 'frontier'
 // cost control (2026-11-12, after the first live audit run: attackers always found new ground, so every scope ran to its cap)
 // v5 (2026-11-15): a part that does not converge no longer loops serially. Two rounds at most; then a referee rules on
 // the open findings (when the solver disputes them or each attack opened new ground) and fresh attempts run side by side.
-{ const { res, calls, logs, prompts, models } = await run(engine, 'saturate')
+{ const { res, calls, logs, prompts, models, efforts } = await run(engine, 'saturate')
   check('saturate: two serial rounds at most; then a referee, the repair attempt alone, and only then the other attempts side by side', byId(res, 's').rounds === 5 && byId(res, 's').pairOutcome === 'not_converged' && calls.includes('referee:s') && calls.indexOf('critic:s:r3') < calls.indexOf('solver:s:r4') && calls.indexOf('solver:s:r5') < calls.indexOf('critic:s:r4'), JSON.stringify(byId(res, 's').roundLog))
-  check('saturate: the parallel attempts run one difficulty up, and their attackers are raised with them', models['solver:s:r1'] === 'sonnet' && models['solver:s:r3'] === 'opus' && models['critic:s:r3'] === 'opus', `${models['solver:s:r1']} ${models['solver:s:r3']} ${models['critic:s:r3']}`)
+  check('saturate: the parallel attempts run one difficulty up, and their attackers are raised with them', ['solver:s:r1', 'critic:s:r1', 'solver:s:r3', 'critic:s:r3'].map(l => `${models[l]}@${efforts[l]}`).join(' ') === 'opus@medium opus@medium opus@high opus@high', ['solver:s:r1', 'critic:s:r1', 'solver:s:r3', 'critic:s:r3'].map(l => `${models[l]}@${efforts[l]}`).join(' '))
   check('saturate: each parallel attempt has its own strategy', /Yours: REPAIR/.test(prompts['solver:s:r3']) && /Yours: FRESH START/.test(prompts['solver:s:r4']) && /Yours: CHECK FIRST/.test(prompts['solver:s:r5']))
   check('saturate: a part that still does not converge is caveated, not reviewed as settled', byId(res, 's').final === 'unconverged' && !calls.some(c => c.startsWith('debunk:s:')))
   check('saturate: non-blocking findings do not buy another round', byId(res, 'n').rounds === 1 && byId(res, 'n').final === 'verified', JSON.stringify(byId(res, 'n')))
@@ -279,8 +279,9 @@ for (const sc of ['trivial', 'race', 'exhaustive', 'staged', 'multi', 'frontier'
   check('outage: ordinary agent failures do not pause the run', !res.paused && !!res.synthesis, `paused=${res.paused}`) }
 // v5 (2026-11-15): routing. Each role runs on the model and effort its difficulty calls for, not on the session's model.
 { const { res, models, efforts } = await run(engine, 'exhaustive')
-  check('routing: the model follows difficulty (easy and moderate on sonnet, hard and the orchestration roles on opus)', models['solver:c:r1'] === 'sonnet' && models['solver:d:r1'] === 'sonnet' && models['solver:a:r1'] === 'opus' && models.planner === 'opus' && models.synthesizer === 'opus' && models['fetch:prices'] === 'sonnet', JSON.stringify(models))
-  check('routing: a moderate review panel has one seat on the strongest route', models['debunk:d:1'] === 'opus' && models['debunk:d:2'] === 'sonnet')
+  const on = l => `${models[l]}@${efforts[l]}`
+  check('routing: model and effort follow difficulty (easy on sonnet, moderate on opus at medium effort, hard and the orchestration roles on opus at high)', on('solver:c:r1') === 'sonnet@medium' && on('solver:d:r1') === 'opus@medium' && on('solver:a:r1') === 'opus@high' && on('planner') === 'opus@high' && on('synthesizer') === 'opus@high' && on('fetch:prices') === 'sonnet@medium', JSON.stringify([models, efforts]))
+  check('routing: a moderate review panel has one seat on the strongest route', on('debunk:d:1') === 'opus@high' && on('debunk:d:2') === 'opus@medium', `${on('debunk:d:1')} ${on('debunk:d:2')}`)
   check('routing: no agent inherits the session model on the default table', Object.values(models).every(m => m !== '-'), Object.entries(models).filter(([, m]) => m === '-').map(([l]) => l).join(' '))
   check('routing: the run reports the routes it used', res.routing && res.routing.profile === 'balanced' && Object.keys(res.routing.used).some(k => /^solver\/hard opus@high$/.test(k)), JSON.stringify(res.routing)) }
 { const fs = await import('fs')
@@ -292,10 +293,16 @@ for (const sc of ['trivial', 'race', 'exhaustive', 'staged', 'multi', 'frontier'
   const own = fs.readFileSync(path.join(here, '..', 'engine', 'crucible-engine.js'), 'utf8').match(/const ENGINE_VERSION = 'v([^']+)'/)[1], plugin = JSON.parse(fs.readFileSync(path.join(here, '..', '.claude-plugin', 'plugin.json'), 'utf8')).version
   check('version: the plugin carries the one of the engine (who installed it as a plugin gets an update only by that number)', plugin === `${own}.0.0`.split('.').slice(0, 3).join('.'), `engine ${own}, plugin ${plugin}`)
   const bad = Object.entries(table.profiles).flatMap(([n, p]) => JSON.stringify(p.roles).match(/@max/g) ? [n] : [])
-  check('routing: no profile uses effort max', !bad.length, bad.join(' ')) }
+  check('routing: no profile uses effort max', !bad.length, bad.join(' '))
+  const leaves = v => (typeof v === 'string' ? [v] : Object.values(v).flatMap(leaves)), routes = p => [...new Set(leaves([p.roles, p.relay, p.fallback]))]
+  const strange = Object.entries(table.profiles).flatMap(([n, p]) => routes(p).filter(x => !/^(openrouter|codex):/.test(x) && !FOUR.includes(x.replace(/^session@/, 'opus@'))).map(x => `${n}: ${x}`))
+  check('routing: every profile keeps to the four settings', !strange.length, strange.join(', '))
+  check('routing: the table a run gets when nobody says anything uses all four', FOUR.every(x => routes(table.profiles.balanced).includes(x)), routes(table.profiles.balanced).join(' '))
+  const raised = Object.entries(table.profiles).filter(([n]) => n !== 'session').flatMap(([n, p]) => ['trivial', 'easy', 'moderate', 'hard', 'frontier'].flatMap(d => ['critic', 'debunker'].flatMap(r => [].concat(p.roles[r][d] || []).filter(x => { const [m, e] = p.roles.solver[d].split('@'), [m2, e2] = x.split('@'), lv = ['low', 'medium', 'high']; return p.rank[m2] < p.rank[m] || lv.indexOf(e2) < lv.indexOf(e) }).map(x => `${n}/${r}/${d}: ${x}`))))
+  check('routing: no profile names a checker below its maker (the engine would run another than the table says)', !raised.length, raised.join(', ')) }
 { const weakCritic = { roles: { critic: { trivial: 'haiku@low', easy: 'haiku@low', moderate: 'haiku@low', hard: 'haiku@low', frontier: 'haiku@low' } } }
   const { models, efforts } = await run(engine, 'exhaustive', 'standard', { routing: weakCritic })
-  check('routing: a table that puts a weaker model or a lower effort on the attacking side is corrected in code', models['critic:a:r1'] === 'opus' && models['critic:d:r1'] === 'sonnet' && efforts['critic:d:r1'] === 'medium' && efforts['critic:a:r1'] === 'high', `${models['critic:a:r1']}@${efforts['critic:a:r1']} ${models['critic:d:r1']}@${efforts['critic:d:r1']}`) }
+  check('routing: a table that puts a weaker model or a lower effort on the attacking side is corrected in code', ['a', 'd', 'c'].map(u => `${models[`critic:${u}:r1`]}@${efforts[`critic:${u}:r1`]}`).join(' ') === 'opus@high opus@medium sonnet@medium', ['a', 'd', 'c'].map(u => `${models[`critic:${u}:r1`]}@${efforts[`critic:${u}:r1`]}`).join(' ')) }
 { const fs = await import('fs')
   const session = JSON.parse(fs.readFileSync(path.join(here, '..', 'routing.json'), 'utf8')).profiles.session
   const { models, efforts } = await run(engine, 'exhaustive', 'standard', { routing: session })
@@ -303,18 +310,21 @@ for (const sc of ['trivial', 'race', 'exhaustive', 'staged', 'multi', 'frontier'
 { let threw = false; try { await run(engine, 'trivial', 'standard', { routing: { roles: { planner: 'opus@max' } } }) } catch (e) { threw = /max is never used/.test(e.message) }
   check('routing: a route with effort max is refused', threw) }
 // other providers: a role routed to Codex or OpenRouter runs behind a relay agent; its result is accepted only with a matching checksum
-{ const mixed = { rank: { haiku: 1, sonnet: 2, opus: 3, 'openai/gpt-6.1-terra': 2 }, roles: { critic2: { moderate: 'openrouter:openai/gpt-6.1-terra@high' } } }
+{ const fs = await import('fs'), real = JSON.parse(fs.readFileSync(path.join(here, '..', 'routing.json'), 'utf8')).profiles.mixed
+  const own = await run(engine, 'exhaustive', 'standard', { routing: real, sessionId: 'sess-1' })
+  check('relay: the profile with a second checker from outside really starts it (the maker of those parts is no stronger than it)', own.relays.some(r => r.label === 'critic2:d:r1' && r.model === 'google/gemini-4-hydrogen') && own.models['solver:d:r1'] === 'sonnet', JSON.stringify(own.relays.map(r => [r.label, r.model])))
+  const mixed = { rank: { haiku: 1, sonnet: 2, opus: 3, 'openai/gpt-6.1-terra': 2 }, roles: { solver: real.roles.solver, critic2: { moderate: 'openrouter:openai/gpt-6.1-terra@high' } } }
   const ok = await run(engine, 'exhaustive', 'standard', { routing: mixed, sessionId: 'sess-1' })
-  check('relay: a second attacker from another provider runs beside the first, behind a cheap relay agent', ok.relays.some(r => r.label === 'critic2:d:r1' && r.provider === 'openrouter' && r.model === 'openai/gpt-6.1-terra' && r.effort === 'high' && r.relayModel === 'haiku') && ok.calls.includes('critic:d:r1') && ok.res.routing.relayed.ok > 0 && ok.res.routing.relayed.failed === 0, JSON.stringify(ok.res.routing.relayed))
+  check('relay: a second attacker from another provider runs beside the first, behind a cheap relay agent', ok.relays.some(r => r.label === 'critic2:d:r1' && r.provider === 'openrouter' && r.model === 'openai/gpt-6.1-terra' && r.effort === 'high' && r.relayModel === 'sonnet') && ok.calls.includes('critic:d:r1') && ok.res.routing.relayed.ok > 0 && ok.res.routing.relayed.failed === 0, JSON.stringify(ok.res.routing.relayed))
   check('relay: the relay is told how to find its spec (marker and session id)', /crucible_agent\.py relay --marker CRUCIBLE-RELAY-[0-9a-f]{8}-critic2-d-r1 --session sess-1/.test((ok.relays.find(r => r.label === 'critic2:d:r1') || {}).prompt || ''))
   check('relay: results merge with the first attacker and the part is still decided by code', byId(ok.res, 'd').final === 'debunked')
   const bad = await run(engine, 'exhaustive', 'standard', { routing: mixed, relay: 'corrupt' })
-  check('relay: a result whose checksum does not match is discarded and the Claude route answers instead', bad.res.routing.relayed.failed > 0 && bad.res.routing.relayed.ok === 0 && bad.logs.some(l => /did not match its checksum/.test(l)) && bad.models['critic2:d:r1'] === 'sonnet', JSON.stringify(bad.res.routing.relayed))
+  check('relay: a result whose checksum does not match is discarded and the Claude route answers instead', bad.res.routing.relayed.failed > 0 && bad.res.routing.relayed.ok === 0 && bad.logs.some(l => /did not match its checksum/.test(l)) && bad.models['critic2:d:r1'] === 'opus', JSON.stringify(bad.res.routing.relayed))
   const dead = await run(engine, 'exhaustive', 'standard', { routing: mixed, relay: 'fail' })
   check('relay: a failed provider falls back to the Claude route and the run goes on', dead.res.routing.relayed.failed > 0 && !!dead.res.synthesis && !dead.res.paused && dead.logs.some(l => /out of credit/.test(l))) }
 { const unranked = { roles: { critic: { moderate: 'openrouter:some/unknown-model@high' } } }
   const { relays, models } = await run(engine, 'exhaustive', 'standard', { routing: unranked })
-  check('relay: a model without a strength rank is never put on the attacking side', !relays.length && models['critic:d:r1'] === 'sonnet') }
+  check('relay: a model without a strength rank is never put on the attacking side', !relays.length && models['critic:d:r1'] === 'opus') }
 { const fs = await import('fs'); const cp = await import('child_process'); const os = await import('os')
   const src = fs.readFileSync(engine, 'utf8')
   const ckOf = new Function(src.match(/const canon = [\s\S]*?\nconst ckOf = .*\n/)[0] + 'return ckOf')()

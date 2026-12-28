@@ -2,6 +2,8 @@
 // of the week they gave it, how long it takes. And a part that is not to know what they guess does not learn it.
 // Called from run.mjs; no model is called. Every check here failed on the engine as it was before the third review.
 import fs from 'fs'
+import os from 'os'
+import path from 'path'
 import { run } from './mock.mjs'
 import { unit, planOf } from './organisation.mjs'
 
@@ -88,11 +90,56 @@ export async function promises(engine, check) {
     const p = x.prompts['solver:b:r3'] || ''
     check('repair: the attempt that repairs is shown every finding that stands, and which of them decide', /Yours: REPAIR/.test(p) && /o1 \(priority P1/.test(p) && /o2 \(priority P2, does not block acceptance\)[^\n]*\n[^\n]*the unit of the second table is missing/.test(p) && /only where the fix is small and certain/.test(p), (/FINDINGS about[\s\S]{0,600}/.exec(p) || [x.calls.join(' ')])[0]) }
 
-  // ── a part that puts others' results together is not made by the smallest model (live on 2026-12-24: three rounds on the user's file) ──
+  // ── the four settings the owner chose on 28 Dec 2026: an easy part is made on one model and checked on the stronger one ──
+  { const x = await go(planOf([unit('a'), unit('m', { difficulty: 'moderate' }), unit('b')])), on = l => `${x.models[l]}@${x.efforts[l]}`
+    const got = ['solver:a:r1', 'critic:a:r1', 'debunk:a:1', 'solver:m:r1', 'critic:m:r1', 'debunk:m:1', 'debunk:m:2'].map(on).join(' ')
+    check('models: who makes, checks and reviews an easy and a moderate part', got === 'sonnet@medium opus@medium opus@medium opus@medium opus@medium opus@high opus@medium', got) }
+
+  // ── a part that puts others' results together is not made on the lowest setting (live on 2026-12-24: three rounds on the user's file) ──
   { const { economy, balanced } = JSON.parse(fs.readFileSync(new URL('../routing.json', import.meta.url), 'utf8')).profiles
     const plan = planOf([unit('a'), unit('b'), unit('one', { depends_on: ['a'] }), unit('file', { depends_on: ['a', 'b'], writes: ['/repo/plan.md'] })])
-    const m = (await go(plan, [], 'standard', { routing: economy })).models, n = (await go(plan, [], 'standard', { routing: balanced })).models
-    check('models: whoever puts the results of other parts together is no weaker than the maker of a moderate part', m['solver:a:r1'] === 'haiku' && m['solver:one:r1'] === 'haiku' && m['solver:file:r1'] === 'sonnet' && n['solver:file:r1'] === 'sonnet' && n['solver:a:r1'] === 'sonnet', JSON.stringify([m['solver:a:r1'], m['solver:one:r1'], m['solver:file:r1'], n['solver:file:r1']])) }
+    const on = async t => { const x = await go(plan, [], 'standard', { routing: t }); return ['a', 'one', 'file'].map(u => `${x.models[`solver:${u}:r1`]}@${x.efforts[`solver:${u}:r1`]}`).join(' ') }
+    const m = await on(economy), n = await on(balanced)
+    check('models: whoever puts the results of other parts together is no weaker than the maker of a moderate part', m === 'sonnet@low sonnet@low sonnet@medium' && n === 'sonnet@medium sonnet@medium opus@medium', `${m} | ${n}`)
+    // a further attempt goes one step up from the maker that failed, also where that maker was raised (found by a reviewer on 28 Dec 2026: it went down)
+    const no = [[/^critic:file/, () => ({ ...holds, verdict: 'major_issues', objections: [{ id: 'o1', severity: 'major', blocks_acceptance: true, status: 'confirmed', where: 'w', class: 'behaviour', issue: 'i', evidence: 'e', failing_check: 'f' }] })], [/^referee:/, () => ({ rulings: [{ id: 'o1', ruling: 'upheld', check_executed: true, reason: 'r' }], repairable: true })]]
+    const z = await go(plan, no, 'standard', { routing: balanced }), made = Object.keys(z.models).filter(l => /^solver:file:/.test(l)).sort().map(l => `${z.models[l]}@${z.efforts[l]}`)
+    check('models: a further attempt is made one step above the maker that failed', made.length > 2 && made.slice(0, 2).every(x => x === 'opus@medium') && made.slice(2).every(x => x === 'opus@high'), made.join(' ')) }
+
+  // ── found by a review on 28 Dec 2026: who makes a further attempt, who checks what was mended, and what each of them is priced and booked at ──
+  { const table = JSON.parse(fs.readFileSync(new URL('../routing.json', import.meta.url), 'utf8')).profiles, { balanced } = table, own = roles => ({ ...balanced, roles: { ...balanced.roles, ...roles } })
+    const wrong = { ...holds, verdict: 'major_issues', objections: [{ id: 'o1', severity: 'major', blocks_acceptance: true, status: 'confirmed', where: 'w', class: 'behaviour', issue: 'i', evidence: 'e', failing_check: 'f' }] }
+    const upheld = [/^referee:/, () => ({ rulings: [{ id: 'o1', ruling: 'upheld', check_executed: true, reason: 'r' }], repairable: true })], never = [[/^critic2?:a/, () => wrong], upheld], mend = [/^debunk:a/, () => ({ core_verdict: 'core_holds', core_argument: 'a', fixable_flaws: ['f'], material_flaws: ['f'], checks_run: [], confidence: 0.8 })]
+    const on = (x, l) => `${x.models[l]}@${x.efforts[l]}`, made = (x, k = 'solver') => Object.keys(x.models).filter(l => l.startsWith(`${k}:a:r`)).sort((p, q) => +p.split(':r')[1] - +q.split(':r')[1]).map(l => on(x, l)), one = (difficulty, more = {}) => planOf([unit('a', { difficulty, ...more }), unit('b')])
+    const steps = async (t, ...levels) => { const out = []; for (const d of levels) { const m = made(await go(one(d), never, 'standard', { routing: t, sessionId: 's' })); out.push(`${[...new Set(m.slice(0, 2))]} > ${[...new Set(m.slice(2))]}`) } return out.join(', ') }
+    const got = {}; for (const [n, t] of Object.entries(table)) got[n] = await steps(t, 'easy', 'moderate', 'hard')
+    const usual = 'sonnet@medium > opus@medium, opus@medium > opus@high, opus@high > opus@high'
+    check('models: a further attempt gets the next setting the table really has, never the one that failed while there is a stronger one', JSON.stringify(got) === JSON.stringify({ balanced: usual, thorough: usual, session: '-@medium > -@high, -@medium > -@high, -@high > -@high', economy: 'sonnet@low > sonnet@medium, sonnet@medium > opus@medium, opus@medium > opus@high', mixed: 'sonnet@medium > opus@high, sonnet@medium > opus@high, opus@high > opus@high' }), JSON.stringify(got))
+    const down = await steps(own({ solver: { ...balanced.roles.solver, easy: 'fable@high' } }), 'easy')
+    check('models: on a table that makes easy parts on a stronger model than moderate ones, no further attempt goes down', down === 'fable@high > fable@high', down)
+    const two = { shape: 'estimate', seats: [{ who: 'a', approach: 'x' }, { who: 'b', approach: 'y' }], why: 'w' }, seats = await go(one('easy', two), never), late = made(seats), next = made(await go(one('easy', { ...two, resume_from_round: 1, prior_state: 'p' })))
+    check('models: nor below whoever joined the parts, in this session or in an earlier one', on(seats, 'join:a:r1') === 'opus@high' && late.length > 1 && late.every(x => x === 'opus@high') && made(seats, 'critic').every(x => x === 'opus@high') && next.join() === 'opus@high', `${on(seats, 'join:a:r1')} ${late} | ${next}`)
+    const fixed = await go(one('moderate'), [mend], 'standard', { routing: own({ repair: 'opus@high' }) })
+    check('models: whoever checks a repair is no weaker than whoever made it, on a table that repairs at a higher setting too', on(fixed, 'solver:a:r1') === 'opus@medium' && on(fixed, 'repair:a') === 'opus@high' && on(fixed, 'repair-check:a') === 'opus@high', ['solver:a:r1', 'repair:a', 'repair-check:a'].map(l => on(fixed, l)).join(' '))
+    // a copy of the engine that says what it prices before a run and what it books while it runs: role, difficulty, setting, share of a week
+    const spots = [['const more = (t, role, k, tn, light, on) => (', "k > 0 && log(['PRICED', role, tn, (r => `${r.model}@${r.effort}`)(on || eff(role, tn)), pctOf(role, tn, light, on).toFixed(5)].join(' ')), "], ["  if (REPLAY.has(id)) {", '']], src = fs.readFileSync(engine, 'utf8'), copy = path.join(os.tmpdir(), `crucible-priced-${process.pid}.js`)
+    check('price: the test finds the two places it listens at', spots.every(([s]) => src.split(s).length === 2))
+    fs.writeFileSync(copy, src.replace(spots[0][0], () => spots[0].join('')).replace(spots[1][0], () => "  log(['BOOKED', role, on, `${rest.model}@${rest.effort}`, exp.toFixed(5)].join(' '))\n" + spots[1][0]))
+    const books = async (plan, answers, routing) => { const x = await run(copy, 'org', 'standard', { noReflect: true, plan, answers: [...answers, ...fine], sessionId: 's', ...(routing ? { routing } : {}) }), all = k => [...new Set(x.logs.filter(l => l.startsWith(`${k} `)).map(l => l.slice(7)))], priced = all('PRICED'); return { booked: all('BOOKED'), off: all('BOOKED').filter(l => !priced.includes(l)) } }
+    const third = [[/^critic:a:r[12]$/, () => wrong], upheld, mend], cases = {   // no other part has the difficulty of the one that is looked at
+      'a moderate part with a further attempt and a repair': [one('moderate'), third], 'an easy part that puts two others together': [planOf([unit('b', { difficulty: 'trivial' }), unit('c', { difficulty: 'trivial' }), unit('a', { depends_on: ['b', 'c'] })]), third],
+      'a part with seats': [one('moderate', { shape: 'find', seats: [{ who: 'a', approach: 'x' }, { who: 'b', approach: 'y' }], why: 'w' }), third], 'a team': [planOf([unit('a', { team: true, difficulty: 'hard', why: 'w' }), unit('p', { parent: 'a' }), unit('q', { parent: 'a', difficulty: 'trivial' })]), third],
+      'a table with checkers below their maker': [one('moderate'), third, own({ critic: 'sonnet@low', debunker: 'sonnet@low' })] }
+    const off = []; for (const [name, c] of Object.entries(cases)) { const b = await books(...c); if (b.off.length || b.booked.length < 8) off.push(`${name}: ${b.off.join('; ') || `only ${b.booked.length} booked`}`) }
+    check('price: every agent was priced, before the run, at the setting and the share it is booked at', !off.length, off.join(' | '))
+    const back = await books(planOf([unit('a', { difficulty: 'hard', writes: ['/repo/x'] }), unit('b')]), [[/^critic:a:r/, (p, l) => (/r[12]$/.test(l) ? wrong : { ...wrong, verdict: 'refuted' })], upheld, [/^solver:a/, (p, l) => claim(l, { files_changed: ['/repo/x'] })]])
+    check('price: whoever puts files back is booked as the small agent it is', back.booked.some(l => /^repair trivial /.test(l)) && !back.booked.some(l => /^repair hard /.test(l)), back.booked.join('; '))
+    fs.unlinkSync(copy) }
+
+  // ── whoever rules is on the strongest setting: the referee, and whoever rules on a refutation ──
+  { const all = JSON.parse(fs.readFileSync(new URL('../routing.json', import.meta.url), 'utf8')).profiles, refute = [[/^debunk:/, () => ({ core_verdict: 'core_refuted', core_argument: 'a', fixable_flaws: [], material_flaws: [], checks_run: [], confidence: 0.8 })], [/^appeal:/, () => ({ per_refutation: [{ n: 1, verdict: 'DISAGREE_EVIDENCE', reason: 'r' }], flaws_standing: [] })]], got = []
+    for (const [n, t] of Object.entries(all)) { const x = await go(planOf([unit('a'), unit('b', { difficulty: 'moderate' })]), refute, 'standard', { routing: t }); got.push(`${n} ${['a', 'b'].map(u => `${x.models[`appeal:${u}`] || 'session'}@${x.efforts[`appeal:${u}`]}`).join(' ')}`) }
+    check('models: a ruling on a refutation comes from the strongest setting, in every profile', got.length === 5 && got.every(g => g === (/^session/.test(g) ? 'session -@high -@high' : `${g.split(' ')[0]} opus@high opus@high`)), got.join(' | ')) }
 
   // ── work in stages: the price names what is still to be planned ──
   { const one = planOf([unit('look', { shape: 'find', difficulty: 'moderate', why: 'w' }), unit('try')], { horizon: 'multi_layer' })
@@ -115,7 +162,21 @@ export async function promises(engine, check) {
     for (const d of tiers) shown.push((await priced(of(d))).cost.estimate.weeklyPct)
     check('price: small work is shown as cheap, hard work as dear', shown[0] > 0 && shown[0] < 0.1 && shown.every((x, i) => !i || x > 2 * shown[i - 1]), JSON.stringify(shown))
     const [easy, hard] = [await go(of('easy')), await go(of('hard'))].map(x => x.res.meter.expected / x.calls.length)
-    check('price: while a run goes on its agents are counted at the price of their part', hard > 3 * easy, JSON.stringify([easy, hard])) }
+    check('price: while a run goes on its agents are counted at the price of their part', hard > 3 * easy, JSON.stringify([easy, hard]))
+    // the same work on each of the four settings, in the order of what it was measured to draw (references/orchestration-research.md, 28 December 2026)
+    const table = JSON.parse(fs.readFileSync(new URL('../routing.json', import.meta.url), 'utf8')).profiles.balanced, four = ['sonnet@low', 'sonnet@medium', 'opus@medium', 'opus@high'], cost = []
+    for (const r of four) { const all = Object.fromEntries([...tiers, 'frontier'].map(d => [d, r])); cost.push((await priced(of('moderate'), 'standard', { routing: { ...table, roles: { ...table.roles, solver: all, critic: all, debunker: all } } })).cost.estimate.weeklyPct) }
+    check('price: it follows the model and the effort a part is given', cost.every((x, i) => !i || x > cost[i - 1]) && cost[3] > 2 * cost[0], JSON.stringify(cost))
+    // two figures are held fast, so that a slip in the tables shows: parts on the very settings that the stored agents had cost what those drew
+    const { thorough } = JSON.parse(fs.readFileSync(new URL('../routing.json', import.meta.url), 'utf8')).profiles, was = [(await priced(of('hard'), 'standard')).cost.estimate.weeklyPct, (await priced(of('moderate'), 'standard', { routing: thorough })).cost.estimate.weeklyPct]
+    check('price: a part on the settings of the runs that were measured costs what those drew', was[0] > 4.05 && was[0] < 4.35 && was[1] > 1.6 && was[1] < 1.85, JSON.stringify(was))
+    const on = async (r, ...say) => { const same = Object.fromEntries([...tiers, 'frontier'].map(d => [d, r])); return (await go(of('moderate'), say, 'standard', { routing: { ...table, roles: { ...table.roles, solver: same, critic: same, debunker: same } } })).res.meter.expected }
+    const [low, high] = [await on('sonnet@low'), await on('opus@high')]
+    check('price: a running agent is counted at the setting it runs on', high > 2 * low, JSON.stringify([low, high]))
+    // every maker and checker on one setting: then a further attempt costs what a round of the main attempt costs, and the referee
+    const until = k => [/^critic:a:r(\d+)$/, (p, l) => (+/r(\d+)$/.exec(l)[1] < k ? { ...holds, verdict: 'major_issues', objections: [{ id: 'o1', severity: 'major', blocks_acceptance: true, status: 'confirmed', where: 'w', class: 'behaviour', issue: 'i', evidence: 'e', failing_check: 'f' }] } : holds)]
+    const [once, twice, thrice] = [await on('opus@high', until(1)), await on('opus@high', until(2)), await on('opus@high', until(3))]
+    check('price: a further attempt is counted as work on its own part, not on a harder one', thrice - twice > twice - once && thrice - twice < 1.4 * (twice - once), JSON.stringify([once, twice, thrice])) }
 
   // ── much to think is not much to read (live on 2026-12-24: shown at 4% and four to twelve hours, took 0.33% and 20 minutes) ──
   { const of = (...marks) => planOf(marks.map((light, i) => unit('abc'[i], { difficulty: 'hard', ...(light === undefined ? {} : { light }) }))), many = { host: { max_live: 64 } }

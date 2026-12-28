@@ -3,7 +3,8 @@
 
   python3 build_model_map.py <research-dir> <openrouter-models.json> <calibration-dir> [<calibration-dir> ...]
 
-Inputs: the two research files of 2026-11-15 (B1 coding/agentic/review benchmarks, B2 intelligence/speed/price), a dump of
+Inputs: the two research files of 2026-11-15 (B1 coding/agentic/review benchmarks, B2 intelligence/speed/price), a third with
+complete rows of models that came later (B3, optional; 2026-12-28: the 5.6 models at each effort), a dump of
 https://openrouter.ai/api/v1/models (prices, context), and calibration result folders. Numbers are copied, never filled
 in: a missing value stays null, and every benchmark score keeps its source and source type.
 """
@@ -17,8 +18,8 @@ orm = {m["id"]: m for m in json.loads(or_file.read_text())["data"]}
 
 # name in the research files -> (OpenRouter id, Claude Code alias, Codex CLI id)
 IDS = {
-    "Claude Fable 5.2": ("anthropic/claude-fable-5.2", "fable", None), "Claude Opus 5.5": ("anthropic/claude-opus-5.5", "opus", None),
-    "Claude Sonnet 5.5": ("anthropic/claude-sonnet-5.5", "sonnet", None), "Claude Haiku 5.5": ("anthropic/claude-haiku-5.5", "haiku", None),
+    "Claude Fable 5.2": ("anthropic/claude-fable-5.2", "fable", None), "Claude Opus 5.5": ("anthropic/claude-opus-5.5", None, None),
+    "Claude Sonnet 5.5": ("anthropic/claude-sonnet-5.5", None, None), "Claude Haiku 5.5": ("anthropic/claude-haiku-5.5", "haiku", None),
     "Gemini 4 Carbon": ("google/gemini-4-carbon", None, None), "Gemini 4 Argon": ("google/gemini-4-argon", None, None), "Gemini 4 Hydrogen": ("google/gemini-4-hydrogen", None, None),
     "GPT-6.1 Sol": ("openai/gpt-6.1-sol", None, "gpt-6.1-sol"), "GPT-6.1 Terra": ("openai/gpt-6.1-terra", None, "gpt-6.1-terra"),
     "GPT-6 Astra": (None, None, "gpt-6-astra"), "GPT-6 Luna": (None, None, "gpt-6-luna"),
@@ -32,9 +33,9 @@ key_of = {norm(k): k for k in IDS}
 
 # what each model is fit for in crucible: my reading of the evidence below it (sources in the scores and in the notes file)
 FIT = {
-    "Claude Opus 5.5": "Planner, plan critic, completeness, strategist, synthesizer, referee; solver and attacker of hard and frontier parts. Strongest reviewer measured (Macroscope 83.9 at max effort; Qodo F1 56.8). At low effort it is below Sonnet at high (AA index 35 vs 42): do not use opus@low.",
-    "Claude Sonnet 5.5": "Solver and attacker of trivial, easy and moderate parts; reflector; data fetcher. Close to Opus on agentic coding (Terminal-Bench 4.1 63.9 vs 65.8) at half the price and 1.4x the speed. In calibration: fastest of all at low and medium effort, every probe passed.",
-    "Claude Haiku 5.5": "Relay agent; solver of trivial and easy parts in the economy profile. Weak on long agentic work (Terminal-Bench 4.0 39.2, vendor) and it over-flags as a fact checker (30 correct sentences flagged where Opus flagged 0, one test): never the attacker. In calibration at high effort it passed every probe but wrote about 5x the output of Sonnet and was slower.",
+    "Claude Opus 5.5": "Replaced by 5.6 behind the same name in December 2026.",
+    "Claude Sonnet 5.5": "Replaced by 5.6 behind the same name in December 2026. Made moderate parts until v6.2.",
+    "Claude Haiku 5.5": "No place in the table since v6.2, when the owner chose four settings of Sonnet and Opus. Before: relay agent, and maker of trivial and easy parts in the economy profile. Weak on long agentic work (Terminal-Bench 4.0 39.2, vendor), and it over-flags as a fact checker (30 correct sentences flagged where Opus flagged 0, one test).",
     "Claude Fable 5.2": "Strongest model (AA 64.6), on its own subscription meter (up to half the weekly limit on Max, then paid credits) and at twice Opus's API price. Not in any default route: use the session profile for a run that should have it everywhere.",
     "Gemini 4 Carbon": "Another family at Opus's level (AA 60.0 vs 59.1), but at high effort through OpenRouter one small review took 7.5 minutes and $0.33 (calibration, one run): too slow and dear for a routine second check. Untested at lower effort.",
     "Gemini 4 Hydrogen": "Second attacker for moderate parts in the mixed profile: another family at Sonnet's level (AA 53.9); 9 of 9 review probes right in calibration, including accepting the correct submission that tempts a reviewer to invent a stricter bar. About 40 s and $0.07 a check through OpenRouter (Sonnet: 12-18 s).",
@@ -85,14 +86,18 @@ for name, e in models.items():
            "price_usd_per_mtok": {"in": price(pr.get("prompt")), "out": price(pr.get("completion")), "source": "openrouter.ai/api/v1/models, 2026-11-15"} if o else None,
            "context_tokens": (o or {}).get("context_length"), "speed_tokens_per_s": e.get("speed_tokens_per_s"),
            "fit": FIT.get(k), "scores": e["scores"]}
-    routes = {c: v for c, v in cal.items() if (alias and re.match(rf"^claude:{alias}@", c)) or (oid and c.startswith(f"openrouter:{oid}@"))}
+    was = alias or {"Claude Opus 5.5": "opus", "Claude Sonnet 5.5": "sonnet"}.get(k)   # what the short name stood for when it was calibrated
+    routes = {c: v for c, v in cal.items() if (was and re.match(rf"^claude:{was}@", c)) or (oid and c.startswith(f"openrouter:{oid}@"))}
     if routes:
         row["calibration"] = routes
     if e.get("notes"):
         row["notes"] = e["notes"]
     out.append(row)
+b3 = research / "B3-by-effort.json"
+later = json.loads(b3.read_text())["rows"] if b3.exists() else []
+out = [r for r in out if r["name"] not in {x["name"] for x in later}] + later
 rank = {"frontier": 0, "mid": 1, "fast": 2}
-aa = lambda r: -(r["scores"].get("AA_Intelligence_Index", {}).get("score") or 0)
+aa = lambda r: -(r["scores"].get("AA_Intelligence_Index", {}).get("score") or r.get("by_effort", {}).get("high", {}).get("AA_Intelligence_Index") or 0)
 out.sort(key=lambda r: (0 if r["fit"] else 1, rank.get(r["tier"], 3), aa(r)))
 doc = {
     "as_of": time.strftime("%Y-%m-%d"),
@@ -100,7 +105,8 @@ doc = {
     "caveats": [
         "Most benchmark numbers are vendor-reported or come from aggregators (see each score's source_type); compare models only within one benchmark and one scaffold.",
         "The Artificial Analysis index and speed figures were read through an aggregator page; effort labels on that page were partly inferred.",
-        "Anthropic does not publish how much of a subscription limit each model draws. The weights in routing.json follow API prices, which is a guess.",
+        "The index of the 5.6 rows (by_effort) is version 5.1 of the same index and not comparable with the figures of the older rows.",
+        "Anthropic does not publish how much of a subscription limit each model draws. Where the weights in routing.json come from: references/orchestration-research.md, last section.",
         "Calibration probes are a floor test (12 small tasks): every model passed nearly all of them, so they show speed, cost and robustness, not which strong model is better.",
     ],
     "system_one_models": b2.get("system_one_models"),

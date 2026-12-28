@@ -106,7 +106,14 @@ export async function nothingLost(engine, check) {
     const here = { home: '/home/u', cwd: '/repo' }
     const s = await go(planOf([unit('w', { writes: ['~/site', '/tmp/shared/', '/repo/src'] }), unit('v', { writes: ['/home/u/site/a.html'] })]), [[/^solver:w/, () => claim('done', { files_changed: ['src/p.js', './src/../src/q.js', '/home/u/site/b.html', '/private/tmp/shared/x', 'other/r.js'] })]], 'standard', here)
     check('files: one path is one path, however an agent spells it', of(s, 'w').writeBreaches.join() === '/repo/other/r.js' && of(s, 'w').filesChanged.includes('/repo/src/p.js'), of(s, 'w').writeBreaches.join(' '))
-    check('files: two spellings of one path are seen as an overlap', s.res.plan.scopes.some(x => x.after.length), JSON.stringify(s.res.plan.writeOrder)) }
+    check('files: two spellings of one path are seen as an overlap', s.res.plan.scopes.some(x => x.after.length), JSON.stringify(s.res.plan.writeOrder))
+    // Seen on 28 December 2026: a maker said honestly that it had deleted /tmp/x_*.py, which nobody can undo. Its checker was
+    // content, code blocked it round after round, and a whole further attempt was made. Such a folder is nobody's part.
+    const left = async (files, writes = [], cwd = '/repo') => { const x = await go(planOf([unit('w', { writes: ['/repo/src'] }), unit('v', { writes })]), [[/^solver:w/, () => claim('done', { files_changed: ['/repo/src/a.js', ...files] })]], 'standard', { home: '/home/u', cwd }); return { x, w: of(x, 'w') } }
+    const own = await left(['/private/tmp/x_*.py', '/var/folders/4z/k/T/run.log'])
+    check('files: what a part left or deleted in a folder for temporary files does not block it, and its checker is told', own.w.writeBreaches.length === 0 && own.w.rounds === 1 && own.w.final === 'verified' && /changed outside the run directory: \/repo\/src\/a\.js; \/tmp; \/var\/folders\/4z\/k\/T\/run\.log\./.test(own.x.prompts['critic:w:r1']), JSON.stringify([own.w.writeBreaches, own.w.rounds, own.w.final]))
+    const others = await left(['/tmp/shared/x'], ['/tmp/shared/']), project = await left(['/private/tmp/proj/b.js'], [], '/tmp/proj'), plain = await left(['/repo/other.js'])
+    check('files: a path there that another part registered, or in a project that lies there, still blocks', others.w.writeBreaches.join() === '/tmp/shared/x' && project.w.writeBreaches.join() === '/tmp/proj/b.js' && plain.w.writeBreaches.join() === '/repo/other.js' && [others, project, plain].every(q => q.w.roundLog[0].blocking === 1), JSON.stringify([others, project, plain].map(q => [q.w.writeBreaches, q.w.roundLog[0]]))) }
 
   // ── what is open goes with the version that is kept ──
   { const x = await go(planOf([unit('a'), unit('b')]), [

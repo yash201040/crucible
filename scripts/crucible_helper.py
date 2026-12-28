@@ -6,8 +6,8 @@ could start more. Left alone such sessions are outside the run: nothing limits h
 them against the run's ceiling, nothing records them, and nothing stops them when the run stops. This script is the
 only way a run starts one, and it does those four things in code.
 
-  crucible_helper.py run   --run <runDir> --owner <agent label> --task-file <file> [--model haiku|sonnet|opus]
-                           [--effort low|medium|high] [--minutes N] [--allow <weighted agents>] [--depth-max N]
+  crucible_helper.py run   --run <runDir> --owner <agent label> --task-file <file> [--model sonnet|opus]
+                           [--effort low|medium] [--minutes N] [--allow <weighted agents>] [--depth-max N]
         start a helper, wait for it (up to --wait-minutes, default 9) and print its handoff
   crucible_helper.py start (same arguments)         start it and print its id at once
   crucible_helper.py wait  <id> [<id> ...] [--run <runDir>] [--wait-minutes 9]
@@ -61,7 +61,7 @@ DEFAULTS = {
     "queue_minutes": 10,       # longest wait for a free slot
     "turns": 80,               # model calls one helper may make
     "reserve": 0.1,            # weighted agents held for a helper until its real cost is known
-    "models": ["haiku", "sonnet", "opus"],
+    "models": ["haiku", "sonnet", "opus"],           # a run names sonnet and opus only (the settings of routing.json); haiku stays for whoever asks for it
     "efforts": ["low", "medium", "high"],            # never max
     "roles": ["solver", "repair", "manual"],         # who may own a helper: the solving side only (PROTECTED.md 19)
     "handoff_chars": 12000,    # how much of a handoff is printed to the owner (all of it is in result.md)
@@ -240,7 +240,7 @@ Your final message, in this order:
 3. Not done or not checked, and why.
 4. Files you wrote.
 """
-NEST_YES = "If one part of the task is a large, separate job of reading, searching or running something, you may hand it to a helper of your own: write its task to a file and run `{cmd} run --task-file <file> [--model haiku|sonnet|opus] [--minutes N]` with a command timeout of 600000 ms. It prints that helper's handoff, or says why there is none (then do the work yourself). It counts against the same allowance, so use it only when it keeps a large body of material out of your own context."
+NEST_YES = "If one part of the task is a large, separate job of reading, searching or running something, you may hand it to a helper of your own: write its task to a file and run `{cmd} run --task-file <file> [--model sonnet|opus] [--effort low|medium] [--minutes N]` with a command timeout of 600000 ms. It prints that helper's handoff, or says why there is none (then do the work yourself). It counts against the same allowance, so use it only when it keeps a large body of material out of your own context."
 NEST_NO = "Do all of the work yourself."
 
 

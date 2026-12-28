@@ -1,7 +1,7 @@
 {
- "version": "2026-12-24",
+ "version": "2026-12-28",
  "default": "balanced",
- "about": "Which model and effort fills each crucible role. A route is provider:model@effort; the provider defaults to claude (the subscription). An entry is a route, a map difficulty -> route, or a list (one route per reviewer seat). `rank` orders models by strength: the attacking side is never ranked below the solver it checks (the engine raises it if this table says otherwise), and a model without a rank is never used to attack. `weight` is a model's draw on the subscription allowance for the same work (an Opus agent = 1), used only for the cost estimate: Sonnet and Fable from people's measurements on 5.5 and 5.2, Haiku a guess (references/orchestration-research.md, last section). `thorough` is what the front desk takes for deep and max runs. The engine carries a copy of `balanced` as its fallback; tests/run.mjs keeps the two equal. Evidence for each choice: references/model-map.json and calibration/results/. A non-Claude route can write only inside the run directory, so it suits checking roles.",
+ "about": "Which model and effort fills each crucible role. Every Claude agent runs on one of four settings, the owner's choice of 28 December 2026: Sonnet at low or medium effort, Opus at medium or high. (The profile `session` is the exception: it keeps the session's own model.) A route is provider:model@effort; the provider defaults to claude (the subscription). An entry is a route, a map difficulty -> route, or a list (one route per reviewer seat). A role that a table does not name takes its route from `balanced`. `rank` orders models by strength: the attacking side is never ranked below the solver it checks (the engine raises it if this table says otherwise), and a model without a rank is never used to attack. `weight` is what a model's tokens draw on the subscription allowance (an Opus token = 1): Sonnet and Fable from people's measurements, Haiku a guess (references/orchestration-research.md, last section). How much more the same work takes at a higher effort stands in the engine (USES). The two make the price shown at approval, and while a run goes on they say what each agent was expected to draw, which moves its ceiling. `thorough` is what the front desk takes for deep and max runs. The engine carries a copy of `balanced` as its fallback; tests/run.mjs keeps the two equal. Evidence for each choice: references/orchestration-research.md (\"Which setting does what\"), references/model-map.json and calibration/results/. A non-Claude route can write only inside the run directory, so it suits checking roles.",
  "profiles": {
   "balanced": {
    "profile": "balanced",
@@ -17,8 +17,8 @@
     "opus": 1,
     "fable": 3.5
    },
-   "relay": "haiku@low",
-   "fallback": "sonnet@high",
+   "relay": "sonnet@low",
+   "fallback": "opus@medium",
    "roles": {
     "planner": "opus@high",
     "plan_critic": "opus@high",
@@ -26,58 +26,8 @@
     "strategist": "opus@high",
     "synth": "opus@high",
     "referee": "opus@high",
-    "reflector": "sonnet@high",
-    "fetcher": "sonnet@medium",
-    "solver": {
-     "trivial": "sonnet@low",
-     "easy": "sonnet@medium",
-     "moderate": "sonnet@medium",
-     "hard": "opus@high",
-     "frontier": "opus@high"
-    },
-    "critic": {
-     "trivial": "sonnet@medium",
-     "easy": "sonnet@high",
-     "moderate": "sonnet@high",
-     "hard": "opus@high",
-     "frontier": "opus@xhigh"
-    },
-    "debunker": {
-     "easy": "sonnet@high",
-     "moderate": [
-      "opus@high",
-      "sonnet@high"
-     ],
-     "hard": "opus@high",
-     "frontier": "opus@xhigh"
-    }
-   }
-  },
-  "thorough": {
-   "profile": "thorough",
-   "about": "For deep and max runs: moderate parts are made and checked by the strongest routine model too. A Sonnet agent draws about 0.7 of what an Opus agent draws for the same work, so on the parts that carry the answer the saving is small next to one more round. Trivial and easy parts stay on the lighter model.",
-   "rank": {
-    "haiku": 1,
-    "sonnet": 2,
-    "opus": 3,
-    "fable": 4
-   },
-   "weight": {
-    "haiku": 0.1,
-    "sonnet": 0.69,
-    "opus": 1,
-    "fable": 3.5
-   },
-   "relay": "haiku@low",
-   "fallback": "sonnet@high",
-   "roles": {
-    "planner": "opus@high",
-    "plan_critic": "opus@high",
-    "gaps": "opus@high",
-    "strategist": "opus@high",
-    "synth": "opus@high",
-    "referee": "opus@high",
-    "reflector": "sonnet@high",
+    "appeal": "opus@high",
+    "reflector": "opus@medium",
     "fetcher": "sonnet@medium",
     "solver": {
      "trivial": "sonnet@low",
@@ -88,22 +38,25 @@
     },
     "critic": {
      "trivial": "sonnet@medium",
-     "easy": "sonnet@high",
-     "moderate": "opus@high",
+     "easy": "opus@medium",
+     "moderate": "opus@medium",
      "hard": "opus@high",
-     "frontier": "opus@xhigh"
+     "frontier": "opus@high"
     },
     "debunker": {
-     "easy": "sonnet@high",
-     "moderate": "opus@high",
+     "easy": "opus@medium",
+     "moderate": [
+      "opus@high",
+      "opus@medium"
+     ],
      "hard": "opus@high",
-     "frontier": "opus@xhigh"
+     "frontier": "opus@high"
     }
    }
   },
-  "session": {
-   "profile": "session",
-   "about": "Every agent on the session's own model, with the effort table: how crucible ran before v5. Use it to compare, or when the session model is the one you want everywhere.",
+  "thorough": {
+   "profile": "thorough",
+   "about": "For deep and max runs: moderate parts are checked and reviewed by Opus at high effort instead of medium. On the parts that carry the answer that costs little next to one more round. Trivial and easy parts stay as they are, and hard ones are at the top already.",
    "rank": {
     "haiku": 1,
     "sonnet": 2,
@@ -116,7 +69,56 @@
     "opus": 1,
     "fable": 3.5
    },
-   "relay": "haiku@low",
+   "relay": "sonnet@low",
+   "fallback": "opus@medium",
+   "roles": {
+    "planner": "opus@high",
+    "plan_critic": "opus@high",
+    "gaps": "opus@high",
+    "strategist": "opus@high",
+    "synth": "opus@high",
+    "referee": "opus@high",
+    "appeal": "opus@high",
+    "reflector": "opus@medium",
+    "fetcher": "sonnet@medium",
+    "solver": {
+     "trivial": "sonnet@low",
+     "easy": "sonnet@medium",
+     "moderate": "opus@medium",
+     "hard": "opus@high",
+     "frontier": "opus@high"
+    },
+    "critic": {
+     "trivial": "sonnet@medium",
+     "easy": "opus@medium",
+     "moderate": "opus@high",
+     "hard": "opus@high",
+     "frontier": "opus@high"
+    },
+    "debunker": {
+     "easy": "opus@medium",
+     "moderate": "opus@high",
+     "hard": "opus@high",
+     "frontier": "opus@high"
+    }
+   }
+  },
+  "session": {
+   "profile": "session",
+   "about": "Every agent on the session's own model, with an effort by difficulty: close to how crucible ran before v5. Use it to compare, or when the session model is the one you want everywhere.",
+   "rank": {
+    "haiku": 1,
+    "sonnet": 2,
+    "opus": 3,
+    "fable": 4
+   },
+   "weight": {
+    "haiku": 0.1,
+    "sonnet": 0.69,
+    "opus": 1,
+    "fable": 3.5
+   },
+   "relay": "sonnet@low",
    "fallback": "session@high",
    "roles": {
     "planner": "session@high",
@@ -125,10 +127,11 @@
     "strategist": "session@high",
     "synth": "session@high",
     "referee": "session@high",
+    "appeal": "session@high",
     "reflector": "session@high",
     "fetcher": "session@medium",
     "solver": {
-     "trivial": "session@low",
+     "trivial": "session@medium",
      "easy": "session@medium",
      "moderate": "session@medium",
      "hard": "session@high",
@@ -139,19 +142,19 @@
      "easy": "session@high",
      "moderate": "session@high",
      "hard": "session@high",
-     "frontier": "session@xhigh"
+     "frontier": "session@high"
     },
     "debunker": {
      "easy": "session@high",
      "moderate": "session@high",
      "hard": "session@high",
-     "frontier": "session@xhigh"
+     "frontier": "session@high"
     }
    }
   },
   "economy": {
    "profile": "economy",
-   "about": "Lowest draw on the allowance: Haiku makes trivial and easy parts, but none that puts the results of others together; Sonnet checks them. In one small live run (24 Dec 2026) Haiku's first version held on 4 of 6 parts, and the makers drew 9% of the run against 52% for checks and reviews, so it saves less than it sounds.",
+   "about": "Lowest draw on the allowance within the four settings: Sonnet makes everything up to moderate parts, and checks and reviews what is trivial or easy; Opus at medium effort checks and reviews moderate parts, makes hard ones and reviews them. Plans, rulings, the answer, the checkers of hard parts and frontier parts stay on Opus at high effort. Not yet tried on a real run.",
    "rank": {
     "haiku": 1,
     "sonnet": 2,
@@ -164,8 +167,8 @@
     "opus": 1,
     "fable": 3.5
    },
-   "relay": "haiku@low",
-   "fallback": "sonnet@high",
+   "relay": "sonnet@low",
+   "fallback": "opus@medium",
    "roles": {
     "planner": "opus@high",
     "plan_critic": "opus@high",
@@ -173,36 +176,34 @@
     "strategist": "opus@high",
     "synth": "opus@high",
     "referee": "opus@high",
+    "appeal": "opus@high",
     "reflector": "sonnet@medium",
-    "fetcher": "haiku@high",
+    "fetcher": "sonnet@low",
     "solver": {
-     "trivial": "haiku@medium",
-     "easy": "haiku@high",
+     "trivial": "sonnet@low",
+     "easy": "sonnet@low",
      "moderate": "sonnet@medium",
-     "hard": "opus@high",
+     "hard": "opus@medium",
      "frontier": "opus@high"
     },
     "critic": {
      "trivial": "sonnet@medium",
-     "easy": "sonnet@high",
-     "moderate": "sonnet@high",
+     "easy": "sonnet@medium",
+     "moderate": "opus@medium",
      "hard": "opus@high",
-     "frontier": "opus@xhigh"
+     "frontier": "opus@high"
     },
     "debunker": {
-     "easy": "sonnet@high",
-     "moderate": [
-      "opus@high",
-      "sonnet@high"
-     ],
-     "hard": "opus@high",
-     "frontier": "opus@xhigh"
+     "easy": "sonnet@medium",
+     "moderate": "opus@medium",
+     "hard": "opus@medium",
+     "frontier": "opus@high"
     }
    }
   },
   "mixed": {
    "profile": "mixed",
-   "about": "The balanced table plus a second attacker from another model family on a moderate part's first submission, through OpenRouter (Gemini 4 Hydrogen: 9 of 9 calibration probes right, about $0.07 and 40 s a check). It buys accuracy with money, not allowance. The problem text and files of those parts are sent to OpenRouter providers (with their no-training policy enforced). Hard and frontier parts get no second attacker yet: the only tested model at Opus's level (Gemini 4 Carbon at high effort) took 7.5 minutes and $0.33 for one small check. GPT-6.1 Terra is not used: it rejected a correct submission with invented blocking findings at both efforts. Not yet tried on a real run.",
+   "about": "The balanced table plus a second attacker from another model family on a moderate part's first submission, through OpenRouter. Sonnet makes those parts here, not Opus: that attacker is at Sonnet's level, and a weaker model never checks a stronger one (Gemini 4 Hydrogen: 9 of 9 calibration probes right, about $0.07 and 40 s a check). It buys accuracy with money, not allowance. The problem text and files of those parts are sent to OpenRouter providers (with their no-training policy enforced). Hard and frontier parts get no second attacker yet: the only tested model at Opus's level (Gemini 4 Carbon at high effort) took 7.5 minutes and $0.33 for one small check. GPT-6.1 Terra is not used: it rejected a correct submission with invented blocking findings at both efforts. Not yet tried on a real run.",
    "rank": {
     "haiku": 1,
     "sonnet": 2,
@@ -216,8 +217,8 @@
     "opus": 1,
     "fable": 3.5
    },
-   "relay": "haiku@low",
-   "fallback": "sonnet@high",
+   "relay": "sonnet@low",
+   "fallback": "opus@medium",
    "roles": {
     "planner": "opus@high",
     "plan_critic": "opus@high",
@@ -225,7 +226,8 @@
     "strategist": "opus@high",
     "synth": "opus@high",
     "referee": "opus@high",
-    "reflector": "sonnet@high",
+    "appeal": "opus@high",
+    "reflector": "opus@medium",
     "fetcher": "sonnet@medium",
     "solver": {
      "trivial": "sonnet@low",
@@ -236,22 +238,22 @@
     },
     "critic": {
      "trivial": "sonnet@medium",
-     "easy": "sonnet@high",
-     "moderate": "sonnet@high",
+     "easy": "opus@medium",
+     "moderate": "opus@medium",
      "hard": "opus@high",
-     "frontier": "opus@xhigh"
+     "frontier": "opus@high"
+    },
+    "debunker": {
+     "easy": "opus@medium",
+     "moderate": [
+      "opus@high",
+      "opus@medium"
+     ],
+     "hard": "opus@high",
+     "frontier": "opus@high"
     },
     "critic2": {
      "moderate": "openrouter:google/gemini-4-hydrogen@medium"
-    },
-    "debunker": {
-     "easy": "sonnet@high",
-     "moderate": [
-      "opus@high",
-      "sonnet@high"
-     ],
-     "hard": "opus@high",
-     "frontier": "opus@xhigh"
     }
    }
   }

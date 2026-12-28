@@ -2,6 +2,58 @@
 
 Every change to the framework, newest first. Automatic entries come from `crucible-evolve` (run = after one run, periodic = weekly/monthly review) and cite the run and evidence they rest on.
 
+## 2026-12-28 (manual; asked for by the user): v6.2, four settings for every agent
+
+Asked for by the user: every agent is picked from four settings, the ones that give the most for what they draw: Sonnet at low or medium effort, Opus at medium or high. Until now Sonnet at high effort did most of the checking and reviewing, Opus stood in the table at high effort, at extra high for the checkers of the hardest parts and at medium in deep runs only, and Haiku did small errands.
+
+**The choice was checked before the table changed, and it holds.** Some 40 pages, discussions and videos on the first weeks of the 5.6 models; figures, sources and what speaks against it are in `references/orchestration-research.md`, "Which setting does what".
+- Sonnet at high effort draws between a sixth less and a fifth more of the allowance than Opus at medium does for the same work, and scores four to seven points lower on all four boards with a score per effort. It is ahead in office documents, though, and Vals AI advises the opposite: both models at high effort.
+- Opus at low effort is almost the same step as at medium: about a tenth less for about the same scores. Medium is the safer of the two, and where Anthropic says to start.
+- Opus at high effort is worth its price where the rest hangs on the result. Extra high costs about half as much again, for two points at most.
+
+**The table** (`routing.json`, and the engine's copy of it)
+
+| part | made by | checked by, who also writes the tests | reviewed by |
+|---|---|---|---|
+| trivial | Sonnet, low | Sonnet, medium | nobody |
+| easy | Sonnet, medium | Opus, medium (was Sonnet, high) | Opus, medium (was Sonnet, high) |
+| moderate | Opus, medium (was Sonnet, medium) | Opus, medium (was Sonnet, high) | Opus, high, and Opus, medium (was Sonnet, high) |
+| hard, frontier | Opus, high | Opus, high (frontier: was extra high) | Opus, high (frontier: was extra high) |
+
+- Plans, rulings, the look for what is missing and the answer stay on Opus at high effort. That now includes the ruling on whether a refutation holds: it had no line of its own in the table and ran on whatever the part's checker had.
+- `thorough`, the table of deep and max runs, has moderate parts checked and reviewed by Opus at high effort.
+- `economy` draws about a third less than `balanced` for an easy part, a quarter less for a moderate one and a tenth less for a hard one. In `mixed`, Sonnet at medium goes on making the moderate parts: the outside model that checks them besides is at Sonnet's level, and a weaker model never checks a stronger one. `session` keeps the session's own model, at medium or high effort, and is the one exception to the four.
+- Errands go to Sonnet at low effort instead of Haiku, helpers of an agent run on Sonnet or Opus at low or medium effort. Whoever wants another setting back can name it in a profile of their own.
+- Where the rounds do not settle a part, the next attempt is made on the next stronger setting that the table really has, and never on a weaker one than the maker that failed.
+- The periodic review names its setting too (Opus at high effort) instead of taking the session's.
+
+**The estimate follows the effort.** It knew only the model. Now it takes what the same work draws on each setting (Opus at high effort = 1: at medium 0.74; Sonnet at medium 0.47, at low 0.35), and prices every role on the setting it will really run on. Old and new table by this estimate, for one part with a lot to read, in percent of a week: easy 0.42 and 0.36, moderate 1.49 and 1.61, hard 4.17 for both, frontier 6.72 and 5.96. So a moderate part is expected to cost about 8% more, an easy one about 15% less, and one of the hardest about 11% less. The README's figures for runs of several parts are larger than before mostly because the estimate is mended (below), not because runs got dearer.
+
+**Mended on the way**
+- *Outside models were never started.* Claude Code indents every line of the text that a workflow script hands to an agent. The program that starts an outside model (Codex, OpenRouter; profile `mixed`) looked for its task at the beginning of a line, did not find it, and the engine took the Claude route instead, with one line in the log. It reads the text as it is stored now, and a test holds both forms. How long it had been so is not known.
+- *Further attempts were estimated too low and booked too high.* The estimate took the setting of the first maker. The bookkeeping of the running workflow took the next harder part's figures, about two and a half times as much for the making. Both take the part's own difficulty and the setting that does the work now.
+- *Whoever checks a repair is never below whoever made it.* The floor was the part's maker, and a repair can run on a stronger setting than that.
+- *Nobody deletes by a pattern in the temporary folder that everybody shares.* A maker of a test run removed `/tmp/x_*.py` to tidy up one copy of its own; what else had been there nobody could say afterwards. The office refuses that now (`rm` and `mv` with a pattern right in `/tmp`, `/var/tmp` or the Mac's `/var/folders/…/T`), as it refuses to end programs by name. Of 5,338 deletions in the stored commands of some 6,300 agents it would have refused nine, each of them with reason.
+- *An honest word about a temporary file no longer costs a whole attempt.* The same maker had said what it did. Its checker was content in the end, but code held the path against it round after round, because that deletion cannot be undone, and had a fresh version made. What is left or deleted in a temporary folder is for the checker to judge now, unless the project lies there or another part registered the path. The finding also says plainly what settles it.
+
+**To be shown by real runs.** Expected (`references/expectations.json`): at least 4 of 10 moderate parts pass their first check (`loops.moderate_first_ok_share`, new in the review; work that nobody checked does not count). In the one large run whose record is kept (v5.0) none of 8 did. If it stays far below, the dearer maker does not pay, and Sonnet at medium effort comes back.
+
+**Reviewed before release.** Two agents who had not seen the work read the change, one after the other, and simulated some 3,200 runs between them: no checker worked below its maker. They found twenty smaller faults, all mended, and those that a test can hold have one. Among them: a further attempt could have run on a weaker setting than the maker that had failed; rulings on refutations would have slipped to medium effort; the new measure counted unchecked work as passed; the periodic review ran on whatever the session had. The second one also planted 20 faults to see whether the tests notice them; four went unnoticed then, and none does now. (The two points on temporary folders came after both reviews. They rest on their tests, on faults planted in them, and on the trials below.)
+
+**Tried before release**
+- The 12 small tasks of `calibration/` on Sonnet and Opus at low, medium and high effort, 72 runs: every planted flaw found, all clean work accepted, every task solved, nothing false claimed. It shows that each setting can fill a role, not which is better.
+- The fixed cases for the rules, on the settings that checkers have now: 14 of 14 right. The case for planners, after a sentence of their text had changed: 3 of 3.
+- Handing on an outside model's result word for word: Sonnet at low effort 4 of 4, Haiku 1 of 2.
+- The refusal of the office in a real session: `rm -f /tmp/cru_probe_*.txt` was refused with its reason, the same two files by name went through.
+- Seven live runs on tasks whose answer is known, all right, each 0.03 to 0.5% of a normal week. Two tasks ran on an earlier state of this version, in which Opus at low effort made the moderate parts, and again on the finished table:
+
+| task | made by Opus at low effort | made by Opus at medium effort |
+|---|---|---|
+| a small tool with ten planted faults | 13 agents, 53 minutes, 0.48% | 6 agents, 20 minutes, 0.19% |
+| a reward that the trained AI can cheat | 8 agents, 21 minutes, 0.26% | 8 agents, 21 minutes, 0.26% |
+
+At low effort both first versions were sent back: the reward for two real faults, the tool for the deletion named above and not for its code, which was right from the start. At medium effort both passed their first check, and so did the reward task at `deep`. One run each: a hint, no proof.
+
 ## 2026-12-27 (manual): corrections to what this folder says, no change to the engine
 
 Found while the explainer page was redrawn and its statements were checked against the sources, the engine and the stored runs.

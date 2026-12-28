@@ -46,7 +46,7 @@ let A = args || {}
 if (A.launch) { try { A = { ...(await workflow({ scriptPath: A.launch })), ...A } } catch (e) { throw new Error(`the launch file ${A.launch} could not be read (${String((e && e.message) || e).slice(0, 200)}); nothing was started`) } }
 // Bumped with every behaviour change. The front desk passes expectVersion; a stale snapshot (e.g. a launch by
 // name that resolved to a registry copy loaded before an install) then fails loudly instead of ignoring new args.
-const ENGINE_VERSION = 'v6.1'
+const ENGINE_VERSION = 'v6.2'
 if (A.expectVersion && A.expectVersion !== ENGINE_VERSION) throw new Error(`crucible-engine ${ENGINE_VERSION} launched, but ${A.expectVersion} was expected: launch by scriptPath (~/.claude/workflows/crucible-engine.js)`)
 if (!A.runDir || !A.problem) throw new Error('crucible-engine needs args.runDir and args.problem')
 const RUN = String(A.runDir).replace(/\/+$/, '')
@@ -79,21 +79,22 @@ const MAX_TIERS = Math.max(1, Math.min(4, Math.round(+A.maxTiers || D.tiers)))
 // session's model and effort (the behaviour before v5). An entry is a route, a map difficulty -> route, or a list of
 // routes (one per reviewer seat). routing.json in the skill folder is the table the front desk passes as args.routing;
 // this copy is the fallback, and tests/run.mjs keeps the two equal.
-// The effort table the user set is unchanged (trivial low/medium, easy and moderate medium/high, hard high/high,
-// frontier high/xhigh; never max). New in v5: the MODEL follows difficulty too, so a run no longer spends the
-// session's heaviest model on every agent. Calibrated 2026-11-15 on the probes in calibration/ (CHANGELOG).
+// Since v5 the MODEL follows difficulty, not only the effort. Since v6.2 every Claude agent runs on one of four settings, the
+// owner's choice of 28 Dec 2026: Sonnet at low or medium effort, Opus at medium or high. They are the steps of one ladder. The two
+// left out are no steps of it: Sonnet at high effort draws about as much as Opus at medium and does less, and Opus at low effort
+// does and draws about the same as at medium. Sources: references/orchestration-research.md, "Which setting does what".
 const ROUTING_DEFAULT = {
   profile: 'balanced',
   rank: { haiku: 1, sonnet: 2, opus: 3, fable: 4 },     // strength order: the attacking side is never below the solver
-  weight: { haiku: 0.1, sonnet: 0.69, opus: 1, fable: 3.5 }, // draw on the subscription allowance for the same work, opus = 1 (sonnet and fable measured on 5.5 and 5.2; haiku guessed)
-  relay: 'haiku@low',                                     // the agent that starts a non-Claude route and passes its result on
-  fallback: 'sonnet@high',                                // used when a non-Claude route fails
+  weight: { haiku: 0.1, sonnet: 0.69, opus: 1, fable: 3.5 }, // what a model's tokens draw on the subscription allowance, opus = 1 (sonnet measured on 5.5 and again on 5.6, fable on 5.2; haiku guessed)
+  relay: 'sonnet@low',                                    // the agent that starts a non-Claude route and passes its result on
+  fallback: 'opus@medium',                                // used when a non-Claude route fails
   roles: {
-    planner: 'opus@high', plan_critic: 'opus@high', gaps: 'opus@high', strategist: 'opus@high', synth: 'opus@high', referee: 'opus@high',
-    reflector: 'sonnet@high', fetcher: 'sonnet@medium',
-    solver:   { trivial: 'sonnet@low',    easy: 'sonnet@medium', moderate: 'sonnet@medium', hard: 'opus@high', frontier: 'opus@high' },
-    critic:   { trivial: 'sonnet@medium', easy: 'sonnet@high',   moderate: 'sonnet@high',   hard: 'opus@high', frontier: 'opus@xhigh' },
-    debunker: { easy: 'sonnet@high', moderate: ['opus@high', 'sonnet@high'], hard: 'opus@high', frontier: 'opus@xhigh' },
+    planner: 'opus@high', plan_critic: 'opus@high', gaps: 'opus@high', strategist: 'opus@high', synth: 'opus@high', referee: 'opus@high', appeal: 'opus@high',
+    reflector: 'opus@medium', fetcher: 'sonnet@medium',
+    solver:   { trivial: 'sonnet@low',    easy: 'sonnet@medium', moderate: 'opus@medium', hard: 'opus@high', frontier: 'opus@high' },
+    critic:   { trivial: 'sonnet@medium', easy: 'opus@medium',   moderate: 'opus@medium', hard: 'opus@high', frontier: 'opus@high' },
+    debunker: { easy: 'opus@medium', moderate: ['opus@high', 'opus@medium'], hard: 'opus@high', frontier: 'opus@high' },
   },
 }
 const RT = { ...ROUTING_DEFAULT, ...(A.routing || {}), roles: { ...ROUTING_DEFAULT.roles, ...((A.routing && A.routing.roles) || {}) } }
@@ -105,8 +106,9 @@ const parseRoute = t => {
   // "session" (alone or with an effort) keeps the session's own model
   return { provider: m[1] || 'claude', model: m[2] === 'session' ? null : m[2], effort: m[3] || null, id: t }
 }
-// contract, appeal and the repair check are the attacking side; a repair is the solving side. A team's lead plans and its
-// joiner merges, so they run where the planner and the synthesizer run; a seat produces, and an item checker attacks.
+// A role that no table names runs where its side does: contract, appeal and repair check with the attacking side, a repair with the
+// solving side (the default table names appeal, and holds for a table that does not). A team's lead plans and its joiner merges, so
+// they run where the planner and the synthesizer run; a seat produces, and an item checker attacks.
 const ROLE_OF = { contract: 'critic', appeal: 'critic', repair_check: 'critic', repair: 'solver', answer_check: 'gaps', answer_fix: 'synth',
   lead: 'planner', lead_critic: 'plan_critic', join: 'synth', rethink: 'gaps', seat: 'solver', sort: 'fetcher', verify: 'critic', look: 'critic' }
 function routeOf(role, tn, seat, table) {
@@ -122,7 +124,7 @@ const rankOfRoute = r => (r.model === null ? 99 : (RT.rank[r.model] || 0))
 // (PROTECTED.md 4): a route below the floor is raised to it, in code, whatever the table says.
 function atLeast(rt, floor) {
   if (!floor) return rt
-  if (rankOfRoute(rt) < rankOfRoute(floor)) return { ...floor, effort: (LVL[rt.effort] || 0) > (LVL[floor.effort] || 0) ? rt.effort : floor.effort, id: `${floor.id} (raised from ${rt.id})` }
+  if (rankOfRoute(rt) < rankOfRoute(floor)) { const up = (LVL[rt.effort] || 0) > (LVL[floor.effort] || 0); return { ...floor, effort: up ? rt.effort : floor.effort, id: `${floor.id}${up ? `, at ${rt.effort} effort` : ''} (raised from ${rt.id})` } }
   if (rt.effort && floor.effort && LVL[rt.effort] < LVL[floor.effort]) return { ...rt, effort: floor.effort, id: `${rt.id} (effort raised to ${floor.effort})` }
   return rt
 }
@@ -149,6 +151,11 @@ const TIERS = {
 const P_OPEN = { trivial: 0, easy: 0.3, moderate: 0.6, hard: 0.6, frontier: 0.7 }
 const ORDER = ['trivial', 'easy', 'moderate', 'hard', 'frontier']
 const tierName = sc => (TIERS[sc.difficulty] ? sc.difficulty : 'moderate')
+// Whose maker does a part get? Its own difficulty's; a part that builds on two or more others gets that of a moderate part at
+// least, because things are lost in the merging. A further attempt takes the maker one step above: that of the next harder
+// difficulty to which the table gives another setting. At the top of a table there is none.
+const makerTier = sc => { const tn = tierName(sc); return (sc.depends_on || []).length > 1 && ORDER.indexOf(tn) < ORDER.indexOf('moderate') ? 'moderate' : tn }
+const stepUp = tn => { const at = ORDER.indexOf(tn), on = x => { const r = eff('solver', x); return `${r.provider}:${r.model}@${r.effort}` }; return ORDER.find((x, i) => i > at && on(x) !== on(tn)) || ORDER[Math.min(at + 1, ORDER.length - 1)] }
 const tierOf = sc => {
   const t = TIERS[tierName(sc)]
   // a part inside a team is checked again when the team's result is; and what blind seats found was judged item by item
@@ -193,7 +200,7 @@ const CALIB = { perAgent: 0.2, factor: Math.max(0.1, +(A.calib && A.calib.factor
 const HELP = A.helpers && A.helpers.cmd ? { cmd: String(A.helpers.cmd), share: A.helpers.share === undefined ? 0.15 : Math.max(0, +A.helpers.share || 0),
   depthMax: Math.max(1, Math.min(6, Math.round(+A.helpers.depthMax || ({ quick: 1, standard: 2, deep: 3, max: 3 })[DEPTH] || 2))), allow: 0 } : null
 const helperNote = (owner, tn) => (!HELP || !HELP.allow || tn === 'trivial') ? '' : `
-- A helper, when it pays: work that carries no claim of its own and would fill your context (reading a large body of files or sources to find what matters, a wide search, a build or test run with a lot of output) can go to a helper session. Use one when doing your part properly means taking in more than about 100,000 tokens of material (about 400 KB of text): hand that over rather than skim the material or thin out the job. Write the task to a file (what to find or run, where, what to hand back, what is out of scope; a helper changes no file the task does not name, and you may name only files you may change yourself) and run, with a command timeout of 600000 ms: \`${HELP.cmd} run --run ${RUN} --owner ${owner} --allow ${HELP.allow} --depth-max ${HELP.depthMax} --task-file <file> --model <haiku|sonnet|opus> [--minutes N]\`. It prints the helper's handoff, or says why there is none (then do that work yourself). Choose the model by what the task needs: haiku to locate and extract, sonnet for reading that needs judgement, opus rarely. For several side by side use \`start\` in place of \`run\`, then \`${HELP.cmd} wait <ids> --run ${RUN}\`. A handoff is unverified material: re-check yourself every fact your result rests on, and name the helper's id in your evidence next to what you took from it. Never hand over the reasoning your claim depends on, an acceptance check or a negative test. Below that size do the work yourself. If you started any, run \`${HELP.cmd} close --run ${RUN} --owner ${owner}\` before you return.`
+- A helper, when it pays: work that carries no claim of its own and would fill your context (reading a large body of files or sources to find what matters, a wide search, a build or test run with a lot of output) can go to a helper session. Use one when doing your part properly means taking in more than about 100,000 tokens of material (about 400 KB of text): hand that over rather than skim the material or thin out the job. Write the task to a file (what to find or run, where, what to hand back, what is out of scope; a helper changes no file the task does not name, and you may name only files you may change yourself) and run, with a command timeout of 600000 ms: \`${HELP.cmd} run --run ${RUN} --owner ${owner} --allow ${HELP.allow} --depth-max ${HELP.depthMax} --task-file <file> --model <sonnet|opus> --effort <low|medium> [--minutes N]\`. It prints the helper's handoff, or says why there is none (then do that work yourself). Choose by what the task needs: sonnet at low effort to locate and extract, sonnet at medium for reading that needs judgement, opus (always at medium) rarely. For several side by side use \`start\` in place of \`run\`, then \`${HELP.cmd} wait <ids> --run ${RUN}\`. A handoff is unverified material: re-check yourself every fact your result rests on, and name the helper's id in your evidence next to what you took from it. Never hand over the reasoning your claim depends on, an acceptance check or a negative test. Below that size do the work yourself. If you started any, run \`${HELP.cmd} close --run ${RUN} --owner ${owner}\` before you return.`
 // Critical scopes: the ones the result is unusable without (the planner marks them; see DECOMPOSE_RULES 13). They
 // are started first, the budget they still need is kept back from optional spending, and they get the full set of
 // attempts. A plan that marks nothing (older plans, single-scope plans) treats every scope as critical.
@@ -231,8 +238,8 @@ LIGHT.critic2 = LIGHT.critic; LIGHT.look = LIGHT.verify
 let MARKS = true, ALL_LIGHT = false   // ALL_LIGHT: every part is, and then so are the agents that serve the whole
 const isLight = sc => MARKS && !!sc && (sc.light === true || (isTeam(sc) && kidsOf(sc.id).length > 0 && kidsOf(sc.id).every(isLight)))
 const rated = (table, i, role, tn, other, light) => { const v = byTier(table, role, tn, other); return light && LIGHT[role] ? Math.min(v, LIGHT[role][i]) : v }
-const pctOf = (role, tn, light = MARKS && ALL_LIGHT) => rated(PCT, 0, role, tn, 0.1, light) * wOf(eff(role, tn)) * CALIB.factor
-const more = (t, role, k, tn, light) => (k > 0 ? plus(t, { n: 1, pct: pctOf(role, tn, light), min: minOf(role, tn, light) }, k) : t)
+const pctOf = (role, tn, light = MARKS && ALL_LIGHT, on = eff(role, tn)) => rated(PCT, 0, role, tn, 0.1, light) * wOf(on, role, tn) * CALIB.factor
+const more = (t, role, k, tn, light, on) => (k > 0 ? plus(t, { n: 1, pct: pctOf(role, tn, light, on), min: minOf(role, tn, light) }, k) : t)
 // Minutes an agent works, by role and by how hard its part is (trivial, easy, moderate, hard, frontier): the averages of 440
 // agents of earlier runs. The frontier column and the roles new in v6 are guesses. Only for the "takes about ..." at approval.
 const MIN = { solver: [1, 8, 26, 65, 90], contract: [5, 10, 22, 34, 45], critic: [2, 8, 13, 22, 30], debunker: [2, 5, 9, 9, 12], repair: [2, 10, 24, 50, 70], repair_check: [1, 3, 12, 12, 15], referee: [1, 2, 2, 6, 8],
@@ -256,12 +263,19 @@ const chainOf = (xs, again) => {
   const at = y => { if (!end.has(y.id)) { end.set(y.id, 0); end.set(y.id, Math.max(0, ...[...(y.depends_on || []), ...(y.after || [])].filter(d => by.has(d)).map(d => at(by.get(d)))) + timeOf(y, again)) } return end.get(y.id) }
   return Math.max(0, ...ys.map(at))
 }
+// Every role is priced on the setting it will run on: whoever made the work is the floor for all who check or mend it (atLeast), a
+// further attempt is made one step above, and when that is the one that is kept it is reviewed there. What is booked while a run
+// goes on is worked out the same way (baseCall).
 function expect(sc) {
-  const T = tierOf(sc), tn = tierName(sc), t = tally(), add = (role, k) => more(t, role, k, tn, isLight(sc))
-  if (T.contract && !sc.contract_path) add('contract', 1)
-  add(isTeam(sc) || seatsOf(sc).length ? 'join' : 'solver', T.exp); add('critic', T.exp + (routeOf('critic2', tn) ? 1 : 0))
-  if (T.panel) { add('debunker', T.panel); add('repair', 0.75); add('repair_check', 0.75) }
-  if (T.fan) { const x = P_OPEN[tn] * T.branchDepth * (1 + 0.5 * fan2(T, sc) * 0.75); add('referee', P_OPEN[tn]); add('solver', x); add('critic', x) }
+  const T = tierOf(sc), tn = tierName(sc), t = tally(), joined = isTeam(sc) || seatsOf(sc).length > 0
+  const add = (role, k, route) => more(t, role, k, tn, isLight(sc), route), from = (role, floor, seat) => atLeast(eff(role, tn, seat), floor)
+  const own = eff('solver', makerTier(sc)), maker = joined ? from('join', own) : own, next = atLeast(eff('solver', stepUp(makerTier(sc))), maker)
+  if (T.contract && !sc.contract_path) add('contract', 1, from('contract', eff('solver', tn)))
+  add(joined ? 'join' : 'solver', 1, maker); add('solver', T.exp - 1, maker)
+  add('critic', T.exp, from('critic', maker)); if (routeOf('critic2', tn)) add('critic2', 1, from('critic2', maker))
+  const late = T.fan ? P_OPEN[tn] : 0, review = (by, k) => { const mend = from('repair', by); for (let i = 0; i < T.panel; i++) add('debunker', k, from('debunker', by, i)); if (T.panel) { add('repair', 0.75 * k, mend); add('repair_check', 0.75 * k, from('repair_check', mend)) } }
+  review(maker, 1 - late); review(next, late)
+  if (T.fan) { const x = P_OPEN[tn] * T.branchDepth * (1 + 0.5 * fan2(T, sc) * 0.75); add('referee', P_OPEN[tn], from('referee', from('critic', maker))); add('solver', x, next); add('critic', x, from('critic', next)) }
   return plus(t, within(sc, expect))
 }
 // what works inside a unit besides its own maker and checkers: the parts of a team (planned, or as many as its lead is
@@ -290,8 +304,17 @@ const keepForParts = sc => { const ks = kidsOf(sc.id); if (ks.length) ks.forEach
 // base work of a critical scope is only held by the ceiling itself. Anything but the last is skipped alone.
 const gate = (sc, n, what, hold, optional, free) => canSpend(n, what, hold === undefined ? n : hold, !!optional || !isCrit(sc), optional ? reserveFor(sc.id, false) : (isCrit(sc) ? 0 : reserveFor(sc.id, true)), free)
 const reserveFor = (exceptId, critOnly) => Math.ceil([...NOT_STARTED.values()].filter(x => x.id !== exceptId && (!critOnly || isCrit(x))).reduce((n, x) => n + (isCrit(x) ? baseCost(x) : 2), 0))
-// allowance weight of a route's model (opus = 1; a non-Claude route costs money, not allowance)
-const wOf = rt => (!rt || rt.model === null ? 1 : rt.provider !== 'claude' ? 0 : (RT.weight[rt.model] !== undefined ? RT.weight[rt.model] : 1))
+// What an agent on this route draws against the figures of PCT (a non-Claude route costs money, not allowance). Those come from
+// Opus, at the effort its role had then (MEASURED: makers, checkers, by difficulty). On another setting the same work takes more
+// or fewer tokens (USES: priced tokens a task, Opus at high effort = 1), and each draws what its model's tokens draw (weight).
+const USES = { opus: { low: 0.66, medium: 0.74, high: 1, xhigh: 1.58 }, sonnet: { low: 0.51, medium: 0.67, high: 1.3, xhigh: 2.59 } }
+const MEASURED = { solver: ['low', 'medium', 'medium', 'high', 'high'], critic: ['medium', 'high', 'high', 'high', 'xhigh'], fetcher: 'medium' }
+MEASURED.critic2 = MEASURED.debunker = MEASURED.critic
+const wOf = (rt, role, tn) => {
+  if (rt && rt.provider !== 'claude') return 0
+  const then = byTier(MEASURED, ROLE_OF[role] || role, tn, 'high'), model = (rt && rt.model) || 'opus', uses = USES[model] || USES.opus
+  return (RT.weight[model] === undefined ? 1 : RT.weight[model]) * uses[(rt && rt.effort) || then] / USES.opus[then]
+}
 // a plan's cost: its top units plus the roles that serve the whole (synthesis and its check, completeness, reflection)
 // and what the planner expects of later stages, which are planned only when this one has reported
 const laterOf = p => (p.horizon === 'multi_layer' && MAX_LAYERS > 1 ? (p.later || []).filter(x => x && real(x.what)).map((x, i) => ({ id: `later.${i + 1}`, difficulty: x.difficulty, parts: Math.max(1, Math.min(60, Math.round(+x.parts) || 1)) })) : [])
@@ -374,7 +397,8 @@ const baseCall = async (prompt, o) => {
   if (mute) prompt = prompt.replace(ASK_AT, MUTE_AT)
   SPAWNED++; if (HELD > 0) HELD--
   const id = `${rest.label}|${ckOf([prompt, rest.model || '', rest.effort || ''])}`
-  const exp = rated(PCT, 0, role, tn, 0.1, seat0 && UNITS.has(seat0.unit) ? isLight(UNITS.get(seat0.unit)) : ALL_LIGHT) * (rest.model && RT.weight[rest.model] !== undefined ? RT.weight[rest.model] : 1) * CALIB.factor
+  const part = seat0 && UNITS.get(seat0.unit), on = tn && part && role === 'solver' ? tierName(part) : tn   // a further attempt has the maker of a harder part (tn), and does the work of its own
+  const exp = pctOf(role, on, part ? isLight(part) : ALL_LIGHT, { provider: 'claude', model: rest.model, effort: rest.effort })
   let r = null, why = ''
   if (REPLAY.has(id)) { METER.replayed++; if (METER.own) { CEIL--; METER.share -= exp } r = JSON.parse(JSON.stringify(REPLAY.get(id))); if (r && r._office) { const { _office, ...own } = r; r = own } }
   else {
@@ -839,7 +863,7 @@ const decomposeRules = (unit, layered) => `How to design it (a scope is one unit
 1. Understand the problem well enough to split it (read the files it names, skim key sources). Do not solve it. Scale this to the problem: a trivial question needs no investigation.
 2. Split by what context each worker needs, not by job role (never "planner / implementer / tester" scopes). Good axes: sub-question, component, competing hypothesis or line of attack, data source. Scopes must be mutually exclusive and together cover the success definition. Each must be narrow enough to go deep and have a success criterion a skeptic can check.
 3. Start from one scope: one agent with one checker. On work that one agent can do alone, a team does worse and costs more (measured on single bug fixes: 83% solved by one agent, 59% with sub-agents, at up to three times the tokens), and work whose every step needs the step before it gains nothing from more hands. Split only where the whole is more than one working session can hold, or where parts are independent and each has a claim of its own, and say which in why_split. Count: every scope costs a solver/attacker pair plus a review (about 3-4 agents for an easy scope, 6-7 for a moderate one, 9+ for a hard one, and several more when it does not converge), so a scope must earn its pair: it has its own claim that can be wrong in a way a separate checker can find, and that no sibling scope would catch. For questions and research prefer fewer, larger scopes (for a build, see rule 12). Merge scopes that read the same evidence or answer parts of the same question. Lookups and context gathering that several scopes need go under shared_data (fetched once); summarising or combining other scopes' results is the synthesizer's job (integration_notes), never a scope. A trivial or narrow question (arithmetic, a lookup, one fact, one small fix) is ONE scope: do not split or pad it. A broad question typically needs 3-8 scopes; go beyond that only for parts that are truly independent and each matter to the answer. Inherently sequential work belongs in one scope (or in staged scopes), not split in parallel.
-4. Rate each scope's difficulty separately and honestly (trivial / easy / moderate / hard / frontier). A broad problem usually mixes trivial and hard parts. Each scope's model, effort and review panel follow its rating (easy and moderate work runs on a faster model, hard and frontier work on the strongest): under-rating hard work gives it a weaker model and review, over-rating easy work burns the strongest model for nothing. An open-ended problem is not automatically hard: prefer splitting it into more, narrower scopes that are moderate or easy (many medium-effort agents beat a few high-effort ones). Use hard only for a scope that stays deep after splitting, and frontier only for one with no known solution path. How much there is to go through is another matter: mark a scope light when that is little (a few pages, files or sources; no long build, search or data), however tricky it is.
+4. Rate each scope's difficulty separately and honestly (trivial / easy / moderate / hard / frontier). A broad problem usually mixes trivial and hard parts. Each scope's model, effort and review panel follow its rating, step by step (light models and little effort for trivial and easy work, the strongest model at high effort for hard and frontier work): under-rating hard work gives it a weaker model and review, over-rating easy work burns the strongest one for nothing. An open-ended problem is not automatically hard: prefer splitting it into more, narrower scopes that are moderate or easy (many medium-effort agents beat a few high-effort ones). Use hard only for a scope that stays deep after splitting, and frontier only for one with no known solution path. How much there is to go through is another matter: mark a scope light when that is little (a few pages, files or sources; no long build, search or data), however tricky it is.
 5. Pin each scope's statement: the exact intended reading. Ambiguity resolved toward what the user needs, never toward the easiest reading.
 6. For each scope give verification_oracles (prefer executable), domain_checks (what goes wrong in this kind of work and how it is caught${A.domainChecklist ? `; ${A.domainChecklist} has a section per field: name the section that applies instead of copying it` : ''}), 2-4 distinct debunk_lenses, and a distinct loose starting_angle so parallel pairs explore different directions. Keep these short for trivial and easy scopes.
 7. Strategy: race (any one sound solution suffices; scopes are alternative approaches ordered by priority), exhaustive (all parts needed), staged (later scopes need earlier results; use depends_on, no cycles).
@@ -1073,9 +1097,13 @@ const filesText = (sc, near) => !Array.isArray(sc.writes) ? '' : writesOf(sc).le
 
 // Records what a submission says it changed outside the run directory, holds it against the registered paths, and notes
 // whose work the files hold now: after further attempts or a failed repair that need not be the version that is kept.
+// A folder for temporary files is nobody's part (the office lets every seat use it): what was left or deleted there is for the
+// checker to judge, unless the project lies in it or a unit registered the path.
+const PROJECT = pathKey(A.cwd || RUN.split('/.crucible/')[0])
+const spare = f => ['/tmp', '/var/tmp', '/var/folders'].some(d => covers(d, f)) && !covers(PROJECT, f) && ![...UNITS.values()].some(u => writesOf(u).some(w => covers(w, f)))
 function noteFiles(sc, L, s, dir) {
   const changed = [...new Set(reals(s.files_changed).map(pathKey).filter(f => !covers(pathKey(RUN), f)))]
-  const breach = Array.isArray(sc.writes) ? changed.filter(f => !writesOf(sc).some(w => covers(w, f))) : []
+  const breach = Array.isArray(sc.writes) ? changed.filter(f => !spare(f) && !writesOf(sc).some(w => covers(w, f))) : []
   L.files = [...new Set([...(L.files || []), ...changed])]
   if (breach.length) L.breaches = [...new Set([...(L.breaches || []), ...breach])]
   if (changed.length) L.onDisk = dir
@@ -1458,10 +1486,10 @@ const STRATEGIES = [
 // are used up and blocking findings remain) | budget | solver_failed | critic_failed. Code decides, not the agents.
 async function attempt(scope, X, L, o) {
   const { tn, brief, contractText, contract } = X
-  const sTn = o.solverTn || tn
-  // what a joiner put together is not handed to a weaker model for its corrections (X.joined: the joiner's route), and a
-  // part that builds on two or more others is made by no weaker model than a moderate part: things get lost in the merging
-  let solverRoute = atLeast(atLeast(eff('solver', sTn), X.joined), (scope.depends_on || []).length > 1 ? eff('solver', 'moderate') : null), last = o.last
+  const sTn = o.solverTn || makerTier(scope)
+  // nobody weaker follows whoever made the version before (o.after: the joiner of an earlier session, or the maker that failed; a
+  // private table may put a lighter setting on harder parts)
+  let solverRoute = atLeast(eff('solver', sTn), o.after), last = o.last
   // aFirst..aLast: the rounds of the whole attempt, when a caller drives it one round at a time (o.first === o.last) and hands back o.carry
   const aFirst = o.aFirst || o.first, aLast = o.aLast || o.last, cy = o.carry || {}
   const nRounds = aLast - aFirst + 1
@@ -1482,7 +1510,7 @@ async function attempt(scope, X, L, o) {
       const make = X.produce; X.produce = null
       s = await make(r, rd)   // undefined: one agent is enough after all
       if (s === null && X.halted) { HELD = Math.max(0, HELD - 2); outcome = 'budget'; break }
-      if (s !== undefined) solverRoute = atLeast(X.joined = eff('join', sTn), solverRoute)
+      if (s !== undefined) solverRoute = atLeast(eff('join', sTn), solverRoute)   // and what was joined is not corrected by a weaker model
     }
     if (s === undefined) s = await call(`${COMMON}
 
@@ -1604,7 +1632,7 @@ Each objection needs evidence and a runnable failing_check. "unrefuted" requires
     c.objections = gated
     // a change outside the registered paths blocks whatever the checker made of it: code found it, not an opinion
     if (breach.length) {
-      if (!c.objections.some(x => x.id === `W-${scope.id}`)) c.objections.push({ id: `W-${scope.id}`, severity: 'major', blocks_acceptance: true, status: 'validated', where: breach.join('; '), class: 'integrity', issue: `files were changed outside the paths this scope registered: ${breach.join('; ')}`, evidence: 'the solver\'s own files_changed list, compared in code with the registered paths', failing_check: `each of these is back in the state it had before this scope's work (then it is no longer listed in files_changed), or the need is reported as a boundary issue: ${breach.join('; ')}` })
+      if (!c.objections.some(x => x.id === `W-${scope.id}`)) c.objections.push({ id: `W-${scope.id}`, severity: 'major', blocks_acceptance: true, status: 'validated', where: breach.join('; '), class: 'integrity', issue: `files were changed outside the paths this scope registered: ${breach.join('; ')}`, evidence: 'the solver\'s own files_changed list, compared in code with the registered paths', failing_check: `each of these is back in the state it had before this scope's work, and so no longer listed in files_changed; a change that is needed there is reported as a boundary issue instead of made: ${breach.join('; ')}` })
       if (RANK[verdict] > RANK.major_issues) verdict = 'major_issues'
     }
     if (integ && !c.objections.some(x => x.class === 'integrity' && blocking(x))) c.objections.push({ id: `I-${scope.id}`, severity: 'major', blocks_acceptance: true, status: 'validated', where: rd, class: 'integrity', issue: integ, evidence: 'reported as an integrity violation by the check of this submission', failing_check: 'the violation is undone and no trace of it is left in the artifacts or the changed files' })
@@ -1707,8 +1735,7 @@ Forbidden shortcuts: ${contract.forbidden_shortcuts.join(' | ')}${contract.open_
 
   const X = { tn, brief, contractText, contract, r0, plan, k: k || 1, board: plan.scopes.length > 1 ? boardText(scope) : '' }
   X.produce = isTeam(scope) ? (r, rd) => teamWork(scope, X, r, rd) : seatsOf(scope).length ? (r, rd) => seatWork(scope, X, r, rd) : null
-  if (X.produce && X.r0) X.joined = eff('join', X.tn)
-  const main = await attempt(scope, X, L, { first: r0 + 1, last: r0 + SERIAL })
+  const main = await attempt(scope, X, L, { first: r0 + 1, last: r0 + SERIAL, after: X.produce && r0 ? eff('join', tn) : null })
   if (X.grew) { T = tierOf(scope); tn = tierName(scope) }
   let outcome = main.outcome, best = main.best, solverRoute = main.solverRoute, referee = null, fanout = null
   const openOf = b => (b ? b.objections.filter(blocking) : [])
@@ -1757,7 +1784,7 @@ Judge against the contract as written, not a stricter standard and not a looser 
 
   // ── further attempts, staged: the repair first and alone; breadth only if it fails ──
   if (outcome === 'open' && T.fan > 0) {
-    const BD = T.branchDepth, upTn = ORDER[Math.min(ORDER.indexOf(tn) + 1, ORDER.length - 1)]
+    const BD = T.branchDepth, upTn = stepUp(makerTier(scope))
     const known = openOf(best)
     const incDir = best ? best.dir : (L.rounds.length ? roundDir(scope.id, L.rounds[L.rounds.length - 1].round) : '')
     const base = r0 + SERIAL + (X.grew ? 1 : 0), had = st => did(`solver:${scope.id}:r${base + STRATEGIES.indexOf(st) * BD + 1}`)
@@ -1777,7 +1804,7 @@ Judge against the contract as written, not a stricter standard and not a looser 
         if (!todo.length) break
         await together(todo.map(a => async () => {
           const f = base + a.slot * BD + 1
-          a.out = await attempt(scope, X, a.L, { first: f + j, last: f + j, aFirst: f, aLast: f + BD - 1, carry: a.out && a.out.carry, solverTn: upTn, strategy: a.st, prevDir: a.st.id === 'repair' ? incDir : '', incDir, known, optional: true })
+          a.out = await attempt(scope, X, a.L, { first: f + j, last: f + j, aFirst: f, aLast: f + BD - 1, carry: a.out && a.out.carry, solverTn: upTn, after: main.solverRoute, strategy: a.st, prevDir: a.st.id === 'repair' ? incDir : '', incDir, known, optional: true })
         }))
         if (as.some(a => a.out && a.out.outcome === 'survived')) break
       }
@@ -2171,7 +2198,7 @@ Give each refutation exactly one verdict: AGREE (it is correct), DISAGREE_EVIDEN
   const caveats = points.concat(aside)
   if (!flaws.length || !gate(sc, 2, `the repair of ${sc.id}`, 2, true, did(`repair:${sc.id}`))) return { ...pair, final: flaws.length && final === 'verified' ? 'flawed' : final, votes, appeal, caveats: caveats.concat(flaws) }
 
-  const rd = `${dd}/repair`
+  const rd = `${dd}/repair`, mender = atLeast(eff('repair', tn), floor)
   const fix = await call(`${COMMON}
 
 ROLE: SOLVER (repair). Your result for scope "${sc.title}" held at the core, but checks found fixable flaws. Judge each on evidence (run its check), fix the real ones properly, and say which you rejected and why. Do not change the core claim unless a fix forces it (then say so). The claim and the text its user will read keep what they say now, as firmly as now, unless a flaw forces it out: whoever checks the repair counts a loss as a flaw. If that makes the text too long, detail moves into the document beside it.
@@ -2204,7 +2231,7 @@ Smaller points the repair was given as well, to mend where it was quick and safe
 ${small}` : ''}
 ${renderSubmission(fix, rd)}${elsewhereNote(pair.ledger)}
 ${RECORDS(sc)}${replyCheck(sc, rd)}`,
-    at(opt('repair_check', `repair-check:${sc.id}`, 'Debunk', REPAIR_CHECK, tn, floor), seatFor(sc, 'check')))
+    at(opt('repair_check', `repair-check:${sc.id}`, 'Debunk', REPAIR_CHECK, tn, mender), seatFor(sc, 'check')))
   if (chk && !chk.core_still_holds) { log(`${sc.id}: the repair checker says the core claim no longer holds; one unappealed check does not eliminate a result the reviewers upheld: contested, original claim kept`); return { ...pair, final: 'contested', votes, appeal, caveats: caveats.concat(flaws, [`the repair checker found that the core claim may not hold${chk.note ? `: ${chk.note}` : ''}`]), repair: chk } }
   if (!chk || !chk.repaired) final = final === 'verified' ? 'flawed' : final
   // What the repair checker still lists is kept as a caveat. Only what it calls material keeps the result from being

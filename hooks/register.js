@@ -67,6 +67,8 @@ export const shuts = (rule, path) => (rule.endsWith('/') ? under(path, clean(rul
 // what a part registered: a file, a folder, or a pattern, which counts from the folder above it
 const covers = (rule, path, cwd, home0) => { const i = rule.search(/[*?[{]/); return under(path, clean(i < 0 ? rule : rule.slice(0, rule.lastIndexOf('/', i) + 1), cwd, home0)) }
 const unitDir = (run, path) => { const root = run + '/scopes/'; return path.startsWith(root) ? path.slice(root.length).split('/')[0] : '' }
+// the folders for temporary files that every program here shares. A pattern right in one counts as the folder itself (wordOf)
+const SHARED = /^(?:\/var)?\/tmp$|^\/var\/folders(?:\/[^/]+){0,2}(?:\/T)?$/
 const isTemp = (path, cwd) => ['/tmp', '/var/folders'].some(d => under(path, d)) && !under(path, clean(cwd || '/none'))
 const addressed = (path, run) => { const m = under(path, run + '/board') ? /^\/board\/(reply--)?to-(.+?)--from-(.+?)--.+$/.exec(path.slice(run.length)) : null; return m && { to: m[2], from: m[3], reply: !!m[1] } }
 const signed = (from, unit) => [unit, `check-${unit}`].includes(from)      // a checker signs as the checker of its unit
@@ -215,6 +217,7 @@ const closedTo = card => [...(card.closed || []), `${card.run}/.launches/`]
 // why this seat must not change what is at this path, or ''
 function foreign(path, how, card, cwd, home0, there) {
   const run = clean(card.run), mine = card.unit
+  if (how === 'rm' && SHARED.test(path) && !(card.writes || []).some(w => covers(w, path, cwd, home0))) return `that also takes away what others on this machine keep in ${path}. Name your own files one by one, or give them a folder of their own (mktemp -d) and delete that`
   if (under(path, run)) {
     if (under(path, run + '/org')) return 'the register is kept by code'
     if (how === 'rm' && ['/scopes', '/board', '/data'].some(d => under(run + d, path))) return `${path} holds the work of other agents`

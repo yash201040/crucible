@@ -11,9 +11,9 @@ A run starts many agent sessions on your subscription or API account. You see it
 | The task | Agents | Share of a week |
 |---|---|---|
 | A narrow question with a checkable answer | 2 to 4 | under 0.2% |
-| One piece of work that fits one session, from easy to hard | 7 to 15 | 0.3 to 4% |
-| Five or six parts | 60 to 95 | 6 to 12% |
-| Ten parts, a third of them hard, at `deep` | about 130 | 26% |
+| One piece of work that fits one session, from easy to hard | 7 to 15 | 0.4 to 4% |
+| Five or six parts, up to two of them hard | 60 to 80 | 8 to 15% |
+| Ten parts, a third of them hard, at `deep` | about 130 | 27% |
 | Four teams of five, half of it hard, at `deep` | about 310 | 70% |
 
 These are the engine's own estimates, from what 775 agents of earlier runs used, by role and by how hard their part was. Every run is measured, and the next estimate learns from it. They are for work with a lot to go through. A task with only a few pages or files costs far less, however tricky it is, and is shown at its own price. The two large runs so far (280 and 302 agents) come to about 64% and 88% of such a week.
@@ -32,9 +32,9 @@ They work unattended and can run commands and write files in the folder you star
 
 ## Status
 
-Version 6.1, December 2026.
+Version 6.2, December 2026.
 
-- **Tested without a model:** about 580 checks of the engine with scripted agents, 400 random organisations per run of the suite that must break none of its rules, 156 tests of the scripts and 32 of the office. Three reviewers who had not seen the work found 48 faults before the release; each has a test now.
+- **Tested without a model:** about 600 checks of the engine with scripted agents, 400 random organisations per run of the suite that must break none of its rules, 158 tests of the scripts and 33 of the office. Three reviewers who had not seen the work found 48 faults before the release; each has a test now.
 - **Tested live, in small:** sixteen tasks with a known answer or one that can be checked line by line, among them a broken tool, a training reward that an agent can game, papers and posts that contradict each other, an insurance claim from a folder of bills, a business question whose obvious advice is wrong, a health question, a question each from biology and the stock market, a production line whose owner is sure of the wrong cause, and a booklet made by teams inside a team whose writers may not read each other's papers. They took 3 to 71 agents, one to 84 minutes and at most about 1.5% of a normal week each, and every answer was right. They also showed faults that the tests had not; `CHANGELOG.md` lists them, and the tests know them now.
 - **Not yet proven:** a large run. The last ones (280 and 302 agents) were made on v4 and v5.0. The first on v6 will show faults that small ones do not.
 - **Codex:** written from the documented flags of its CLI and tested against a stand-in. It has not run against the real Codex yet. Expect to fix a detail, and please report it.
@@ -59,11 +59,10 @@ git clone https://github.com/yash201040/crucible ~/.crucible/framework
 python3 ~/.crucible/framework/scripts/crucible_run.py install --host codex
 ```
 
-Then ask for crucible by name ("use crucible to …"). Each agent is one `codex exec` session on your login, all on your Codex default model. To give hard parts a stronger model, map the role names in `~/.crucible/providers.json` and ask for the `balanced` profile. Keep the order: the engine never lets a weaker model check a stronger one, and goes by these names.
+Then ask for crucible by name ("use crucible to …"). Each agent is one `codex exec` session on your login, all on your Codex default model. To give hard parts a stronger model, say in `~/.crucible/providers.json` which of your models stands for Sonnet and which for Opus, and ask for the `balanced` profile. Opus has to be the stronger one: the engine never lets a weaker model check a stronger one, and goes by these names.
 
 ```json
-{ "codex": { "model": "<default model id>", "models": { "haiku": "<small>", "sonnet": "<medium>", "opus": "<large>", "fable": "<large>" },
-             "effort": { "xhigh": "high" }, "network": true } }
+{ "codex": { "model": "<default model id>", "models": { "sonnet": "<medium>", "opus": "<large>" }, "network": true } }
 ```
 
 **To update:** `git pull` in the folder you cloned. For Codex run the `install` command again as well, because Codex reads a copy of the front desk.
@@ -78,7 +77,7 @@ Then ask for crucible by name ("use crucible to …"). Each agent is one `codex 
 | `--go` | Without the approval step |
 | `--budget 5%`, `--budget 40`, `--budget rest` | A ceiling as a share of a week, in agents, or whatever is left of the week |
 | `--depth quick\|standard\|deep\|max` | How thorough; chosen for you if you say nothing |
-| `--profile balanced\|thorough\|economy\|session\|mixed` | Which models fill the roles: `balanced`, and `thorough` at `deep` and `max`, if you say nothing. `economy` saves less than it sounds: it makes the makers cheap, and in a live test the checkers were more than half of the bill |
+| `--profile balanced\|thorough\|economy\|session\|mixed` | Which models fill the roles: `balanced`, and `thorough` at `deep` and `max`, if you say nothing. `economy` takes about a third less for an easy part, a quarter less for a moderate one and a tenth less for a hard one |
 | `/crucible --stop` | Wrap up now with the best answer the finished work supports |
 | `/crucible --continue <handoff or folder>` | Go on with a stopped or wrapped-up run |
 | `/crucible --review [<run> ...]` | Improve the framework from its own runs |
@@ -114,12 +113,12 @@ You can also just say it: "how far is it", "stop", "one more thing: …", "use w
 
 A workflow script starts agents, but cannot see what they do. The office (`hooks/register.js`, a hooks module of the plugin) can. For the agents of a run, and for nobody else in your session, it
 - keeps the register: who works for which part, and what came of it;
-- refuses to open what is closed to that seat, to change a file its part has not registered, and to end processes by a name that others on the machine use too;
+- refuses to open what is closed to that seat, to change a file its part has not registered, to end processes by a name that others on the machine use too, and to delete by a pattern right in the temporary folder that everybody shares;
 - delivers notes to agents that are already working: a note to a team reaches everyone at work in it, an answer whoever asked;
 - tells an agent when its session gets long, before the host cuts it short;
 - measures what the run draws of your week, so that the ceiling is held by what was used and not by what was expected.
 
-It is a guard against mistakes, not against intent: of a shell command it understands the plain forms. The engine works without it, in Codex for example. Then the same rules are only told to the agents, and a checker looks at the changed files afterwards.
+It is a guard against mistakes, not against intent: of a shell command it understands the plain forms. The engine works without it, in Codex for example. Then the agents are only told most of these rules, and a checker looks at the changed files afterwards.
 
 ## Limits, pauses and going on
 
@@ -158,7 +157,16 @@ The framework names no data tool and knows nothing about your setup. What is you
 - `front-desk.md`: extra rules in plain words, shown to the front desk at the start of every run ("when the request contains `/mytool`, pass …");
 - `local.json`, all optional: `paid_ledger` (a JSONL of paid calls), `fetch_cache` (a folder), `flags` (what a flag of your own adds to a run: `{"/mytool": {"dataTool": "…", "dataRules": "<file>"}}`), `args` (what every run gets, such as `hostNote`: a line about this machine that every agent should know) and `week_factor`.
 
-`routing.json` says which model and effort fills each role, per profile. `scripts/crucible_agent.py` can run a single agent on any OpenRouter model (profile `mixed`, for a checker from another family); where its key is goes into `~/.crucible/providers.json`, never into this folder.
+`routing.json` says which model and effort fills each role, per profile. Every agent runs on one of four settings, Sonnet at low or medium effort or Opus at medium or high (only the profile `session` keeps your session's own model). In a normal run, profile `balanced`:
+
+| How hard the part is | Makes it | Checks it | Reviews it |
+|---|---|---|---|
+| trivial | Sonnet, low | Sonnet, medium | nobody |
+| easy | Sonnet, medium | Opus, medium | Opus, medium |
+| moderate | Opus, medium | Opus, medium | Opus, high, and Opus, medium |
+| hard, frontier | Opus, high | Opus, high | Opus, high (several) |
+
+The plan, the rulings and the answer are made on Opus at high effort. A part that builds on two or more others is made like a moderate one at least. Where two rounds do not settle a part, the next attempt is made on the next stronger setting of the table; hard parts are at the top already. In `deep` and `max` runs moderate parts are checked and reviewed by Opus at high effort. The figures behind the table are in `references/orchestration-research.md` ("Which setting does what"). `scripts/crucible_agent.py` can run a single agent on any OpenRouter model (profile `mixed`, for a checker from another family); where its key is goes into `~/.crucible/providers.json`, never into this folder.
 
 ## What is where
 

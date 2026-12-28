@@ -24,10 +24,10 @@ The product's own rules live in its repository, in `RSI.md` (what it is for, how
 
 ## `--calibrate`: which model can fill which role
 
-`routing.json` says which model and effort fills each role, per profile.
+`routing.json` says which model and effort fills each role, per profile. The user chose the four settings it picks from (Sonnet at low or medium effort, Opus at medium or high; PROTECTED.md 11): another model or effort goes in only when they ask for it.
 
 1. In the background: `python3 ~/.claude/skills/crucible/calibration/calibrate.py --configs <routes>` (the routes of the current profile and any model the user names, such as `claude:sonnet@medium,openrouter:<model id>@medium,codex:<model>@medium`). It measures a model on small tasks with known answers. OpenRouter costs money: say the cap (`--or-budget`, default $3) before you start.
 2. Show its table and what it can tell: whether a model can fill the role at all, how fast and at what cost. It does not rank strong models. The evidence for that is what real runs recorded (`cr efficiency`) and `references/model-map.json`.
 3. Propose a change to `routing.json` only for a model that passes every probe. When the user agrees, make it, keep the engine's own copy of the table equal (`node tests/run.mjs` checks that), and note it in `CHANGELOG.md`.
 
-After a change to a prompt of the engine: `python3 ~/.claude/skills/crucible/calibration/calibrate_rules.py --out ~/.crucible/calibration/<date>-rules --routes sonnet@high,opus@high` (about twelve small agents; `--engine <new>,<old>` compares two versions). It takes each prompt from the engine itself and checks on known cases that a model follows the rule.
+After a change to a prompt of the engine: `python3 ~/.claude/skills/crucible/calibration/calibrate_rules.py --out ~/.crucible/calibration/<date>-rules --routes opus@medium,opus@high` (about twelve small agents; `--engine <new>,<old>` compares two versions). It takes each prompt from the engine itself and checks on known cases that a model follows the rule.

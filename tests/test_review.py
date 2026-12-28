@@ -169,6 +169,20 @@ class Digest(unittest.TestCase):
     def test_rounds_that_did_not_shrink_the_open_findings(self):
         self.assertEqual(self.d["loops"]["parts_with_rounds_not_shrinking"], ["p1"])
 
+    def test_first_versions_of_moderate_parts_that_pass_are_counted(self):
+        g = lambda n, verdict="minor_issues", status="claim": {"round": 1, "attempt": "main", "blocking": n, "verdict": verdict, "status": status}
+        first = lambda *log, end="survived": rv.first_check({"pairOutcome": end, "roundLog": list(log)})
+        # accepted as it was, also when only another part can finish it
+        self.assertEqual([first(g(0)), first(g(0, "unrefuted")), first(g(0, "minor_issues", "progress"))], [0, 0, 0])
+        # sent back: for findings, for a refutation without a usable one, because its own maker called it unfinished, or given up
+        self.assertEqual([first(g(2, "major_issues"), g(0)), first(g(3, "unverified"), end="open"), first(g(0, "refuted"), g(0)), first(g(0, "minor_issues", "progress"), g(0)), first(g(0, "minor_issues", "exhausted"), end="exhausted")], [2, 3, 1, 1, 1])
+        # says nothing about the maker: an empty hand-in, one too big and handed back, a checker that failed or ran nothing, no work at all, a part its split made impossible
+        self.assertEqual([first(g(0, "unverified", "empty"), g(0)), first(g(0, "unverified", "handed_back"), g(0)), first(g(0, "unverified"), end="critic_failed"), first(end="failed"), rv.first_check({}), first(g(0, "unrefuted", "blocked"), end="blocked")], [None] * 6)
+        p = lambda first, level="moderate", by="one agent": {"difficulty": level, "made_by": by, "first_check": first}
+        share = lambda *ps: rv.metric({"parts": list(ps)}, "loops.moderate_first_ok_share")
+        self.assertEqual(share(p(0), p(2), p(1), p(None), p(0, "hard"), p(0, by="team")), 0.33)
+        self.assertIsNone(share(p(0, "easy"), p(None))); self.assertIsNone(rv.metric({}, "loops.moderate_first_ok_share"))
+
     def test_hand_ins_that_dispute_a_test_are_counted(self):
         self.assertEqual((self.d["loops"]["hand_ins_disputing_a_test"], self.d["loops"]["hand_ins"]), (1, 2)); self.assertEqual(rv.metric(self.d, "loops.disputed_test_share"), 0.5)
         self.assertIsNone(rv.metric({}, "loops.disputed_test_share")); self.assertIn("dispute a test of their acceptance list: 1 of 2", rv.digest_md(self.d))

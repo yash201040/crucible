@@ -39,6 +39,15 @@ NEVER_BLOCKS = ("test_strength", "out_of_part")
 OPEN_SET = re.compile(r"\b(?:every|any|all|each|no|whatever)\b[^.|;]{0,90}\b(?:attacker|checker|verifier|reviewer|adversar\w*)\b[^.|;]{0,70}\b(?:writes?|written|constructs?|constructed|can|could|finds?|invents?|builds?|comes? up)\b|\b(?:every|any|all)\s+(?:applicable\s+|possible\s+|conceivable\s+|surviving\s+|non-equivalent\s+)*(?:mutants?|wrong implementations?|evasions?|bypasses)\b(?!\s*(?:\(?[A-Za-z]{0,4}-?\d|listed|named|below|above|in (?:the )?(?:contract|list|table)|of the (?:\d|listed|above|contract)))|\bcannot be (?:evaded|bypassed|circumvented)\b", re.I)
 
 
+def first_check(x):
+    """What the first check of a part found blocking: 0 when that version was accepted, at least 1 when it was not. None when the
+    check says nothing about its maker: an empty hand-in, one handed back as too big, no check at all, or a part its split made impossible."""
+    g = (x.get("roundLog") or [{}])[0]
+    if g.get("blocking") is None or g.get("status") == "blocked" or (g.get("verdict") == "unverified" and not g["blocking"]):
+        return None
+    return 0 if x.get("pairOutcome") == "survived" and len(x["roundLog"]) == 1 else max(1, g["blocking"])
+
+
 def ver(v) -> tuple:
     return tuple(int(x) for x in re.findall(r"\d+", str(v or ""))) or (0,)
 
@@ -295,6 +304,7 @@ def run_digest(run_dir: Path, row: dict | None = None) -> dict:
         parts.append({"id": x.get("id"), "difficulty": x.get("difficulty"), "critical": x.get("id") in crit if crit else None, "final": x.get("final"), "pair": x.get("pairOutcome"),
                       "in": x.get("parent"), "made_by": (x.get("made") or {}).get("by") or "one agent", "shape": x.get("shape"),
                       "rounds": x.get("rounds"), "route": x.get("route"), "blocking_by_round": [[g.get("round"), g.get("attempt") or "main", g.get("blocking")] for g in log],
+                      "first_check": first_check(x),
                       "rounds_not_shrinking": sum(1 for a, b in zip(main, main[1:]) if b >= a and b > 0),
                       "attempts": [f"{a.get('strategy')}:{a.get('outcome')}" for a in fo.get("attempts") or []], "attempt_winner": fo.get("winner") if fo else None,
                       "referee": x.get("referee"), "open_clauses": len(open_bar.get(x.get("id"), [])),
@@ -436,6 +446,9 @@ METRICS = {
     "loops.loop_share_of_output": lambda d: (d.get("loops") or {}).get("loop_share_of_output"),
     "loops.parts_not_shrinking": lambda d: len((d.get("loops") or {}).get("parts_with_rounds_not_shrinking") or []),
     "loops.open_clause_parts": lambda d: len((d.get("loops") or {}).get("parts_with_open_clauses") or {}),
+    # of the moderate parts that one agent made and a checker looked at: how many had nothing blocking the first time
+    "loops.moderate_first_ok_share": lambda d: (lambda firsts: _share(sum(1 for b in firsts if b == 0), len(firsts)))(
+        [p["first_check"] for p in d.get("parts") or [] if p.get("difficulty") == "moderate" and p.get("made_by") == "one agent" and p.get("first_check") is not None]),
     "loops.disputed_test_share": lambda d: _share((d.get("loops") or {}).get("hand_ins_disputing_a_test", 0), (d.get("loops") or {}).get("hand_ins")),
     "time.low_live_share": lambda d: (d.get("time") or {}).get("low_live_share"),
     "time.mean_live": lambda d: (d.get("time") or {}).get("mean_live"),
@@ -708,7 +721,7 @@ def guard_owner_file(pack) -> dict:
     return out
 
 
-def probe_check(pack: Path, routes: str = "sonnet@high,opus@high", dry: bool = False, provider: str = "claude") -> int:
+def probe_check(pack: Path, routes: str = "opus@medium,opus@high", dry: bool = False, provider: str = "claude") -> int:
     """After a review changed the engine: run the cases whose prompt changed on the engine before and after it.
     A case that was right before and is wrong after, twice, is a regression: the commits that changed that prompt are reverted."""
     sys.path.insert(0, str(cr.REPO / "calibration"))

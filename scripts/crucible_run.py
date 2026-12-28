@@ -1704,7 +1704,7 @@ def main(argv):
         import crucible_review as rv
         o = {argv[i]: argv[i + 1] for i in range(2, len(argv) - 1) if argv[i].startswith("--")}
         prov = o.get("--provider", "claude")
-        return rv.probe_check(Path(argv[1]).expanduser(), o.get("--routes", "sonnet@high,opus@high" if prov == "claude" else "@high"), "--dry" in argv, prov)
+        return rv.probe_check(Path(argv[1]).expanduser(), o.get("--routes", "opus@medium,opus@high" if prov == "claude" else "@high"), "--dry" in argv, prov)
     if len(argv) >= 2 and argv[0] == "digest":
         import crucible_review as rv
         d, err = rv.resolve_run(argv[1])

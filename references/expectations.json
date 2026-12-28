@@ -228,6 +228,18 @@
    "why": "in four large runs of v4 and v5.0 the makers disputed a test in 111 of 229 hand-ins; about 10 of the 25 different disputes read would have shown in one such run (a number the untouched state does not give, a probe that passes whatever it is given)",
    "status": "open",
    "checked": []
+  },
+  {
+   "id": "v6.2-moderate-parts-pass-at-first",
+   "since": "v6.2",
+   "change": "moderate parts are made by Opus at medium effort instead of Sonnet at medium",
+   "metric": "loops.moderate_first_ok_share",
+   "baseline": 0,
+   "op": ">=",
+   "target": 0.4,
+   "why": "every first version that does not pass its check costs at least another maker and another checker. In the one large run whose record is kept (v5.0) none of 8 moderate parts passed at the first check; the process has changed since, so what counts is whether the share is well above that. If it is not, the dearer maker does not pay: go back to Sonnet at medium effort",
+   "status": "open",
+   "checked": []
   }
  ]
 }

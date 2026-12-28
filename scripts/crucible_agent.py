@@ -529,7 +529,7 @@ def run_agent(provider, model, effort, prompt, schema=None, cwd=None, timeout=18
 # ───────────────────────── relay: an external agent inside a crucible (Claude Code) run ─────────────────────────
 def _find_spec(marker, session):
     """The engine puts <<<MARKER {spec json} ---PROMPT--- prompt MARKER>>> into the relay agent's first message; that
-    message is in the relay agent's own transcript on disk."""
+    message is in the relay agent's own transcript on disk, each line indented by the host (seen on 2026-12-28)."""
     base = HOME / ".claude" / "projects"
     files = sorted(base.glob(f"*/{session or '*'}/subagents/**/agent-*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)[:400]
     for f in files:
@@ -547,9 +547,10 @@ def _find_spec(marker, session):
                 continue
             c = m.get("content")
             text = c if isinstance(c, str) else "\n".join(b.get("text", "") for b in c or [] if isinstance(b, dict))
-            mm = re.search(re.escape(f"<<<{marker}") + r"\n(.*?)\n---PROMPT---\n(.*)\n" + re.escape(f"{marker}>>>"), text, re.S)
+            mm = re.search(rf"^([ \t]*)<<<{re.escape(marker)}\n(.*?)\n\1---PROMPT---\n(.*)\n\1{re.escape(marker)}>>>", text, re.S | re.M)
             if mm:
-                return json.loads(mm.group(1)), mm.group(2)
+                spec, prompt = (re.sub(f"^{mm.group(1)}", "", t, flags=re.M) for t in mm.groups()[1:])
+                return json.loads(spec), prompt
     return None, None
 
 

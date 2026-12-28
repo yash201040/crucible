@@ -1,6 +1,6 @@
 # What the research on agent teams says, and what crucible does with it
 
-Three readings: 1 December 2026 (below), 24 December 2026 ("Organisations", further down), which revised two decisions of the first, and 26 December 2026 ("Two sources the owner named").
+Four readings: 1 December 2026 (below), 24 December 2026 ("Organisations", further down), which revised two decisions of the first, 26 December 2026 ("Two sources the owner named") and 28 December 2026, on models and effort ("Which setting does what").
 
 Read on 2026-12-01 from the primary sources, after a talk that summarised them ("7 agent orchestration patterns backed by research", CS Dojo, 30 Nov 2026; its article version is "5 agent orchestration patterns backed by research", Google Cloud, 19 Nov 2026). A review that wants to add or remove an orchestration mechanism reads this first, and adds to it what it reads. Figures are the papers' own; "not verified" marks what was not read in the source.
 
@@ -103,6 +103,33 @@ Five reports by separate agents: both sources, what their users and critics foun
 
 **What it confirms.** A checker who never sees the maker's reasoning (METR's reading agents took over the view of the agent they read); refusals in code rather than words (2611.04086); a way to dispute a faulty test (cheating down from 23.6 to 5.3%, 2608.29460); checks that never say which answer it is (2609.16816); one independent check at the end.
 
+## Which setting does what: read on 28 December 2026, for v6.2
+
+The owner named four settings, by what they score and what they cost: Sonnet at low and at medium effort, Opus at medium and at high. Before the table changed, the choice was checked against what the first weeks of the 5.6 models had brought: some 40 pages, discussions and videos, among them four boards with a score for each effort, users' own measurements, and the voices against it. It holds.
+
+| setting | AA index | list price | time | same work in the allowance | AA coding | CursorBench | FrontierCode |
+|---|---|---|---|---|---|---|---|
+| **Sonnet, low** | 45.9 | $0.56 | 157 s | 0.35 | – | 48.5 | 42.1 |
+| **Sonnet, medium** | 49.1 | $0.74 | 206 s | 0.47 | 50.2 | 51.1 | 46.6 |
+| Sonnet, high | 54.2 | $1.43 | 359 s | 0.89 | 53.6 | 53.7 | 49.5 |
+| Opus, low | 58.7 | $1.44 | 271 s | 0.66 | 57.5 | 58.9 | 56.2 |
+| **Opus, medium** | 58.9 | $1.62 | 292 s | 0.74 | 57.6 | 58.6 | 56.0 |
+| **Opus, high** | 61.2 | $2.20 | 385 s | 1 | 58.7 | 61.0 | 55.7 |
+| Opus, extra high | 62.1 | $3.48 | 589 s | 1.58 | 59.7 | 60.9 | 57.6 |
+
+(AA index: Artificial Analysis, nine tests of office work, automation, coding, science and knowledge, v5.1; price and time are its averages for a task. AA coding: its Coding Agent Index v2.1, run inside Claude Code. CursorBench 4.1 and FrontierCode 2.0 in percent. The column on the allowance is worked out: the price of a task on the index, with Sonnet's tokens at 0.69 of an Opus token as in the section below, Opus at high effort = 1. The engine's estimate uses it.)
+
+- **Sonnet at high effort is no step of the ladder.** For the same work it draws between a sixth less and a fifth more of the allowance than Opus at medium, depending on the board, and scores four to seven points lower on all four. A list price of half does not help a subscription: a Sonnet token draws 0.69 of an Opus token, not half.
+- **Opus at low effort is the same step as at medium.** Medium is 5 to 13% dearer and between 0.3 points lower and 0.2 higher on the four boards. Of five single tests given per effort it is ahead in three (by 1.6 to 2.7 points), level in one and behind in one (by 3.3). One of the two is enough. It is medium, because Anthropic names it as the place to start, and warns that at low and at medium effort Opus now and then skips a step when it is asked for no more than a number.
+- **Opus at high effort is for what the rest hangs on:** plans, rulings, hard parts with their checks, the text of the answer. It costs 26 to 36% more than medium, for 2.3 points on the index, 1.1 and 2.4 on two of the coding boards and nothing on the third. In the one test of writing with a score per effort the gain was the largest (2245 against 1989 Elo, ten texts).
+- **Checkers sit on Opus at medium effort for easy and moderate parts.** More effort hardly helps a checker: in CodeRabbit's test on known bugs Opus 5.6 found 73.0% at low effort and 75.5% at high, its best, and Sonnet 5.6 between 70.3 and 71.6%. In one developer's 155 runs the reviewers found all 213 planted bugs at every effort; in another's, 6.8 of 8 at low and at medium. (In a third's five reviews of real changes, high effort was right five times, low four and medium two times.) For the kinds of bug that were missed at every effort, CodeRabbit writes, "a second pass with a different model or a targeted automated check covers ground that more reasoning effort doesn't".
+- **Extra high effort is not used:** 1.4 to 1.7 times the price of high, for one point or none on three of the boards and two on the fourth.
+- **What speaks against it.** Vals AI, with 20 benchmarks of its own, advises the opposite: both models at high effort, and Sonnet first, because on its index it is within two points of Opus at just over half the cost. That is the list price; in the allowance it is about three quarters. In office work (GDPval, documents and tables) Sonnet at high effort is ahead of Opus at all three (1712 against 1685 Elo at high). And none of these boards measures an agent whose work is checked by another before it counts, which is how crucible uses them.
+
+Our own floor test the same day: the 12 small tasks of `calibration/` on Sonnet and Opus at low, medium and high effort, 72 runs. Every setting found all five planted flaws, accepted all four pieces of clean work, solved the three tasks and claimed nothing false. That shows that each can fill a role, not which is better.
+
+Sources: artificialanalysis.ai (the article on the two models, their pages, the page on coding agents); cursor.com (CursorBench); the system card of the 5.6 models (FrontierCode); vals.ai; coderabbit.ai/blog/claude-opus-sonnet-5-6-code-review (it sells a review product); vanja.io/opus-5-6-tuning; dev.to/matt_cheegyuu; benchmark.towardsai.com (writing); Theo Browne's test of his own prompts (aicodingweekly.news, and a viewer's table of it on X); Anthropic's guides to prompting the two models. Per effort in `model-map.json`.
+
 ## What a model costs, as a share of the weekly allowance
 
-`weight` in `routing.json` and `one_percent` in `references/plan-usage.json` rest on two published fits of the usage meter of the largest personal plan (a user's proxy log of 29 September 2026 and the "Atlas ADE" measurements of 5 December 2026), which agree within a tenth and are not fully independent; a third person's average week fits them (96%). Sonnet draws about 0.69 of what Opus draws for the same tokens and Fable about 3.5; both were measured on the releases before the current ones. Haiku's 0.1 is a guess. Sessions outside a terminal draw about 1.25 times as much, which most measurements found and one did not. The host publishes no formula, so every run is measured against the meter where the office can read it, and later launches correct themselves (`week.drawn_over_expected` in the digest).
+`weight` in `routing.json` and `one_percent` in `references/plan-usage.json` rest on two published fits of the usage meter of the largest personal plan (a user's proxy log of 29 September 2026 and the "Atlas ADE" measurements of 5 December 2026), which agree within a tenth and are not fully independent; a third person's average week fits them (96%). Sonnet draws about 0.69 of what Opus draws for the same tokens and Fable about 3.5. Sonnet's figure was measured on release 5.5 and found again on 5.6 (paired runs against the meter, published on 26 December 2026: 0.65 for output, 0.67 for fresh input, 0.68 for cache reads, 0.74 for cache writes; dev.to/zzunkie), Fable's on 5.2. Haiku's 0.1 is a guess. Sessions outside a terminal draw about 1.25 times as much, which most measurements found and one did not. The host publishes no formula, so every run is measured against the meter where the office can read it, and later launches correct themselves (`week.drawn_over_expected` in the digest).

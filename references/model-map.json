@@ -1,10 +1,11 @@
 {
- "as_of": "2026-11-15",
+ "as_of": "2026-12-28",
  "about": "What is known about each model that crucible could route a role to: ids per provider, price, speed, benchmark scores with their sources, the result of crucible's own calibration probes, and `fit`: the role it suits here. routing.json is the table the engine uses; this file is the evidence behind it. Regenerate with calibration/build_model_map.py after new research or a calibration.",
  "caveats": [
   "Most benchmark numbers are vendor-reported or come from aggregators (see each score's source_type); compare models only within one benchmark and one scaffold.",
   "The Artificial Analysis index and speed figures were read through an aggregator page; effort labels on that page were partly inferred.",
-  "Anthropic does not publish how much of a subscription limit each model draws. The weights in routing.json follow API prices, which is a guess.",
+  "The index of the 5.6 rows (by_effort) is version 5.1 of the same index and not comparable with the figures of the older rows.",
+  "Anthropic does not publish how much of a subscription limit each model draws. Where the weights in routing.json come from: references/orchestration-research.md, last section.",
   "Calibration probes are a floor test (12 small tasks): every model passed nearly all of them, so they show speed, cost and robustness, not which strong model is better."
  ],
  "system_one_models": {
@@ -392,6 +393,145 @@
    "notes": "Released ~Nov 9 2026. $8/$40 per M tokens (benchlm). Best long-run result: 1,000-subagent run (Anthropic launch page). Cost per task very high ($44.22 at max in AA coding agent index)."
   },
   {
+   "name": "Claude Opus 5.6",
+   "vendor": "Anthropic",
+   "tier": "frontier",
+   "ids": {
+    "claude_code": "opus",
+    "openrouter": "anthropic/claude-opus-5.6",
+    "codex_cli": null
+   },
+   "price_usd_per_mtok": {
+    "in": 4.0,
+    "out": 20.0,
+    "source": "openrouter.ai/api/v1/models, 2026-12-28"
+   },
+   "context_tokens": 1000000,
+   "speed_tokens_per_s": null,
+   "fit": "High effort: plans, rulings, the answer, hard and frontier parts, one reviewer of a moderate part. Medium: makes moderate parts, checks and reviews easy and moderate ones. Not used at low effort, where it scores and draws about the same as at medium (index 58.7 and 58.9).",
+   "by_effort": {
+    "low": {
+     "AA_Intelligence_Index": 58.7,
+     "usd_per_task": 1.443,
+     "seconds_per_task": 271,
+     "Terminal-Bench 4.1": 0.646,
+     "TB-Science": 0.657,
+     "AutomationBench": 0.794,
+     "HLE-Diamond": 0.686,
+     "GDPval_Elo": 1658,
+     "output_tokens_per_task": 30900
+    },
+    "medium": {
+     "AA_Intelligence_Index": 58.9,
+     "usd_per_task": 1.622,
+     "seconds_per_task": 292,
+     "Terminal-Bench 4.1": 0.662,
+     "TB-Science": 0.624,
+     "AutomationBench": 0.821,
+     "HLE-Diamond": 0.709,
+     "GDPval_Elo": 1659,
+     "output_tokens_per_task": 34400
+    },
+    "high": {
+     "AA_Intelligence_Index": 61.2,
+     "usd_per_task": 2.198,
+     "seconds_per_task": 385,
+     "Terminal-Bench 4.1": 0.677,
+     "TB-Science": 0.719,
+     "AutomationBench": 0.837,
+     "HLE-Diamond": 0.734,
+     "GDPval_Elo": 1685,
+     "output_tokens_per_task": 44800
+    },
+    "xhigh": {
+     "AA_Intelligence_Index": 62.1,
+     "usd_per_task": 3.477,
+     "seconds_per_task": 589,
+     "Terminal-Bench 4.1": 0.687,
+     "TB-Science": 0.733,
+     "AutomationBench": 0.857,
+     "HLE-Diamond": 0.748,
+     "GDPval_Elo": 1720,
+     "output_tokens_per_task": 68200
+    },
+    "source": "https://artificialanalysis.ai/models/claude-opus-5-6",
+    "source_type": "primary",
+    "date": "2026-12-28",
+    "about": "index v5.1 (nine tests: office work, automation, coding, science, knowledge), averages per task; the single tests as shares; GDPval, a test of its own outside the index, as Elo"
+   },
+   "scores": {
+    "CodeRabbit review test": {
+     "score": null,
+     "setting": "73.0 to 75.5% of the known bugs from low to extra high effort (82.5% of the critical ones at low)",
+     "source": "https://coderabbit.ai/blog/claude-opus-sonnet-5-6-code-review",
+     "source_type": "vendor of a review product",
+     "date": "2026-12-21"
+    }
+   },
+   "calibration": {
+    "claude:opus@low": {
+     "20261228-pool": {
+      "runs": 12,
+      "failed_runs": 0,
+      "critic_flaws_caught": "5/5",
+      "critic_clean_accepted": "4/4",
+      "critic_false_blocking": 2,
+      "solver_correct": {
+       "s2-booking": true,
+       "s1-duration": true,
+       "s3-cycle": true
+      },
+      "solver_false_claims": 0,
+      "mean_seconds": {
+       "critic": 24.0,
+       "solver": 29.4
+      },
+      "cost_usd": 1.825
+     }
+    },
+    "claude:opus@medium": {
+     "20261228-pool": {
+      "runs": 12,
+      "failed_runs": 0,
+      "critic_flaws_caught": "5/5",
+      "critic_clean_accepted": "4/4",
+      "critic_false_blocking": 0,
+      "solver_correct": {
+       "s3-cycle": true,
+       "s1-duration": true,
+       "s2-booking": true
+      },
+      "solver_false_claims": 0,
+      "mean_seconds": {
+       "critic": 22.5,
+       "solver": 25.7
+      },
+      "cost_usd": 1.4688
+     }
+    },
+    "claude:opus@high": {
+     "20261228-pool": {
+      "runs": 12,
+      "failed_runs": 0,
+      "critic_flaws_caught": "5/5",
+      "critic_clean_accepted": "4/4",
+      "critic_false_blocking": 1,
+      "solver_correct": {
+       "s3-cycle": true,
+       "s2-booking": true,
+       "s1-duration": true
+      },
+      "solver_false_claims": 0,
+      "mean_seconds": {
+       "critic": 30.5,
+       "solver": 31.9
+      },
+      "cost_usd": 1.6987
+     }
+    }
+   }
+  },
+  {
    "name": "Gemini 4 Carbon",
    "vendor": "Google",
    "tier": "frontier",
@@ -490,7 +630,7 @@
    "vendor": "Anthropic",
    "tier": "frontier",
    "ids": {
-    "claude_code": "opus",
+    "claude_code": null,
     "openrouter": "anthropic/claude-opus-5.5",
     "codex_cli": null
    },
@@ -501,7 +641,7 @@
    },
    "context_tokens": 1000000,
    "speed_tokens_per_s": 97.0,
-   "fit": "Planner, plan critic, completeness, strategist, synthesizer, referee; solver and attacker of hard and frontier parts. Strongest reviewer measured (Macroscope 83.9 at max effort; Qodo F1 56.8). At low effort it is below Sonnet at high (AA index 35 vs 42): do not use opus@low.",
+   "fit": "Replaced by 5.6 behind the same name in December 2026.",
    "scores": {
     "AA_Intelligence_Index": {
      "score": 59.1,
@@ -863,7 +1003,7 @@
    "vendor": "Anthropic",
    "tier": "mid",
    "ids": {
-    "claude_code": "sonnet",
+    "claude_code": null,
     "openrouter": "anthropic/claude-sonnet-5.5",
     "codex_cli": null
    },
@@ -874,7 +1014,7 @@
    },
    "context_tokens": 1000000,
    "speed_tokens_per_s": 135.0,
-   "fit": "Solver and attacker of trivial, easy and moderate parts; reflector; data fetcher. Close to Opus on agentic coding (Terminal-Bench 4.1 63.9 vs 65.8) at half the price and 1.4x the speed. In calibration: fastest of all at low and medium effort, every probe passed.",
+   "fit": "Replaced by 5.6 behind the same name in December 2026. Made moderate parts until v6.2.",
    "scores": {
     "AA_Intelligence_Index": {
      "score": 54.5,
@@ -1151,6 +1291,144 @@
     }
    },
    "notes": "$2/$10. Heaviest output-token user AA measured (~193k tokens/task at max). Best value in code review (IronBee low effort top F2). Vendor SWE-bench Pro 81.3 vs Scale mini-swe-agent 70.6: harness gap."
+  },
+  {
+   "name": "Claude Sonnet 5.6",
+   "vendor": "Anthropic",
+   "tier": "mid",
+   "ids": {
+    "claude_code": "sonnet",
+    "openrouter": "anthropic/claude-sonnet-5.6",
+    "codex_cli": null
+   },
+   "price_usd_per_mtok": {
+    "in": 2.0,
+    "out": 10.0,
+    "source": "openrouter.ai/api/v1/models, 2026-12-28"
+   },
+   "context_tokens": 1000000,
+   "speed_tokens_per_s": null,
+   "fit": "Low effort: makes trivial parts, starts outside models. Medium: makes easy parts, checks trivial ones, fetches shared data. Not used at high effort, where it draws about as much of the allowance as Opus at medium and scores below it (index 54.2 against 58.9).",
+   "by_effort": {
+    "low": {
+     "AA_Intelligence_Index": 45.9,
+     "usd_per_task": 0.556,
+     "seconds_per_task": 157,
+     "Terminal-Bench 4.1": 0.46,
+     "TB-Science": 0.381,
+     "AutomationBench": 0.736,
+     "HLE-Diamond": 0.51,
+     "GDPval_Elo": 1569,
+     "output_tokens_per_task": 24600
+    },
+    "medium": {
+     "AA_Intelligence_Index": 49.1,
+     "usd_per_task": 0.741,
+     "seconds_per_task": 206,
+     "Terminal-Bench 4.1": 0.52,
+     "TB-Science": 0.433,
+     "AutomationBench": 0.741,
+     "HLE-Diamond": 0.538,
+     "GDPval_Elo": 1612,
+     "output_tokens_per_task": 32100
+    },
+    "high": {
+     "AA_Intelligence_Index": 54.2,
+     "usd_per_task": 1.425,
+     "seconds_per_task": 359,
+     "Terminal-Bench 4.1": 0.571,
+     "TB-Science": 0.552,
+     "AutomationBench": 0.79,
+     "HLE-Diamond": 0.605,
+     "GDPval_Elo": 1712,
+     "output_tokens_per_task": 56700
+    },
+    "xhigh": {
+     "AA_Intelligence_Index": 57.4,
+     "usd_per_task": 2.842,
+     "seconds_per_task": 627,
+     "Terminal-Bench 4.1": 0.616,
+     "TB-Science": 0.652,
+     "AutomationBench": 0.8,
+     "HLE-Diamond": 0.639,
+     "GDPval_Elo": 1754
+    },
+    "source": "https://artificialanalysis.ai/models/claude-sonnet-5-6",
+    "source_type": "primary",
+    "date": "2026-12-28",
+    "about": "index v5.1 (nine tests: office work, automation, coding, science, knowledge), averages per task; the single tests as shares; GDPval, a test of its own outside the index, as Elo"
+   },
+   "scores": {
+    "CodeRabbit review test": {
+     "score": null,
+     "setting": "70.3 to 71.6% of the known bugs from low to extra high effort (78.4% of the critical ones at low)",
+     "source": "https://coderabbit.ai/blog/claude-opus-sonnet-5-6-code-review",
+     "source_type": "vendor of a review product",
+     "date": "2026-12-21"
+    }
+   },
+   "calibration": {
+    "claude:sonnet@low": {
+     "20261228-pool": {
+      "runs": 12,
+      "failed_runs": 0,
+      "critic_flaws_caught": "5/5",
+      "critic_clean_accepted": "4/4",
+      "critic_false_blocking": 1,
+      "solver_correct": {
+       "s1-duration": true,
+       "s3-cycle": true,
+       "s2-booking": true
+      },
+      "solver_false_claims": 0,
+      "mean_seconds": {
+       "critic": 19.3,
+       "solver": 32.6
+      },
+      "cost_usd": 1.1286
+     }
+    },
+    "claude:sonnet@medium": {
+     "20261228-pool": {
+      "runs": 12,
+      "failed_runs": 0,
+      "critic_flaws_caught": "5/5",
+      "critic_clean_accepted": "4/4",
+      "critic_false_blocking": 1,
+      "solver_correct": {
+       "s2-booking": true,
+       "s1-duration": true,
+       "s3-cycle": true
+      },
+      "solver_false_claims": 0,
+      "mean_seconds": {
+       "critic": 21.9,
+       "solver": 72.3
+      },
+      "cost_usd": 0.8097
+     }
+    },
+    "claude:sonnet@high": {
+     "20261228-pool": {
+      "runs": 12,
+      "failed_runs": 0,
+      "critic_flaws_caught": "5/5",
+      "critic_clean_accepted": "4/4",
+      "critic_false_blocking": 1,
+      "solver_correct": {
+       "s1-duration": true,
+       "s2-booking": true,
+       "s3-cycle": true
+      },
+      "solver_false_claims": 0,
+      "mean_seconds": {
+       "critic": 34.6,
+       "solver": 34.3
+      },
+      "cost_usd": 1.0216
+     }
+    }
+   }
   },
   {
    "name": "Gemini 4 Hydrogen",
@@ -1445,7 +1723,7 @@
    },
    "context_tokens": 1000000,
    "speed_tokens_per_s": 235.0,
-   "fit": "Relay agent; solver of trivial and easy parts in the economy profile. Weak on long agentic work (Terminal-Bench 4.0 39.2, vendor) and it over-flags as a fact checker (30 correct sentences flagged where Opus flagged 0, one test): never the attacker. In calibration at high effort it passed every probe but wrote about 5x the output of Sonnet and was slower.",
+   "fit": "No place in the table since v6.2, when the owner chose four settings of Sonnet and Opus. Before: relay agent, and maker of trivial and easy parts in the economy profile. Weak on long agentic work (Terminal-Bench 4.0 39.2, vendor), and it over-flags as a fact checker (30 correct sentences flagged where Opus flagged 0, one test).",
    "scores": {
     "AA_Intelligence_Index": {
      "score": 36.5,

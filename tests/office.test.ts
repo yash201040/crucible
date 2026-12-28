@@ -185,6 +185,16 @@ test('a process is ended by its number or by a path of one\'s own, never by a na
   expect(changes("rm a   # don't rm b; rm c\nrm d", '/w', '/home/u').map(x => x.path)).toEqual(['/w/a', '/w/d'])
 })
 
+test('in a folder for temporary files that everybody shares, nothing is deleted by a pattern', async () => {
+  // one maker removed /tmp/x_*.py to tidy up one copy of its own; nobody could say afterwards what else had been there
+  const there = ['/tmp', '/var/tmp', '/var/folders', '/var/folders/4z/abc/T', '/tmp/own-4711']
+  for (const cmd of ['cp a.py /tmp/x_$$.py; rm -rf "$OUT/__pycache__" /tmp/x_*.py', 'rm -f /private/tmp/pytest*', 'rm -rf /tmp/*', 'cd /tmp && rm -f run-?.log', 'mv /tmp/x_* keep/', 'rm -rf /var/folders/4z/abc/T/lens2*', 'rm -rf /var/folders/*/*/T/lens2*', 'rm -rf /tmp/build*/out', 'rm -r /var/tmp/{a,b}'])
+    for (const who of [card(), checker()]) expect([cmd, await bash(cmd, who, there)]).toEqual([cmd, expect.stringMatching(/also takes away what others on this machine keep in \/.* Name your own files one by one/)])
+  for (const cmd of ['rm -f /tmp/x_4711.py /tmp/x_4712.py', 'rm -rf /tmp/own-4711', 'rm -rf /tmp/own-4711/*', 'cd /tmp/own-4711 && rm -f *.log', 'd=$(mktemp -d); rm -rf "$d"', 'rm -rf /var/folders/4z/abc/T/tmp.LNuZxYjZGw', 'ls /tmp/x_*', 'cp /tmp/x_*.py /tmp/own-4711/', "echo 'rm /tmp/x_*'"]) expect([cmd, await bash(cmd, card(), there)]).toEqual([cmd, ''])
+  // unless that is the task: then the part registered it
+  expect(await bash('rm -f /tmp/export_*.csv', card({ writes: ['/tmp/export_*.csv'] }), there)).toBe('')
+})
+
 test('a folder of the run belongs to its unit, and its records to code', async () => {
   expect(await ask({ tool: 'Write', file_path: `${RUN}/scopes/s2/round-01/claim.md` })).toMatch(/belongs to s2, and you work for s1/)
   expect(await bash(`echo x > "${RUN}/scopes/s2/x"`)).toMatch(/belongs to s2/)

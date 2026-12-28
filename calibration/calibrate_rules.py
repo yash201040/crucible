@@ -2,7 +2,7 @@
 """calibrate_rules.py: test the engine's own prompts on small cases with a known right answer.
 
   python3 calibrate_rules.py --out <dir> [--engine <engine.js>[,<older-engine.js>]] [--only attacker,contract,referee,planner]
-                             [--cases b1-extra-mutant,...] [--routes sonnet@high,opus@high] [--provider claude|codex] [--jobs 4] [--timeout 900]
+                             [--cases b1-extra-mutant,...] [--routes opus@medium,opus@high] [--provider claude|codex] [--jobs 4] [--timeout 900]
 
 calibrate.py asks "which model can fill a role". This file asks "does the prompt make a model follow the rule", for the
 rules added in v5.1 after the first real v5.0 run:

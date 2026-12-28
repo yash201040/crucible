@@ -300,6 +300,26 @@ class Codex(unittest.TestCase):
         self.assertIn('if model:', inspect.getsource(ca.run_claude))
 
 
+class Relay(unittest.TestCase):
+    """The program that a relay agent starts finds its task in that agent's transcript, as the host stores it."""
+    def test_task_found_as_written(self):
+        told = 'Check this:\n\ndef f(x):\n    return x + "\\n"   # €\n\n  - two blanks before this\nEnd.'
+        spec = {"label": "critic2:a:r1", "provider": "openrouter", "model": "m", "schema": {"type": "object"}, "runDir": "/r"}
+        text = f"You are a RELAY.\n\n<<<MARK-1\n{json.dumps(spec)}\n---PROMPT---\n{told}\nMARK-1>>>"
+        # Claude Code 2.1.358 puts a line of its own first and indents all that a workflow script wrote, empty lines too
+        hosted = "[Workflow harness — computed task] …:\n" + "\n".join("  " + x for x in text.split("\n"))
+        old = ca.HOME
+        try:
+            for n, stored in enumerate((text, hosted, [{"type": "text", "text": hosted}])):
+                ca.HOME = TMP / f"home{n}"
+                d = ca.HOME / ".claude" / "projects" / "p" / "s1" / "subagents" / "workflows" / "wf_1"; d.mkdir(parents=True)
+                (d / "agent-1.jsonl").write_text(json.dumps({"type": "user", "message": {"role": "user", "content": stored}}) + "\n")
+                self.assertEqual(ca._find_spec("MARK-1", "s1"), (spec, told), n)
+                self.assertEqual(ca._find_spec("MARK-2", "s1"), (None, None), n)
+        finally:
+            ca.HOME = old
+
+
 class Install(unittest.TestCase):
     def test_the_codex_front_desk_is_installed_with_the_frameworks_path(self):
         env = {**os.environ, "CRUCIBLE_CODEX_SKILLS": str(TMP / "skills")}

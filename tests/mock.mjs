@@ -137,10 +137,10 @@ async function answer(prompt, o) {
   const parallel = async th => handBack(await Promise.all(th.map(t => t().catch(e => { logs.push('THUNK ERR ' + e); return null }))))
   const pipeline = async (items, ...stages) => handBack(await Promise.all(items.map(async (it, i) => { let v = it; try { for (const s of stages) v = await s(v, it, i); return v } catch (e) { logs.push('STAGE ERR ' + e); return null } })))
   const workflow = async ref => { const f = (extra.files || {})[ref.scriptPath]; if (!f) throw new Error('cannot read ' + ref.scriptPath); return JSON.parse(JSON.stringify(f)) }
-  // no clock, no chance and none of Node's own names inside a script
+  // no clock, no chance and none of Node's own names inside a script; a wait of minutes passes at once, one of 0 lets everything that is ready finish first, as on the host
   const names = ['args', 'budget', 'agent', 'parallel', 'pipeline', 'phase', 'log', 'workflow', 'setTimeout', 'Date', 'Math', 'process', 'require', 'fetch', 'queueMicrotask']
   const fn = new Function(...names, `return (async () => { ${src} })()`)
   const { files, delay, busy, office, answers, ...args } = extra
-  const res = await fn({ runDir: '/tmp/run', problem: 'p', depth, ...args }, { total: null, spent: () => 0, remaining: () => Infinity }, agent, parallel, pipeline, () => {}, m => logs.push(m), workflow, (f, ms) => { logs.push(`WAIT ${ms}`); queueMicrotask(f) }, HostDate, HostMath)
+  const res = await fn({ runDir: '/tmp/run', problem: 'p', depth, ...args }, { total: null, spent: () => 0, remaining: () => Infinity }, agent, parallel, pipeline, () => {}, m => logs.push(m), workflow, (f, ms) => { logs.push(`WAIT ${ms}`); if (ms) queueMicrotask(f); else setTimeout(f, 0) }, HostDate, HostMath)
   return { res, calls, efforts, models, logs, prompts, relays, schemas, results, beside }
 }

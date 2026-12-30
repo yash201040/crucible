@@ -25,7 +25,7 @@ export function drawPlan(r, prefix = 'u', most = 9, tree = true) {
   const n = 1 + Math.floor(r() * most), ids = Array.from({ length: n }, (_, i) => `${prefix}${i}`), all = ids.concat('ghost')
   const scopes = ids.map(id => drawUnit(r, id, all, tree && r() < 0.35 ? { parent: all[Math.floor(r() * all.length)] } : {}))
   return { problem_restatement: 'p', deliverable: 'd', complexity_tier: ['S', 'M', 'L'][Math.floor(r() * 3)], strategy: r() < 0.12 ? 'race' : 'exhaustive', strategy_rationale: 'r', horizon: r() < 0.1 ? 'multi_layer' : 'single_pass', success_definition: 's', why_split: 'w',
-    success_items: ids.map((id, i) => ({ id: `S${i}`, item: `item ${i}`, owner: id })), rethink_after: ids.filter(() => r() < 0.1), scopes, integration_notes: 'n', shared_data: r() < 0.2 ? [{ id: 'data', what: 'w', used_by: [ids[0]], source_hint: '' }] : [], assumptions: [], risks: [] }
+    success_items: ids.map((id, i) => ({ id: `S${i}`, item: `item ${i}`, owner: id })), rethink_after: ids.filter(() => r() < (n % 2 ? 0.1 : 0.35)), scopes, integration_notes: 'n', shared_data: r() < 0.2 ? [{ id: 'data', what: 'w', used_by: [ids[0]], source_hint: '' }] : [], assumptions: [], risks: [] }
 }
 // answers depend on the label and the seed only, so that a second launch gets the same ones
 function drawAnswers(seed, evil) {
@@ -140,7 +140,9 @@ export async function seedRun(engine, seed) {
     say(!again.threw, `a second launch threw: ${again.threw}`)
     // (a first launch that left optional steps out for its budget is taken further by the second one, and what rests on them changes)
     const short = logs.some(l => /^skipping |not started: the budget|the budget left checks/.test(l))
-    if (!again.threw && !short && !tight.maxAgents && !tight.maxPct && !res.stoppedForBudget && !again.res.stoppedForBudget) { const redo = again.calls.filter(c => Object.keys(x.results).some(y => y.startsWith(`${c}|`))); say(!redo.length, `a second launch ran ${redo.length} finished agent(s) again: ${redo.slice(0, 4).join(' ')}`) }
+    if (!again.threw && !short && !tight.maxAgents && !tight.maxPct && !res.stoppedForBudget && !again.res.stoppedForBudget) { // (a look at the plan that failed is not taken again once its parts have begun; the list of calls the reflector gets is then shorter by it)
+      const noLook = calls.some(c => /^rethink:/.test(c) && !Object.keys(x.results).some(y => y.startsWith(`${c}|`)))
+      const redo = again.calls.filter(c => !(noLook && c === 'reflector') && Object.keys(x.results).some(y => y.startsWith(`${c}|`))); say(!redo.length, `a second launch ran ${redo.length} finished agent(s) again: ${redo.slice(0, 4).join(' ')}`) }
   }
   return { bad, x, again, depth, tight }
 }

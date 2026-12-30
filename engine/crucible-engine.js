@@ -1434,7 +1434,8 @@ THE REPLY TO THE USER is part of the submission: ${rd}/artifacts/answer.md, hand
 const OWN_RECORD = `A claim.md is its maker's own record, closed to everyone who checked the work. What was checked is the claim as printed here and the files in artifacts/ beside it: use claim.md to find your way, and never pass on as settled what stands only there.`
 // The other way round, for whoever corrects a result (seen live: about half of them opened the reports, verdict and all).
 const TESTED = `The reports of those who tested it (critique.md, debunk/lens-*.md, referee/ruling.md) are closed to you: what they found stands here, each point with its check, and the scripts they ran are open.`
-// Who owns what, from the plan: the same text on a run and on its resume.
+// Who owns what, from the plan: the same text on a run and on its resume (a copy of the plan carries the marks as they stood, see asItStands).
+const marksOf = x => `${CRIT_ON && isCrit(x) ? ' [critical]' : ''}${PLANNED_TEAMS.has(x.id) ? ' [a team]' : ''}`
 function planMap(plan, sc) {
   const others = besides(plan, sc), line = lineOf(sc)
   const sits = line.length ? `WHERE THIS PART SITS. One organisation works on the whole task, and you are one part of it:
@@ -1442,7 +1443,7 @@ ${line.slice().reverse().map((t, i) => `${'  '.repeat(i)}- team ${t.id}: ${cut(t
 ${'  '.repeat(line.length)}- this part. A joiner puts the parts of team ${line[0].id} together: hand over what it needs, with every limit and condition stated.${CONTRACTED.has(line[0].id) ? ` Read the contract of team ${line[0].id} before you start: what it fixes for every part (names, layout, units, formats) holds for this one from the first version on.` : ''}` : ''
   if (!others.length) return sits
   return `${sits ? sits + '\n\n' : ''}PLAN MAP (the other scopes of ${line.length ? `team ${line[0].id}` : 'this plan'} and what each owns; ${CRIT_ON ? 'critical = the result is unusable without it; ' : ''}their files: ${RUN}/scopes/<id>/):
-${others.map(x => `- ${x.id}${CRIT_ON && isCrit(x) ? ' [critical]' : ''}${PLANNED_TEAMS.has(x.id) ? ' [a team]' : ''}: ${cut(x.title, 90)}${(x.owns || []).length ? `. Owns: ${cut(x.owns.join('; '), 260)}` : ''}${writesOf(x).length ? `. May change: ${cut(reals(x.writes).join('; '), 220)}` : ''}`).join('\n')}`
+${others.map(x => `- ${x.id}${plan.marks ? plan.marks.get(x.id) || '' : marksOf(x)}: ${cut(x.title, 90)}${(x.owns || []).length ? `. Owns: ${cut(x.owns.join('; '), 260)}` : ''}${writesOf(x).length ? `. May change: ${cut(reals(x.writes).join('; '), 220)}` : ''}`).join('\n')}`
 }
 // Scopes that run at the same time do not see each other's results (their prompts are fixed when they start, so that a
 // resume replays them). The board is how they talk while they run: files, read at run time. On the first v5.0 run the
@@ -2305,7 +2306,9 @@ function openItems(r) {
   if (((r.ledger && r.ledger.assumed) || []).length) parts.push(`taken for granted (nobody could be asked): ${r.ledger.assumed.map(a => cut(a, 200)).join(' | ')}`)
   return parts.join('\n')
 }
-const failedNote = () => (FAILED.length ? `\nAGENTS THAT FAILED (their work is missing; caveat whatever depended on them, never fill the gap yourself): ${FAILED.map(f => `${f.label} (${f.why})`).sort().join('; ')}` : '')
+// (a look at the plan that failed leaves nothing missing: no result rests on it)
+const missing = () => FAILED.filter(f => !/^rethink:/.test(f.label || ''))
+const failedNote = () => (missing().length ? `\nAGENTS THAT FAILED (their work is missing; caveat whatever depended on them, never fill the gap yourself): ${missing().map(f => `${f.label} (${f.why})`).sort().join('; ')}` : '')
 const neverStarted = xs => xs.filter(s => !ran.has(s.id) && !SPARE.has(s.id) && lineOf(s).every(t => ran.has(t.id)))   // a team that never started stands for its parts
 const OPEN_FINALS = ['contested', 'flawed', 'unconverged', 'unreviewed', 'failed', 'blocked', 'not_started']
 function handoffText(scopesAll, resultsAll) {
@@ -2397,15 +2400,17 @@ function changePoints(units, plan) {
 // building on a premise the first results refute, is cheap to put right while the waiting parts have not started, and
 // dear afterwards. An agent that did not make the plan reads the results against the user's words first and the plan
 // second; only what waits may change, only on a signal, and only a few things at once. Code applies it.
+// points: the change points that have reported; c.open: those still at work. A look that has not seen all of them says in its
+// label which it saw, so that a later launch takes the same looks in the same order.
+const lookAt = c => { const where = c.team ? c.team.id : c.k > 1 ? `L${c.k}` : 'top', n = LOOKS.get(where) || 1; return { where, label: `rethink:${where}${n > 1 ? `:${n}` : ''}` } }
 async function rethink(points, held, byId, plan, results, c) {
-  const waiting = [...held].map(id => byId.get(id)), seen = points.map(id => results.find(r => r.scope.id === id)).filter(Boolean), where = c.team ? c.team.id : c.k > 1 ? `L${c.k}` : 'top'
-  const look = (LOOKS.get(where) || 0) + 1, label = `rethink:${where}${look > 1 ? `:${look}` : ''}`
+  const waiting = [...held].map(id => byId.get(id)), seen = points.map(id => results.find(r => r.scope.id === id)).filter(Boolean), at0 = lookAt(c), where = at0.where
+  const label = at0.label + (c.open.length ? `:after:${points.join('+')}` : ''), file = label.split(':').slice(2).join('-').replace(/\+/g, '-')
   if (!waiting.length || !seen.length || !canSpend(1, 'the look at the plan', 1, true, 0, did(label))) return
-  LOOKS.set(where, look)
   const most = Math.max(3, Math.ceil(waiting.length / 3))
   const g = await call(`${COMMON}
 
-ROLE: SECOND LOOK AT THE PLAN. The first parts of this ${c.team ? `team (${c.team.id})` : 'run'} have reported; the parts below have not started. You did not make this plan.
+ROLE: SECOND LOOK AT THE PLAN. The first parts of this ${c.team ? `team (${c.team.id})` : 'run'} have reported; the parts below have not started. You did not make this plan.${c.open.length ? ` Parts whose results may change it further are still at work (${c.open.join(', ')}). What waits for them is looked at again when they have reported: leave to that look what hangs on them.` : ''}
 ${askText(0)}
 
 FIRST RESULTS (${STATUS_KEY}):
@@ -2415,7 +2420,7 @@ First, before you read on: hold these results against the user's own words. What
 
 THE PARTS THAT HAVE NOT STARTED (you may change these and no others):
 ${j(waiting.map(({ after, ...x }) => (kidsOf(x.id).length ? { ...x, parts_planned: partsUnder(x.id).map(id => UNITS.get(id)).map(y => ({ id: y.id, title: y.title, statement: y.statement })) } : x)))}
-THE OTHER PARTS (running or finished; they stay as they are): ${plan.scopes.filter(x => parentOf(x) === (c.team ? c.team.id : '') && !held.has(x.id)).map(x => `${x.id}: ${cut(x.title, 80)}`).join('; ') || 'none'}
+THE OTHER PARTS (finished, running or on their way; they stay as they are): ${plan.scopes.filter(x => parentOf(x) === (c.team ? c.team.id : '') && !held.has(x.id)).map(x => `${x.id}: ${cut(x.title, 80)}`).join('; ') || 'none'}
 
 Change something only on a signal you can point to in the results:
 - a result refutes what a waiting part takes for granted: change its statement, or drop it;
@@ -2424,10 +2429,10 @@ Change something only on a signal you can point to in the results:
 - a waiting part is clearly more than one agent's work: ${MAX_TIERS > (c.team ? 2 : 1) ? 'make it a team (team true, expected_parts)' : 'split it in two'};
 - something the results show to be needed has no part: add one;
 - a waiting part needs a result it does not list: add it to its depends_on.
-No signal, no change: then plan_stands is true and the lists are empty, which is the normal outcome of a good plan. At most ${most} changes. A changed part keeps its id and is given in full as it should now read (a team whose task changes loses the parts planned for it: its lead plans them again); a new part gets a fresh id. Register in writes what a part must change, as in the plan. Write your reading to ${RUN}/${c.team ? `scopes/${c.team.id}/team` : 'plan'}/rethink${c.k > 1 && !c.team ? `-L${c.k}` : ''}${look > 1 ? `-${look}` : ''}.md.`,
+No signal, no change: then plan_stands is true and the lists are empty, which is the normal outcome of a good plan. At most ${most} changes. A changed part keeps its id and is given in full as it should now read (a team whose task changes loses the parts planned for it: its lead plans them again); a new part gets a fresh id. Register in writes what a part must change, as in the plan. Write your reading to ${RUN}/${c.team ? `scopes/${c.team.id}/team` : 'plan'}/rethink${c.k > 1 && !c.team ? `-L${c.k}` : ''}${file ? `-${file}` : ''}.md.`,
     at(opt('rethink', label, 'Gaps', RETHINK), { unit: c.team ? c.team.id : 'top', kind: 'plan' }))
   const drops = ((g && g.drop) || []).filter(x => x && held.has(x.id)), parts = ((g && g.parts) || []).filter(x => x && x.id)
-  if (!g || g.plan_stands || !(drops.length + parts.length)) { log(`${c.tag}the plan stands after the first results${g ? '' : ' (the look at it returned nothing)'}`); return }
+  if (!g || g.plan_stands || !(drops.length + parts.length)) { log(`${c.tag}the plan stands after the first results${g ? '' : ' (the look at it returned nothing)'}`); return g }
   const gone = (id, by) => {   // a waiting part leaves the plan before it started; what it owed goes to its successor
     byId.delete(id); NOT_STARTED.delete(id); [id, ...partsUnder(id)].forEach(x => UNITS.delete(x))
     plan.scopes = plan.scopes.filter(s => UNITS.has(s.id))
@@ -2484,10 +2489,11 @@ async function runUnits(units, plan, results, c) {
   const settle = (sc, x, broke) => { const r = x || { scope: sc, final: 'failed', outcome: 'failed', rounds: 0, best: null, ledger: { claim: '', rounds: [] }, ...(broke ? { broke } : {}) }; r.layer = k; results.push(r); ALL.push(r); ran.add(sc.id); return r }
   // shown to a part: what was finished before its batch, plus what it needs or replaces (the same set on a resume), never a unit it is kept apart from
   const atlasIds = sc => { const shut = shutFor(sc); return new Set([...before, ...(sc.depends_on || []), ...(sc.supersedes || [])].filter(id => !shut.has(id))) }
-  // the plan map a part is shown: units that do not wait for a change point keep the plan as it stood when they were
-  // scheduled, so that their prompts do not depend on whether the look at the plan came before or after their start
-  const held = new Set(), stood = { ...plan, scopes: plan.scopes.map(x => ({ ...x })) }
-  const work = sc => runPair(sc, units.includes(sc) && !held.has(sc.id) ? { ...plan, scopes: stood.scopes, success_items: stood.success_items } : plan, upstreamFor(sc), renderAtlas(sc.id, '', ATLAS_FOR.get(sc.id)), k)
+  // the plan map a part is shown is the plan as it stood when the part was scheduled: at the start, or after the look that let
+  // it go. So its prompt does not depend on whether another look came before or after its start, and a resume finds it again.
+  const asItStands = () => ({ scopes: plan.scopes.map(x => ({ ...x })), success_items: plan.success_items, marks: new Map(plan.scopes.map(x => [x.id, marksOf(x)])) })
+  const held = new Set(), stood = asItStands(), since = new Map()
+  const work = sc => runPair(sc, { ...plan, ...(since.get(sc.id) || stood) }, upstreamFor(sc), renderAtlas(sc.id, '', ATLAS_FOR.get(sc.id)), k)
   const settled = async sc => putBack(await debunk(await putBack(await work(sc), plan), plan), plan)
   phase('Pairs')
   if (plan.strategy === 'race') {
@@ -2534,17 +2540,53 @@ async function runUnits(units, plan, results, c) {
     return started.get(sc.id)
   }
   const run = xs => Promise.all(xs.slice().sort((a, b) => depth.get(a.id) - depth.get(b.id) || isCrit(b) - isCrit(a) || ORDER.indexOf(tierName(b)) - ORDER.indexOf(tierName(a)) || a.priority - b.priority).map(go))
-  // a change point: what waits for these parts is held until the plan has been looked at again
-  const points = changePoints(units, plan)
-  const waits = (sc, seen = new Set()) => !seen.has(sc.id) && (seen.add(sc.id), [...(sc.depends_on || []), ...(sc.after || [])].some(d => points.includes(d) || (byId.has(d) && waits(byId.get(d), seen))))
-  if (points.length) units.filter(u => !points.includes(u.id) && waits(u)).forEach(u => held.add(u.id))
+  // Change points (v6.3). A part is held by the change points it waits for itself, directly or through others, and by no others:
+  // as soon as some held part has all of its own, the plan is looked at once, with everything known by then, and every part that is
+  // due starts; the rest waits for a later look. Before, all held parts waited until the last named point had reported: on the run
+  // of 27 December 2026 five parts stood ready for up to 20 hours that way. What a change point needs is not held: it is under way.
+  const points = [...new Set(changePoints(units, plan))], needs = sc => [...(sc.depends_on || []), ...(sc.after || [])].filter(d => byId.has(d))
+  const behind = (sc, out = new Set(), been = new Set()) => { for (const d of needs(sc)) if (!been.has(d)) { been.add(d); if (points.includes(d)) out.add(d); behind(byId.get(d), out, been) } return [...out] }
+  const underWay = new Set(points), draw = id => needs(byId.get(id)).forEach(d => { if (!underWay.has(d)) { underWay.add(d); draw(d) } })
+  points.forEach(draw)
+  units.filter(u => !underWay.has(u.id) && behind(u).length).forEach(u => held.add(u.id))
   if (!held.size) await run(units)
-  else await Promise.all([run(units.filter(u => !held.has(u.id))), (async () => {
-    await Promise.all(points.map(id => go(byId.get(id))))
-    for (const id of [...held]) if (started.has(id)) held.delete(id)   // a change point needed it: it is under way and no longer open to change
-    if (!WRAP || DONE.size) { await rethink(points, held, byId, plan, results, c); order(); plot() }
-    await run([...byId.values()].filter(u => !started.has(u.id)))
-  })()])
+  else {
+    const c1 = { ...c, open: [] }, inNow = new Set(), going = [run(units.filter(u => !held.has(u.id)))]
+    LOOKS.set(lookAt(c1).where, (LOOKS.get(lookAt(c1).where) || 0) + 1)
+    const reported = points.map(id => go(byId.get(id)).then(() => { inNow.add(id) }))
+    const dueAfter = xs => [...held].map(id => byId.get(id)).filter(u => behind(u).every(p => xs.includes(p)))
+    // the looks an earlier launch of this run took, in their order: each saw what the one before it saw and more, the last one everything
+    const pre = `${lookAt(c1).label}:after:`, past = [...DONE].filter(l => l.startsWith(pre)).map(l => l.slice(pre.length).split('+')).filter(xs => xs.every(p => points.includes(p))).sort((x, y) => x.length - y.length)
+    if (DONE.has(lookAt(c1).label)) past.push(points)
+    const letGo = us => { const then = asItStands(); for (const u of us) { held.delete(u.id); since.set(u.id, then) } going.push(run(us)) }
+    let seen = 0
+    while (held.size) {
+      let now = past.shift()
+      if (now) await Promise.all(now.map(id => go(byId.get(id))))
+      else {
+        // begun by an earlier launch without a look that came back: under way, and no longer open to change
+        letGo([...held].filter(id => DONE_IDS.has(id)).map(id => byId.get(id)))
+        for (;;) {
+          if (REPLAY.size) await wait(0)      // results that are at hand come in first
+          now = points.filter(p => inNow.has(p))
+          if (!held.size || now.length === points.length || (now.length > seen && dueAfter(now).length)) break
+          await Promise.race(reported.filter((x, i) => !inNow.has(points[i])))
+        }
+        if (!held.size) break
+      }
+      seen = now.length
+      if (!WRAP || DONE.size) {
+        c1.open = points.filter(p => !now.includes(p))
+        // a look that returned nothing lets nothing go: a later launch could not tell what it did; the next one sees more, the last one lets all go
+        if (await rethink(now, held, byId, plan, results, c1) === null && c1.open.length) continue
+        order(); plot()
+      }
+      for (const id of [...held]) if (!byId.has(id)) held.delete(id)
+      for (const id of byId.keys()) if (!started.has(id)) held.add(id)      // what the look added
+      letGo(dueAfter(now))
+    }
+    await Promise.all(going)
+  }
   for (const x of byId.keys()) NOT_STARTED.delete(x)
   // a finished result gave way to a unit that builds on it; where that one came to nothing, the result stands as it did
   for (const r of ALL) if (byId.has(r.supersededBy)) {

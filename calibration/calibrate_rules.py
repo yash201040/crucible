@@ -283,6 +283,12 @@ def score(case, r, new_rules):
         crit = [s["id"] for s in r.get("scopes") or [] if s.get("critical") is True]
         deps = {s["id"]: [d for d in s.get("depends_on") or [] if d in ids] for s in r.get("scopes") or []}
         if case.get("chain"):      # rules 12a, 12e and 19 (v6.3): what others wait for is small, trials are asked for and not rationed part by part
+            writing = [s["id"] for s in r.get("scopes") or [] if s.get("writes")]
+            def reach(a, b, seen=()):
+                return a == b or any(reach(d, b, (*seen, a)) for d in deps[a] if d not in seen)
+            exploring = [i for i in ids if i not in writing and not any(reach(i, w) for w in writing)]
+            for w in writing:      # the engine's own order (writeOrder): what registers no files and waits for no change of files comes before every change
+                deps[w] = deps[w] + [e for e in exploring if not reach(w, e)]
             def behind(i, seen=()):
                 return {x for x, ds in deps.items() if i in ds and x not in seen for x in {x} | behind(x, (*seen, i, x))}
             tried = {s["id"]: s["trials"] for s in r.get("scopes") or [] if s.get("trials")}

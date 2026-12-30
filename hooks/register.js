@@ -99,10 +99,17 @@ export const veil = (text, closed, run, cwd, home0, command) => {
 // variable holds or a program does is not seen.
 // ended: the commands that end processes by a name or a pattern which others on this machine may share (pkill, killall, kill with
 // what pgrep found), or all of the user's at once (kill -9 -1). By number, by a variable or by a full path of one's own is fine.
-// models: the commands that start a session of a model (claude -p), as they are written.
+// models: the sessions of a model it starts (claude -p), also from a string it hands to a shell, inside $( ), through xargs or from
+// a few lines of python: { path: which claude ('' = the first in PATH, null = a variable says), dirs: what it puts into PATH
+// (null = a variable) }. What a script file of its own starts is not seen; its author is told of the pool, and that is all.
 const TOKEN = /[ \t]+|\\\n|(?<=^|[\s;])#[^\n]*|(?:\d*>&\d?-?|<&\d?)|(\d*>>?\|?|&>>?|<<<|<)|(&&|\|\|?|[;&\n(){}])|((?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.|[^\s'"\\;|&<>()])+)/g
 const TREE = ['checkout', 'switch', 'restore', 'clean', 'rebase', 'merge', 'pull', 'cherry-pick', 'revert', 'am']
-const BEFORE = ['sudo', 'time', 'timeout', 'command', 'exec', 'env', 'nohup', 'nice', 'then', 'do', 'else', 'if', 'while', '!']
+const BEFORE = ['sudo', 'time', 'timeout', 'gtimeout', 'command', 'exec', 'env', 'nohup', 'nice', 'setsid', 'caffeinate', 'stdbuf', 'arch', 'then', 'do', 'else', 'if', 'while', 'until', '!']
+const TAKES = { env: /^(?:-[uC]|--unset|--chdir)$/, timeout: /^(?:-[ks]|--kill-after|--signal)$/, gtimeout: /^(?:-[ks]|--kill-after|--signal)$/, nice: /^-n$/, sudo: /^-[ugp]$/, caffeinate: /^-[tw]$/, exec: /^-a$/ }      // their options whose value is a word of its own
+const CARRIES = ['xargs', 'parallel', 'npx', 'bunx', 'script', 'find']      // they start a command that stands further back among their words
+const CLAUDE = /^(?:.*\/)?claude(?:-code)?(?:@[\w.-]+)?$/, NO_SESSION = /^(?:mcp|plugins?|config|update|upgrade|doctor|install|auth|agents|setup-token)$/
+const INNER = /\$\(((?:[^()]|\([^()]*\))*)|`([^`]*)`/g      // a command inside a string in double quotes (its end may be missing: quotes within quotes are not followed)
+const INLINE = [/\b(?:python[\d.]*|node)\b[^\n;|&]*(?:\s-[ce]\b|<<)/, /["']claude["']\s*,[^\])]{0,300}?["'](?:-p|--print)["']/, /PATH[^\n]{0,160}\/bin/]
 const LISTS = ['ls', 'find', 'stat', 'test', '[', '[[', 'echo', 'printf', 'mkdir', 'touch', 'cd', 'pushd', 'popd', 'git']      // they do not show what is in a file they name
 const PROGRAM = ['grep', 'egrep', 'fgrep', 'rg', 'sed', 'awk', 'gawk', 'jq']      // their first word is what to look for or to do, not a file
 const VALUED = /^(?:--(?:exclude|include|filter|exclude-from|include-from|files-from|rsh|log-file|suffix|mode|owner|group)|-[efSmog])$/      // an option of cp, install or rsync whose value is a word of its own
@@ -120,7 +127,7 @@ const wordOf = raw => {
   const wild = bare.replace(/"(?:\\[\s\S]|[^"\\])*"/g, '').search(/[*?[{]/) >= 0 ? text.search(/[*?[{]/) : -1      // a pattern counts from the folder above it
   return { text: wild < 0 ? text : text.slice(0, text.lastIndexOf('/', wild) + 1) || '.', known, full: wild < 0 ? '' : text }
 }
-export const doings = (command, cwd, home0) => {
+export const doings = (command, cwd, home0, dirs = []) => {
   if (String(command || '').length > LONG) return { changed: [], read: [], ended: [], models: [] }
   const text = String(command || '').replace(/<<-?\s*\\?(['"]?)([\w.-]+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, '$3')      // what a heredoc holds is no command
   const out = [], read = [], ended = [], models = [], outer = [], left = []      // outer: the folder in force before each open bracket; left: those pushd left
@@ -135,11 +142,21 @@ export const doings = (command, cwd, home0) => {
     return !rest.some(x => EXACT.test(x.text)) && (goes.length ? goes.every(x => x.known && !own(x.full || x.text)) : rest.some(x => VALUE.test(x.text)))
   }
   const FOUND = 'kill with the numbers that a search by name finds'
+  const starts = (it, rest) => {      // claude with these words behind it: a session that nobody sits at, or something else
+    const till = rest.findIndex(x => x.text === '--'), said = (till < 0 ? rest : rest.slice(0, till)).map(x => x.text)
+    if (said.some(x => /^(?:-p|--print)$/.test(x)) && !said.some(x => /^(?:-h|--help|-v|--version)$/.test(x)) && !NO_SESSION.test(said[0])) models.push({ path: !it.text.includes('/') ? '' : at(it), dirs })
+  }
+  const within = t => { models.push(...doings(t, base, home0, dirs).models) }
   const end = () => {
-    let w = words, led = false
+    let w = words, led = ''
     words = []; cmd = ''
+    for (const x of w) if (x.text.startsWith('PATH=')) dirs = [...dirs, ...x.text.slice(5).split(':').filter(d => d && !/^\$\{?PATH\}?$/.test(d)).map(d => (/[$`]/.test(d) || (base === null && !/^[/~]/.test(d)) ? null : clean(d, base, home0)))]
     if (w.some((x, i) => x.text === 'command' && /^-[vV]/.test((w[i + 1] || {}).text || ''))) return      // it only asks where a command is
-    while (w.length && (/^\w+=/.test(w[0].text) || BEFORE.includes(w[0].text) || (led && /^(?:-|\d+[smh]?$)/.test(w[0].text)))) { led = led || BEFORE.includes(w[0].text); w = w.slice(1) }
+    for (let t; w.length; w = w.slice(TAKES[led] && TAKES[led].test(t) ? 2 : 1)) {
+      t = w[0].text
+      if (BEFORE.includes(t.replace(/^\/usr\/bin\//, ''))) led = t.replace(/^\/usr\/bin\//, '')
+      else if (!/^\w+=/.test(t) && !(led && /^(?:-|\d+(?:\.\d+)?[smhd]?$)/.test(t))) break
+    }
     if (!w.length) return
     const name = cmd = w[0].text.replace(/.*\//, ''), rest = w.slice(1), plain = rest.filter(x => !x.text.startsWith('-')), flag = r => rest.some(x => r.test(x.text))
     if (!LISTS.includes(name)) plain.slice(PROGRAM.includes(name) && !flag(/^(?:-\w*[ef]|--(?:regexp|expression|file)(?:=.*)?)$/) ? 1 : 0).forEach(see)
@@ -153,7 +170,9 @@ export const doings = (command, cwd, home0) => {
       put(named || rest.filter((x, i) => !x.text.startsWith('-') && !(i && VALUED.test(rest[i - 1].text))).pop(), 'write')
     }
     else if (['pkill', 'killall'].includes(name) ? byName(rest) : name === 'kill' && rest.slice(1).some(x => x.text === '-1')) ended.push(w.map(x => x.full || x.text).join(' '))
-    else if (name === 'claude') { if (flag(/^(?:-p|--print)$/)) models.push(w[0].text) }
+    else if (CLAUDE.test(w[0].text)) starts(w[0], rest)
+    else if ((/^(?:ba|z|da|k)?sh$/.test(name) && flag(/^-\w*c$/)) || name === 'eval') within(name === 'eval' ? rest.map(x => x.text).join(' ') : (rest[rest.findIndex(x => /^-\w*c$/.test(x.text)) + 1] || { text: '' }).text)
+    else if (CARRIES.includes(name) && rest.some(x => CLAUDE.test(x.text)) && !(name === 'xargs' && rest.some(x => x.text === 'kill'))) { const i = rest.findIndex(x => CLAUDE.test(x.text)); starts(rest[i], rest.slice(i + 1)) }
     else if (name === 'ps') listed = 'all'
     else if (['pgrep', 'pidof'].includes(name) || (name === 'grep' && listed && !flag(/^-\w*v/))) listed = byName(rest) && listed !== 'own' ? 'by name' : 'own'
     else if (name === 'xargs' && listed === 'by name' && rest.some(x => x.text === 'kill')) ended.push(FOUND)
@@ -180,12 +199,17 @@ export const doings = (command, cwd, home0) => {
       if (m[2] === ')' && asks === 'kill' && listed === 'by name') ended.push(FOUND)
       if (m[2] !== '|') { listed = ''; asks = feeds ? cmd : '' }
       if (m[2] === '(') outer.push(base); else if (m[2] === ')' && outer.length) base = outer.pop()      // a cd in brackets ends with them
-    } else if (m[3]) { const w = wordOf(m[3]); if (into) { if (into === 'in') see(w); else if (into !== 'text') put(w, into); into = '' } else words.push(w) }
+    } else if (m[3]) { const w = wordOf(m[3]); if (into) { if (into === 'in') see(w); else if (into !== 'text') put(w, into); into = '' } else words.push(w)
+      if (/\$\(|`/.test(m[3])) for (const part of m[3].match(/'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S]|[^'"\\]+/g) || []) if (part[0] === '"') for (const x of part.replace(/\\[`$\\]/g, '').matchAll(INNER)) within((x[1] || x[2] || '').replace(/\\"/g, '"'))
+    }
   }
   end()
+  if (INLINE[0].test(command) && INLINE[1].test(command)) models.push({ path: '', dirs: INLINE[2].test(command) ? [...dirs, null] : dirs })
   return { changed: out, read, ended, models }
 }
 export const changes = (command, cwd, home0) => doings(command, cwd, home0).changed
+// does one of these sessions go past the pool, as far as the words of the command show
+export const past = (models, pool) => models.some(m => (m.path ? !under(m.path, pool) : m.path === '' && !m.dirs.some(d => d === null || under(d, pool))))
 // can a pattern of a shell word (its * stays inside one folder and does not start a hidden name) and a closed path (its * is any
 // text, its ? one character of a name, a "/" at its end everything below) mean the same file
 const fits = (part, c) => { try { return part.length < 2 || part[0] === '*' || new RegExp(`^${part.replace('[!', '[^')}$`).test(c) } catch (x) { return true } }
@@ -263,7 +287,7 @@ export async function refusal(e, card, cwd, home0, exists) {
     const shut = closed.find(c => names(c, plain, run, cwd, home0))
     if (shut) return `the command names ${shut}, which is closed to this seat: ${why(shut)}`
     const { changed, read, ended, models } = doings(text, cwd, home0), pool = `${run}/bin`
-    if (models.length && !text.includes(pool) && await exists(`${pool}/claude`)) return `a session of a model that you start yourself goes through this run's pool, which gives it a place on this machine and counts it: the same command with PATH="${pool}:$PATH" in front of it, or in front of the script that starts it (${pool}/heavy for sessions that build or run test suites themselves). Start side by side all that do not need each other's result`
+    if (past(models, pool) && !text.includes(pool) && await exists(`${pool}/claude`)) return `a session of a model that you start yourself goes through this run's pool, which gives it a place on this machine and counts it: the same command with PATH="${pool}:$PATH" in front of it, or in front of the script that starts it (${pool}/heavy for sessions that build or run test suites themselves). Start side by side all that do not need each other's result`
     if (ended.length) return `${ended[0]} also ends what others on this machine have running, often under the same name. End your own by number: note it when you start one (cmd & echo $!), and for a script end its children first (pkill -P <number>). If you did not note it, pgrep -fl shows numbers with their command lines: end only what is surely yours`
     for (const { path, pattern } of read) for (const c of closed) if (pattern ? await reaches(c, path, exists) : shuts(c, path)) return `the command would show ${pattern ? `what ${path} stands for, and that includes ` : ''}${c}, which is closed to this seat: ${why(c)}. Name the files you need one by one`
     const own = /\bgit\b[^;&|\n]*\s(?:init|clone|worktree\s+add)\b|\b(?:cp|rsync)\s+-\w*[rRa]/.test(text)      // the command makes a copy of its own first

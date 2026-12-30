@@ -1138,6 +1138,17 @@ def review_due() -> int:
 
 
 RANK = {"refuted": 0, "major_issues": 1, "unverified": 1.5, "minor_issues": 2, "unrefuted": 3}
+# What an agent writes where there is nothing to say: the engine's NONE_ONLY, word for word (tests/test_launch.py compares them).
+_OF = "(?:violations?|issues?|problems?|shortcuts?|tampering|flaws?|concerns?|avenues?|disputes?|defects?|findings?|objections?|gaps?|assumptions?|caveats?|changes?|files?)"
+_KIND = "(?:material|further|other|new|open|remaining|known|blocking|major|minor|serious|significant|additional|such|real|integrity|specific|untried|credible|obvious|contract|boundary)"
+_SAID = r"(?:(?:was|were|have|has|been|found|identified|detected|observed|reported|raised|remaining|remains?|left|known|noted|seen|applicable|needed|made|changed|yet|to report|at all|so far|here)\b[\s,]*)*"
+NONE_ONLY = re.compile(rf"^\W*(?:none|n\/?a|null|nil|nothing|not applicable|no(?:\s+(?:{_KIND}[\s,]+(?:or\s+|and\s+)?)*{_OF}(?:\s*(?:,|or|and)\s*(?:{_KIND}\s+)*{_OF})*)?)\b\s*{_SAID}"
+                       r"(?:$|(?:[^\w\s-]|-+(?:\s|$))(?!.*\b(?:but|however|except|although|though|apart|aside|only|unless|besides)\b).{0,160}$)", re.I | re.S | re.A)
+
+
+def _said(xs) -> list:
+    """The texts among these that say something."""
+    return [t for t in (str(x or "").strip() for x in (xs if isinstance(xs, list) else [])) if t and not NONE_ONLY.match(t)]
 
 
 def _blocking(o: dict) -> bool:
@@ -1253,17 +1264,18 @@ def _planned_units(plan: dict, res: dict) -> list:
 
 
 def _settled(votes: list, planned: int, appeal=None, repair=None, check=None, given=None) -> tuple:
-    """(status, what is still open) of a part whose reviews are in: the engine's own rule (its step `debunk`), for a run that was
-    stopped before the engine could return it. planned: the reviewers that were started; given: the small points the check of
-    the repair was shown, by number. A repair that did not end, or was never checked, mended nothing. Until v6.3 the votes alone
-    decided: flaws no repair had mended were called verified, and those left after a repair were dropped (40 in one run)."""
-    empty = re.compile(r"\W*(none|n/?a|null|nothing)?\W*", re.I)
-    texts = lambda xs: [str(x).strip() for x in xs or [] if not empty.fullmatch(str(x))]
+    """(status, what is still open, whether a repair was due that had not come to its end) of a part whose reviews are in: the
+    engine's own rule (its step `debunk`), for a run that was stopped before the engine could return it. planned: the reviewers
+    that were started; given: the small points the check of the repair was shown, by number. A repair that did not end, or was
+    never checked, mended nothing. Until v6.3 the votes alone decided: flaws no repair had mended were called verified, and those
+    left after a repair were dropped (40 in one run). Not seen here: a repair that changed files the part had not registered,
+    which the engine calls flawed; the office refuses such a change in the first place."""
+    texts = _said
     against, unsure = [v for v in votes if v.get("core_verdict") == "core_refuted"], sum(v.get("core_verdict") == "cannot_determine" for v in votes)
     if appeal and len(against) * 2 >= planned:
         said = appeal.get("per_refutation")
         if any((x or {}).get("verdict") == "AGREE" for x in said) if isinstance(said, list) else appeal.get("refutation_stands"):
-            return "debunked", []
+            return "debunked", [], False
     final = "contested" if against or unsure * 2 >= len(votes) or (planned > 1 and len(votes) * 2 <= planned) else "verified"
     named = [f for v in against for f in texts(v.get("material_flaws"))]
     fell = [f for i, f in enumerate(named, 1) if appeal and i not in (appeal.get("flaws_standing") or [])]      # a second look did not confirm them
@@ -1272,16 +1284,23 @@ def _settled(votes: list, planned: int, appeal=None, repair=None, check=None, gi
     points, aside = small([v for v in votes if v not in against]), small(against) + [f"one reviewer says so, a second one did not confirm it: {f}" for f in fell]
     once = lambda xs: list(dict.fromkeys(xs))
     if not flaws:
-        return final, once(points + aside)
+        return final, once(points + aside), False
     if not check or not (repair or {}).get("status") == "claim":
-        return "flawed" if final == "verified" else final, once(flaws + points + aside)
+        return "flawed" if final == "verified" else final, once(flaws + points + aside), not repair or repair.get("status") == "claim"
     if check.get("core_still_holds") is False:
-        return "contested", once(flaws + points + aside + ["the repair checker found that the core claim may not hold" + (f": {check['note']}" if check.get("note") else "")])
+        return "contested", once(flaws + points + aside + ["the repair checker found that the core claim may not hold" + (f": {check['note']}" if check.get("note") else "")]), False
     left = texts(check.get("remaining_flaws"))
     matter = texts(check["remaining_material"]) if isinstance(check.get("remaining_material"), list) else left
     if check.get("repaired") and isinstance(check.get("points_left"), list) and (given or not check["points_left"]):
         points = [given[n] for n in check["points_left"] if n in given] if given else []
-    return "flawed" if final == "verified" and (matter or not check.get("repaired")) else final, once(matter + left + points + aside)
+    return "flawed" if final == "verified" and (matter or not check.get("repaired")) else final, once(matter + left + points + aside), False
+
+
+def _held_up(check: dict, findings: list) -> bool:
+    """Whether the check of a version sent nothing back: what the engine asks for in its loop of rounds."""
+    return (check.get("verdict") in ("major_issues", "minor_issues", "unrefuted") and not any(o["blocking"] for o in findings)
+            and any(x.get("executed") and x.get("kind") != "inspected" for x in check.get("checks_run") or [])
+            and (check["integrity_ok"] is True if isinstance(check.get("integrity_ok"), bool) else not _said([check.get("integrity_violation")])))
 
 
 def _points_of(run_dir: Path, transcript, agent) -> dict:
@@ -1290,8 +1309,14 @@ def _points_of(run_dir: Path, transcript, agent) -> dict:
     for d in cl.launches_of(run_dir, [transcript]) if agent else []:
         text = cl._first_prompt(d, agent)
         if "\n" in text:
-            shown = re.search(r"Smaller points the repair was given as well.*?\n(.*?)\n[ \t]*\n", text, re.S)
-            return {int(n): x.strip() for n, x in re.findall(r"^[ \t]*(\d+)\. (.+)$", shown.group(1), re.M)} if shown else {}
+            shown, out = re.search(r"Smaller points the repair was given as well.*?\n(.*?)\n\s*SUBMISSION \(origin", text, re.S), {}
+            for line in shown.group(1).split("\n") if shown else []:      # a point may have several lines, and the host sets a prompt in
+                line, head = line.strip(), f"{len(out) + 1}. "
+                if line.startswith(head):
+                    out[len(out) + 1] = line[len(head):]
+                elif out:
+                    out[len(out)] += "\n" + line
+            return {n: x.strip() for n, x in out.items()}
     return {}
 
 
@@ -1322,7 +1347,8 @@ def build_checkpoint(run_dir: Path, transcript=None, write=True):
     scopes = []
     for sid in ids:
         sd = run_dir / "scopes" / sid
-        rounds = sorted({int(m.group(1)) for l in res for m in [re.match(rf"^(?:solver|join):{re.escape(sid)}:r(\d+)$", l)] if m and f"critic:{sid}:r{m.group(1)}" in res})
+        versions = sorted({int(m.group(1)) for l in res for m in [re.match(rf"^(?:solver|join):{re.escape(sid)}:r(\d+)$", l)] if m})
+        rounds = [r for r in versions if f"critic:{sid}:r{r}" in res]
         rec = {"id": sid, "title": by_plan.get(sid, {}).get("title", sid), "difficulty": by_plan.get(sid, {}).get("difficulty"),
                "depends_on": by_plan.get(sid, {}).get("depends_on", []), "dir": str(sd), "rounds": [], "contract_path": None}
         if by_plan.get(sid, {}).get("parent"):
@@ -1343,6 +1369,11 @@ def build_checkpoint(run_dir: Path, transcript=None, write=True):
             if sv.get("status") == "claim" and RANK.get(cr.get("verdict"), 1) >= best_rank:
                 best_rank, best = RANK.get(cr.get("verdict"), 1), r
             untried = (cr.get("exhaustion") or {}).get("untried_avenues") or []
+        # made, and the run stopped before its check came back: nobody has judged it, but it is there (until v6.3: "not started")
+        made_only = [{"round": r, "solver_status": sv.get("status"), "claim": (sv.get("claim") or "")[:600], "claim_file": str(sd / f"round-{r:02d}" / "claim.md")}
+                     for r in versions if r not in rounds for sv in [made(sid, r) or {}] if str(sv.get("claim") or "").strip()]
+        if made_only:
+            rec["unchecked"] = made_only
         # the attack that stands is the best round's (after parallel attempts the last round is not the best one)
         last_c = res.get(f"critic:{sid}:r{best or rounds[-1]}") if rounds else None
         ruled = {x.get("id"): x for x in ((res.get(f"referee:{sid}") or {}).get("rulings") or []) if isinstance(x, dict)}
@@ -1369,19 +1400,24 @@ def build_checkpoint(run_dir: Path, transcript=None, write=True):
                 rec["open_findings"] = [{**{"id": o.get("id"), "severity": o.get("severity"), "class": o.get("class"), "issue": o.get("issue"), "failing_check": o.get("check")}, **full.get(o.get("id"), {}), "blocking": bool(o.get("blocking"))}
                                         for o in final[sid]["open"]]
                 rec["caveats"] = final[sid].get("caveats") or []
-        elif votes and len(votes) == len(deb_started):
+        elif votes and (len(votes) == len(deb_started) or any(f"{x}:{sid}" in started for x in ("appeal", "repair"))):      # what follows the reviews has begun: one of them failed, and none is still to come
             rec["stage"] = "reviewed"
             chk = res.get(f"repair-check:{sid}")
             given = _points_of(run_dir, transcript, started.get(f"repair-check:{sid}")) if chk else {}
-            rec["final"], rec["caveats"] = _settled(votes, len(deb_started), res.get(f"appeal:{sid}"), res.get(f"repair:{sid}"), chk, given)
+            rec["final"], rec["caveats"], owed = _settled(votes, len(deb_started), res.get(f"appeal:{sid}"), res.get(f"repair:{sid}"), chk, given)
+            if owed:
+                rec["repair_open"] = True
             if given and chk.get("repaired"):      # what the attacker saw was among these points: what is left of it stands under caveats now
                 rec["open_findings"] = [o for o in rec["open_findings"] if o["blocking"]]
         elif deb_started:
             rec["stage"] = "in_review"
-        elif rounds:
+        elif best and rec["difficulty"] == "trivial" and not made_only and _held_up(last_c or {}, rec["open_findings"]):
+            # a trivial part gets no reviewers: its check is all that was planned for it, and it passed
+            rec["stage"], rec["final"] = "reviewed", "flawed" if any(o.get("severity") != "minor" for o in rec["open_findings"]) else "verified"
+        elif rounds or made_only:
             rec["stage"] = "in_rounds"
-            last = rec["rounds"][-1]
-            rec["last_attack_blocking"] = last["blocking"]
+            if rounds:
+                rec["last_attack_blocking"] = rec["rounds"][-1]["blocking"]
         elif any(l.split(":")[0] in ("seat", "sort", "verify", "look", "lead", "join") and l.split(":")[1] == sid for l in res if ":" in l) or any(p in worked for p in rec.get("parts") or []):
             rec["stage"] = "gathering"
         elif rec["contract_path"]:
@@ -1419,7 +1455,9 @@ def build_checkpoint(run_dir: Path, transcript=None, write=True):
                     rec["best_round"], rec["best_claim_file"] = top["round"], top["claim_file"]
                 if not have:  # its agents of this session finished no round (resumed scope stopped in flight): the earlier attack still stands
                     rec.update({k: o[k] for k in ("open_findings", "untried_avenues", "last_attack_blocking") if o.get(k) is not None})
-                    if rec["stage"] in ("not_started", "contract_only") and rec["rounds"]:
+                    if o.get("unchecked"):
+                        rec.setdefault("unchecked", o["unchecked"])
+                    if rec["stage"] in ("not_started", "contract_only") and (rec["rounds"] or rec.get("unchecked")):
                         rec["stage"] = "in_rounds"
             merged.append(rec)
         scopes = merged + list(old.values())
@@ -1428,8 +1466,8 @@ def build_checkpoint(run_dir: Path, transcript=None, write=True):
           "built": time.strftime("%Y-%m-%dT%H:%M:%S"), "agents_finished": len(res), "agents_lost_in_flight": lost,
           "stages": {k: sum(1 for x in scopes if x["stage"] == k) for k in ("finished", "reviewed", "in_review", "in_rounds", "gathering", "contract_only", "not_started")},
           "scopes": scopes,
-          "how_to_read": "stage: finished (the run ended normally; final = its status), reviewed (attacker and review panel done; caveats = what is still open on it: a flaw named only under review was mended), in_review (survived the attacker; review incomplete), "
-                         "in_rounds (best attempt so far; open_findings are from the last attack), gathering (its parts or finders have begun to report, nothing is joined yet: read the parts, or its files), "
+          "how_to_read": "stage: finished (the run ended normally; final = its status), reviewed (attacker and review panel done, or a trivial scope whose attacker found nothing that sends it back; caveats = what is still open on it: a flaw named only under review was mended; repair_open = the run stopped before those flaws were mended), in_review (survived the attacker; review incomplete), "
+                         "in_rounds (best attempt so far; open_findings are from the last attack; unchecked = finished versions whose attack had not ended: nobody has judged them), gathering (its parts or finders have begun to report, nothing is joined yet: read the parts, or its files), "
                          "contract_only, not_started. A unit with parts is a team; a part names its parent. Blocking findings are what kept a scope from being accepted."}
     if not write:
         return json.dumps(ck)
@@ -1458,7 +1496,8 @@ def continue_info(path: Path) -> int:
     ho = run_dir / "crucible-handoff.md"
     n = 1 + max([int(re.sub(r"\D", "", p.stem) or 1) for p in run_dir.glob("context-continue*")] or [0])
     print(json.dumps({"runDir": str(run_dir), "problem": _problem_text(run_dir), "handoff": str(ho) if ho.exists() else None, "stages": d.get("stages"),
-                      "parts": [f"{s.get('title') or s['id']}: {s.get('final') or s['stage']}" for s in d.get("scopes", []) if not s.get("parent")],
+                      "parts": [f"{s.get('title') or s['id']}: {s.get('final') or s['stage']}" + (" (its flaws were still to be mended)" if s.get("repair_open") else " (a finished version nobody has checked yet)" if s.get("unchecked") else "")
+                                for s in d.get("scopes", []) if not s.get("parent")],
                       "write_what_is_new_to": str(run_dir / f"context-continue{n if n > 1 else ''}.md")}, indent=1, ensure_ascii=False))
     return 0
 

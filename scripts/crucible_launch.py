@@ -442,6 +442,8 @@ def _parse(argv: list) -> tuple:
             raise SystemExit(json.dumps({"error": f"{a} is unknown or needs a value"}))
         else:
             i += 1
+            if a in ("--agents", "--helper-depth", "--trial-places") and not re.fullmatch(r"\d+", v):
+                raise SystemExit(json.dumps({"error": f"{a} takes a whole number, not {v!r}"}))
             if a in names:
                 o[names[a]] = v
             elif a == "--pct":
@@ -844,9 +846,9 @@ def status(rd: Path) -> int:
     units = lambda ls: {str(l).split(":")[1] for l in ls if ":" in str(l)}
     has = lambda s, xs: any(b == s["id"] or b.startswith(f"{s['id']}.") or b in (s.get("parts") or []) for b in xs)
     begun, now = units(started.values()), units(l for a, l in started.items() if a not in done)      # the first result of a part has no verdict yet
-    busy = lambda s: s["stage"] in ("not_started", "contract_only") and has(s, begun)
+    busy = lambda s: (s["stage"] in ("not_started", "contract_only") and has(s, begun)) or (s.get("unchecked") and not s.get("rounds"))
     def state(s: dict) -> str:
-        w = say["gathering"] if busy(s) else say.get(s["stage"], s["stage"])
+        w = say["gathering"] if busy(s) else say["in_rounds"] if s.get("repair_open") else "finished and checked" if s["stage"] == "reviewed" and not s.get("review") else say.get(s["stage"], s["stage"])
         return w if not w.startswith("being ") or has(s, now) else w[len("being "):] + ", nobody is at it now"
     act = _last_activity(rd)
     print(json.dumps({"minutes": round((time.time() - _iso(min(first))) / 60) if first else None, "agents_working": len(started) - len(done & set(started)), "agents_finished": len(done),

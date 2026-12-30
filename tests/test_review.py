@@ -464,6 +464,13 @@ class HostMeasures(unittest.TestCase):
             steps = cr.build_efficiency(d, [row], {}, write=False)["steps"]
             self.assertEqual((steps["code_mode"], steps["agents_using_scripts"]), (want, 1 if scripts else 0), name)
 
+    def test_the_time_with_exactly_one_agent_at_work_is_told_apart_from_that_with_two(self):
+        d = TMP / "alone"; d.mkdir()
+        (d / "result.json").write_text("{}")
+        row = lambda n, a, b: {"agentId": n, "label": f"solver:{n}:r1", "role": "solver", "model": "claude-sonnet-5-5", "first": f"2026-12-25T10:{a:02d}:00Z", "last": f"2026-12-25T10:{b:02d}:00Z", "turns": 3, "tool_calls": 4, "output": 10}
+        e = cr.build_efficiency(d, [row("a", 0, 6), row("b", 3, 10), row("c", 4, 5)], {}, write=False)      # one for 7 minutes, two for 2, three for 1
+        self.assertEqual((e["single_live_share"], e["low_live_share"], e["peak_live"]), (0.7, 0.9, 3))
+
     def test_a_cache_rebuild_is_a_call_after_a_long_silence_that_writes_its_context_again(self):
         st = cr._agent_stats(self.transcript([
             self.call("2026-11-20T10:00:00Z", "m1", write=40000, tools=["Bash"]),

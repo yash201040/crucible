@@ -36,7 +36,9 @@ A helper's cost is what the CLI itself reports for its session, divided by the c
 Trial sessions are something else: sessions of a model that a part starts to try out what it makes (a skill, a prompt, an
 agent). They belong to the work, so they take their own options, prompt and output, and nobody refuses them for their number
 or their cost. Each waits for one of the places this machine has for all runs together (one that builds or runs tests itself,
-through <runDir>/bin/heavy, for four of them), and what it used is written down:
+through <runDir>/bin/heavy, for four of them). Then the process its caller started becomes the session itself, so that input,
+output, signals, exit code and a caller's own time limit are what they are without the pool. A second process beside it keeps
+its place, ends it when the run is stopped, and writes down what it used once it has ended:
   trials.json            their sum: count, weighted agents, dollars at list prices, minutes, and minutes spent waiting for a place
   trials.jsonl           one line for each
 """
@@ -48,6 +50,7 @@ import json
 import os
 import pwd
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -59,6 +62,8 @@ from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve()
+if str(HERE.parent) not in sys.path:      # started with -I, python leaves the folder of the script out
+    sys.path.insert(0, str(HERE.parent))
 
 DEFAULTS = {
     "enabled": True,
@@ -374,7 +379,7 @@ def _usd(usage: dict, prices: dict) -> float:
 def _usage_from_transcript(session: str, since: float = 0) -> dict:
     """Tokens per model of a session that ended without a cost report (it was killed); since: only what came after that moment."""
     out, seen = {}, set()
-    for f in glob.glob(str(_projects() / "*" / f"{session}.jsonl")) + glob.glob(str(_projects() / "*" / session / "subagents" / "*.jsonl")):
+    for f in glob.glob(str(_projects() / "*" / f"{session}.jsonl")) + glob.glob(str(_projects() / "*" / session / "subagents" / "**" / "*.jsonl"), recursive=True):
         for line in Path(f).read_text(errors="replace").splitlines():
             try:
                 r = json.loads(line)
@@ -604,7 +609,10 @@ def reap(run: Path, why: str = "the run stopped") -> int:
     _write(hdir(run) / "STOP", {"at": now(), "why": why})
     recs = records(run)
     _sweep(run, recs)
-    return _stop(run, records(run), why)
+    n, end = _stop(run, records(run), why), now() + 20
+    while (run / "bin").is_dir() and not _quiet(run) and now() < end:
+        time.sleep(0.3)
+    return n
 
 
 def open_run(run: Path) -> dict:
@@ -653,39 +661,51 @@ def summary(run: Path) -> dict:
 # ── trial sessions ──────────────────────────────────────────────────────────────────────────────────────────────────────
 # On the run of 27 December 2026 they were 71% of what the run drew, counted nowhere, and one at a time: the plan had given
 # each part places of its own, and most lay idle. Here whoever asks next gets the next free place, whichever part it works for.
-TRIAL_MIN = 0.035       # weighted agents a minute of one draws on average (engine: TRIAL_MIN); for a session that left no record
+TRIAL_START, TRIAL_MIN = 0.015, 0.035      # weighted agents one draws on average, to begin with and by the minute (engine: the same); for a session that left no record
 HEAVY = 4               # places a session takes that builds or runs test suites itself (six of those at once: load 300 on 8 cores)
-BUSY_WAIT = 180         # seconds a start waits for a machine that has more than twice as much to do as it has cores
+BUSY_WAIT = 180         # seconds that starts wait, once for all of them, for a machine that has more than twice as much to do as it has cores
+STAND_IN = "# Sessions of this run go through its pool"
 
 
 def places(run=None) -> int:
     """How many sessions work side by side here: one for each core, never fewer than 4 nor more than 12, unless the user set a number."""
-    n = (_read(hdir(run) / "config.json", {}) or {}).get("trial_places") if run else None
-    return max(1, min(64, int(n))) if n else max(4, min(12, os.cpu_count() or 4))
+    try:
+        return max(1, min(64, int(_read(hdir(run) / "config.json", {})["trial_places"])))
+    except (KeyError, TypeError, ValueError, OverflowError):      # none set, or something that is no number
+        return max(4, min(12, os.cpu_count() or 4))
 
 
-def _real_claude(mine: Path):
-    """The program behind the stand-in of the same name."""
-    own = {mine.resolve(), (mine / "heavy").resolve()}
-    return shutil.which("claude", path=os.pathsep.join(d for d in (os.environ.get("PATH") or os.defpath).split(os.pathsep) if d and Path(d).resolve() not in own))
+def _real_claude():
+    """The program behind the stand-ins of the same name: this run's, and those of another run that this one was started from."""
+    for d in (os.environ.get("PATH") or os.defpath).split(os.pathsep):
+        f = shutil.which("claude", path=d) if d else None
+        with contextlib.suppress(OSError):
+            if f:
+                with open(f, "rb") as x:
+                    if STAND_IN.encode() not in x.read(300):
+                        return f
+    return None
 
 
 def open_pool(run: Path, at_once=None) -> dict:
     """Before a launch: the stand-ins for `claude` in <run>/bin, and what the engine is told about them. at_once: a number the user set."""
     run = Path(run).resolve()
-    real = _real_claude(run / "bin")
-    if not real:
+    real = _real_claude()
+    if not real or os.pathsep in str(run):               # a folder with such a name cannot stand in PATH
         return {}
     hdir(run).mkdir(parents=True, exist_ok=True)
     (hdir(run) / "STOP").unlink(missing_ok=True)
     if at_once:
         with locked(run):
             _write(hdir(run) / "config.json", {**(_read(hdir(run) / "config.json", {}) or {}), "trial_places": int(at_once)})
+    py, me, real = shlex.quote(sys.executable or "python3"), shlex.quote(str(HERE)), shlex.quote(real)
     for d, word in ((run / "bin", "trial"), (run / "bin" / "heavy", "trial-heavy")):
         d.mkdir(exist_ok=True)
         f = d / "claude"
-        f.write_text("#!/bin/sh\n# Sessions of this run go through its pool: a place on this machine, and counted (crucible_helper.py trial).\n"
-                     f"command -v python3 >/dev/null || exec {shlex.quote(real)} \"$@\"\nexec python3 {shlex.quote(str(HERE))} {word} {shlex.quote(str(run))} \"$@\"\n")
+        # -I: a project may have modules of its own that are called like python's, and a trial an environment of its own
+        f.write_text(f"#!/bin/sh\n{STAND_IN}: a place on this machine, and counted (crucible_helper.py trial).\n"
+                     f"p={py}; command -v \"$p\" >/dev/null || p=python3; command -v \"$p\" >/dev/null && [ -f {me} ] || exec {real} \"$@\"\n"
+                     f"exec \"$p\" -I {me} {word} {shlex.quote(str(run))} \"$@\"\n")
         f.chmod(0o755)
     return {"bin": str(run / "bin"), "places": places(run), "before": trials(run).get("eq", 0)}
 
@@ -694,17 +714,76 @@ def trials(run: Path) -> dict:
     return _read(hdir(Path(run)) / "trials.json", {}) or {}
 
 
-def _lock(name: str):
-    """One of the machine's locks, shared by all runs, or None. It ends with the process that holds it, however that ends."""
+def _places_dir() -> Path:
     d = Path(os.environ.get("CRUCIBLE_PLACES") or Path(pwd.getpwuid(os.getuid()).pw_dir) / ".crucible" / "places")      # not $HOME: a trial may have one of its own
     d.mkdir(parents=True, exist_ok=True)
-    f = open(d / f"{name}.lock", "a+")
+    return d
+
+
+def _lock(name: str):
+    """One of the machine's locks, shared by all runs, or None. It ends with the last process that holds it, however that ends."""
+    f = open(_places_dir() / f"{name}.lock", "a+")
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return f
-    except OSError:
+    except BlockingIOError:
         f.close()
         return None
+
+
+def _calm() -> bool:
+    """May a session start, by what this machine has to do? If it has far too much, starts wait: once for all of them, not one after the other."""
+    f = _places_dir() / "busy"                           # since when it has been so; its own time is when somebody last looked
+    if os.getloadavg()[0] < 2 * (os.cpu_count() or 4):
+        f.unlink(missing_ok=True)
+        return True
+    try:
+        since = float(f.read_text()) if now() - f.stat().st_mtime < BUSY_WAIT else now()
+    except (OSError, ValueError):
+        since = now()
+    f.write_text(str(since))
+    return now() - since > BUSY_WAIT
+
+
+def _place(run: Path, need: int, over) -> list:
+    """Waits for places on this machine and returns what holds them. None: the run was stopped meanwhile."""
+    n, turn, held = places(run), None, []
+    # Requests are served one after the other, so that one which needs several places gets them in its turn and none waits for ever.
+    # A session started by one that has a place takes none: it could end up waiting for itself.
+    while not os.environ.get("CRUCIBLE_TRIAL"):
+        if over() or not hdir(run).is_dir():             # stopped, or its folder is gone
+            return None
+        turn = turn or _lock("turn")
+        if turn:
+            calm = _calm()
+            for k in range(n):
+                f = _lock(str(k)) if len(held) < min(need, n) else None
+                held += [f] if f else []
+            if calm and len(held) >= min(need, n):
+                break
+        time.sleep(0.4)
+    if turn:
+        turn.close()
+    return held
+
+
+def _live(run: Path, how: int):
+    """The lock every session of this run holds until it is written down; a stop asks for it alone (see _quiet)."""
+    f = open(hdir(run) / "trials.live", "a")
+    try:
+        fcntl.flock(f, how)
+    except OSError:
+        f.close()
+        raise
+    return f
+
+
+def _quiet(run: Path) -> bool:
+    try:
+        _live(run, fcntl.LOCK_EX | fcntl.LOCK_NB).close()
+        return True
+    except OSError:
+        return False
 
 
 def _value(argv: list, *names):
@@ -717,65 +796,101 @@ def _value(argv: list, *names):
     return None
 
 
-def cmd_trial(run: Path, argv: list, need: int = 1) -> int:
-    """`claude` with a place and a record. Input, output, options, signals and exit code are the caller's and the session's own."""
-    real = _real_claude(run / "bin")
-    if not real:
-        print("claude: command not found", file=sys.stderr); return 127
-    if not any(x in ("-p", "--print") for x in argv) or not run.is_dir():      # a version, a setting, a session with a person: nothing to share or to count
-        os.execv(real, [real, *argv])
-    over, asked, turn, held, since = (lambda: (hdir(run) / "STOP").exists()), now(), None, [], None
-    n = places(run)
-    # Requests are served one after the other, so that one which needs several places gets them in its turn and none waits for ever.
-    # A session started by one that has a place takes none: it could end up waiting for itself.
-    while not os.environ.get("CRUCIBLE_TRIAL"):
+def _ended(pid: int):
+    """What to ask again and again whether this process has ended, which takes up to two seconds each time. It is no child of
+    ours, and one that its own parent has not collected yet counts as ended."""
+    try:
+        if hasattr(select, "kqueue"):
+            q = select.kqueue()
+            q.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)], 0)
+            return lambda: bool(q.control(None, 1, 2))
+        fd = os.pidfd_open(pid)
+        return lambda: bool(select.select([fd], [], [], 2)[0])
+    except ProcessLookupError:
+        return lambda: True
+    except (AttributeError, OSError):
+        def look():
+            time.sleep(1)
+            state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+            return not state or state.startswith("Z")
+        return look
+
+
+def _beside(run: Path, pid: int, over, held: list, sid, t0: float, about: dict):
+    """The second process: it holds the places until the session has ended, ends it when the run is stopped, and writes down what it used."""
+    null, keep = os.open(os.devnull, os.O_RDWR), {f.fileno() for f in held}
+    for n in (0, 1, 2):                                  # whoever reads the session's output must not wait for us
+        os.dup2(null, n)
+    for n in [int(x) for x in os.listdir("/dev/fd") if x.isdigit()]:
+        if n > 2 and n not in keep:
+            with contextlib.suppress(OSError):
+                os.close(n)
+    ended, ending = _ended(pid), None
+    while not ended():
         if over():
-            print("this run has ended or was stopped: no more sessions start for it", file=sys.stderr); return 3
-        turn = turn or _lock("turn")
-        if turn and len(held) < min(need, n):
-            for k in range(n):
-                f = _lock(str(k)) if len(held) < min(need, n) else None
-                held += [f] if f else []
-        if turn and len(held) >= min(need, n):
-            since = since or now()
-            if os.getloadavg()[0] < 2 * (os.cpu_count() or 4) or now() - since > BUSY_WAIT:
-                break
-        time.sleep(0.4)
-    if turn:
-        turn.close()
-    sid = _value(argv, "--session-id") or _value(argv, "--resume", "-r")
-    if not sid and not any(x in ("-c", "--continue", "-r", "--resume", "--no-session-persistence") for x in argv):
-        sid = str(uuid.uuid4())
-        argv = ["--session-id", sid, *argv]
-    t0 = now()
-    os.nice(5)                                           # the agents and whoever sits at this machine come first
-    p = subprocess.Popen([real, *argv], env={**os.environ, "CRUCIBLE_TRIAL": "1"})
-    for s in (signal.SIGTERM, signal.SIGHUP):
-        if signal.getsignal(s) != signal.SIG_IGN:        # under nohup it stays ignored
-            signal.signal(s, lambda x, _: p.send_signal(x))
-    signal.signal(signal.SIGINT, signal.SIG_IGN)         # the terminal gives it to both
-    ending = None
-    while True:
-        try:
-            rc = p.wait(timeout=2); break
-        except subprocess.TimeoutExpired:
-            if over():
-                ending = ending or now()
-                p.kill() if now() - ending > 15 else p.terminate()
-    for f in held:
+            ending = ending or now()
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL if now() - ending > 15 else signal.SIGTERM)
+    t1 = now()
+    for f in held[1:]:                                   # the places; the first one is the run's own lock, kept until the record is written
         f.close()
-    minutes, usage = (now() - t0) / 60, _usage_from_transcript(sid, t0 - 5) if sid else {}
+    minutes, usage = (t1 - t0) / 60, _usage_from_transcript(sid, t0 - 5) if sid else {}
     import crucible_launch as cl      # weighed as the agents of the run are: by what its tokens take of a week
-    eq = sum(cl.share_of_week({"input": u["in"], "output": u["out"], "cache_write": u["write"], "cache_read": u["read"]}, m, cl._weights(run)) for m, u in usage.items()) / cl.PER_AGENT if usage else minutes * TRIAL_MIN
+    eq = sum(cl.share_of_week({"input": u["in"], "output": u["out"], "cache_write": u["write"], "cache_read": u["read"]}, m, cl._weights(run)) for m, u in usage.items()) / cl.PER_AGENT if usage else TRIAL_START + minutes * TRIAL_MIN
     usd = _usd(usage, DEFAULTS["prices"]) if usage else eq * DEFAULTS["agent_usd"]
-    one = {"at": datetime.fromtimestamp(t0).astimezone().isoformat(timespec="seconds"), "minutes": round(minutes, 2), "waited": round((t0 - asked) / 60, 2), "usd": round(usd, 4),
-           "eq": round(eq, 4), "models": sorted(usage), "session": sid, "cwd": os.getcwd(), "exit": rc, **({"heavy": True} if need > 1 else {}), **({} if usage else {"estimated": True})}
+    one = {"at": datetime.fromtimestamp(t0).astimezone().isoformat(timespec="seconds"), "minutes": round(minutes, 2), "waited": about["waited"], "usd": round(usd, 4), "eq": round(eq, 4),
+           "models": sorted(usage), "session": sid, "cwd": about["cwd"], **({"heavy": True} if about["heavy"] else {}), **({"stopped": True} if ending else {}), **({} if usage else {"estimated": True})}
     with locked(run):
         with open(hdir(run) / "trials.jsonl", "a") as f:
             f.write(json.dumps(one) + "\n")
         t = trials(run)
-        _write(hdir(run) / "trials.json", {"count": t.get("count", 0) + 1, **{k: round(t.get(k, 0) + one[k], 4) for k in ("eq", "usd", "minutes", "waited")}, "places": n})
-    return rc if rc >= 0 else 128 - rc
+        _write(hdir(run) / "trials.json", {"count": t.get("count", 0) + 1, **{k: round(t.get(k, 0) + one[k], 4) for k in ("eq", "usd", "minutes", "waited")}, "places": places(run)})
+
+
+def cmd_trial(run: Path, argv: list, need: int = 1) -> int:
+    """`claude` with a place and a record. This process becomes the session, so its caller has the very thing it asked for."""
+    real = _real_claude()
+    if not real or os.environ.get("CRUCIBLE_TRIAL") == str(os.getpid()):      # or what we became led back to us: never round and round
+        print("claude: command not found" + (f" ({real} calls the stand-in of the run again)" if real else ""), file=sys.stderr); return 127
+    if signal.getsignal(signal.SIGINT) != signal.SIG_IGN:
+        signal.signal(signal.SIGINT, signal.SIG_DFL)     # ended while it waits: without a python trace
+    env = dict(os.environ)
+    if any(x in ("-p", "--print") for x in argv) and hdir(run).is_dir():      # else a version, a setting, a session with a person: nothing to share or to count
+        over, asked, held = (lambda: (hdir(run) / "STOP").exists()), now(), []
+        try:
+            held = _place(run, need, over)
+        except OSError:                                  # the folder of places cannot be used from here: rather without one than not at all
+            pass
+        if held is None or over():
+            print("this run has ended or was stopped: no more sessions start for it", file=sys.stderr); return 3
+        sid = _value(argv, "--session-id") or _value(argv, "--resume", "-r")
+        if not sid and not any(x in ("-c", "--continue", "-r", "--resume", "--no-session-persistence") for x in argv):
+            sid = str(uuid.uuid4())
+            argv = ["--session-id", sid, *argv]
+        me, t0, about = os.getpid(), now(), {"heavy": need > 1, "cwd": ""}
+        about["waited"] = round((t0 - asked) / 60, 2)
+        with contextlib.suppress(OSError):               # no room for one more process, a folder that cannot be written: the session comes first
+            about["cwd"] = os.getcwd()
+        with contextlib.suppress(OSError):
+            held = [_live(run, fcntl.LOCK_SH), *held]
+            first = os.fork()
+            if not first:                                # a child's child in a group of its own: what ends the caller's processes does not end the record
+                try:
+                    os.setsid()
+                    if not os.fork():
+                        _beside(run, me, over, held, sid, t0, about)
+                finally:
+                    os._exit(0)
+            os.waitpid(first, 0)
+        os.nice(5)                                       # the agents and whoever sits at this machine come first
+        env["CRUCIBLE_TRIAL"] = str(os.getpid())
+    for x in (signal.SIGPIPE, signal.SIGXFSZ):           # python ignores these, and what is ignored would stay so for the session
+        signal.signal(x, signal.SIG_DFL)
+    try:
+        os.execve(real, [real, *argv], env)
+    except OSError as x:
+        print(f"claude: {x.strerror}: {real}", file=sys.stderr)
+        return 126
 
 
 def main(argv) -> int:

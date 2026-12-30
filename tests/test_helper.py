@@ -372,9 +372,11 @@ from datetime import datetime, timezone
 a = sys.argv[1:]
 if "-p" not in a:
     print("version 9"); sys.exit(0)
+if "--file" in a:
+    print(open(a[a.index("--file") + 1]).read()); sys.exit(0)
 word = sys.stdin.read().split()
 log = open(os.environ["FAKE_LOG"], "a", buffering=1)
-sid = a[a.index("--session-id") + 1] if "--session-id" in a else a[a.index("--resume") + 1] if "--resume" in a else None
+sid = a[a.index("--session-id") + 1] if "--session-id" in a else next((a[a.index(x) + 1] for x in ("--resume", "-r") if x in a), None)
 log.write(f"start {time.time()}\\n")
 def off(n, f):
     log.write(f"told {n}\\n"); log.write(f"end {time.time()}\\n"); sys.exit(7)
@@ -412,12 +414,23 @@ class Trials(Base):
         self.told = json.loads(r.stdout)
         return self.told
 
+    def path(self, heavy=False):
+        return f"{self.told['bin']}{'/heavy' if heavy else ''}{os.pathsep}{self.env['PATH']}"
+
     def trial(self, text, *args, heavy=False, env=None):
-        d = f"{self.told['bin']}{'/heavy' if heavy else ''}"
-        p = subprocess.Popen(["claude", "-p", *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env={**self.env, "PATH": f"{d}{os.pathsep}{self.env['PATH']}", **(env or {})})
+        p = subprocess.Popen(["claude", "-p", *args], start_new_session=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env={**self.env, "PATH": self.path(heavy), **(env or {})})
         p.stdin.write(text); p.stdin.close()
         self.addCleanup(lambda: (p.stdout.close(), p.stderr.close()))
         return p
+
+    def recorded(self, n):
+        """The record of a session comes a moment after its end: what is known once there are n of them, and each one's own line."""
+        self.assertTrue(self.until(lambda: h.trials(self.run_dir).get("count") == n), h.trials(self.run_dir))
+        return h.trials(self.run_dir), [json.loads(l) for l in (self.run_dir / "helpers" / "trials.jsonl").read_text().splitlines()]
+
+    def at_work(self, n=1):
+        self.assertTrue(self.until(lambda: self.log.exists() and self.log.read_text().count("start") == n))
+        time.sleep(0.3)
 
     def most_at_once(self):
         t = [(float(l.split()[1]), 1 if l.startswith("start") else -1) for l in self.log.read_text().splitlines() if not l.startswith("told")]
@@ -431,64 +444,136 @@ class Trials(Base):
         self.assertEqual(self.told["before"], 0)
         p = self.trial("hello there fail", "--model", "opus")
         self.assertEqual((p.stdout.read(), p.stderr.read(), p.wait()), ("said: hello there fail | --session-id -p --model opus\n", "a warning\n", 3))
-        t = h.trials(self.run_dir)
-        self.assertEqual(t["count"], 1)
+        t, (one,) = self.recorded(1)
         self.assertAlmostEqual(t["usd"], 4.7, places=2)          # 235,000 output tokens of Opus at 20 USD a million
         self.assertAlmostEqual(t["eq"], 1.07, places=2)          # and 0.21% of a week, where an average agent of a run takes 0.2%
-        one = json.loads((self.run_dir / "helpers" / "trials.jsonl").read_text())
-        self.assertEqual((one["exit"], one["models"]), (3, ["claude-opus-5-6"]))
+        self.assertEqual((one["models"], one["cwd"], "stopped" in one, "estimated" in one), (["claude-opus-5-6"], os.getcwd(), False, False))
         self.assertEqual(self.pool()["before"], t["eq"])         # the next launch knows what was used before it
 
     def test_what_is_no_trial_goes_straight_through(self):
         self.pool()
-        r = subprocess.run(["claude", "--version"], capture_output=True, text=True, env={**self.env, "PATH": f"{self.told['bin']}{os.pathsep}{self.env['PATH']}"})
+        r = subprocess.run(["claude", "--version"], capture_output=True, text=True, env={**self.env, "PATH": self.path()})
         self.assertEqual((r.stdout, r.returncode, h.trials(self.run_dir)), ("version 9\n", 0, {}))
+
+    def test_the_caller_has_the_session_itself(self):
+        self.pool()
+        r = subprocess.run(["bash", "-c", "claude -p --file <(echo from a pipe)"], stdin=subprocess.DEVNULL, capture_output=True, text=True, env={**self.env, "PATH": self.path()})
+        self.assertEqual((r.stdout.strip(), r.stderr, r.returncode), ("from a pipe", "", 0))
+        (Path(self.tmp.name) / "real" / "claude").write_text("#!/bin/sh\nkill -PIPE $$\necho still here\n")      # a signal python ignores for itself
+        r = subprocess.run(["claude", "-p"], stdin=subprocess.DEVNULL, capture_output=True, text=True, env={**self.env, "PATH": self.path()})
+        self.assertEqual((r.stdout, r.returncode), ("", -signal.SIGPIPE))
+        self.recorded(2)
 
     def test_a_session_that_goes_on_is_charged_for_what_is_new(self):
         self.pool()
         old = Path(self.env["CRUCIBLE_HELPER_PROJECTS"]) / "x"
         old.mkdir(parents=True)
-        (old / "abc.jsonl").write_text(json.dumps({"type": "assistant", "timestamp": "2026-01-01T00:00:00.000Z", "message": {"id": "old", "model": "claude-opus-5-6", "usage": {"output_tokens": 9000000}}}) + "\n")
-        self.assertEqual(self.trial("more", "--resume", "abc").wait(), 0)
-        self.assertAlmostEqual(h.trials(self.run_dir)["usd"], 4.7, places=2)
-        self.assertEqual(self.trial("silent", "--no-session-persistence").wait(), 0)      # nothing to read: by its minutes
-        self.assertTrue(json.loads((self.run_dir / "helpers" / "trials.jsonl").read_text().splitlines()[1])["estimated"])
+        for i, flag in enumerate(("--resume", "-r")):
+            (old / f"abc{i}.jsonl").write_text(json.dumps({"type": "assistant", "timestamp": "2026-01-01T00:00:00.000Z", "message": {"id": "old", "model": "claude-opus-5-6", "usage": {"output_tokens": 9000000}}}) + "\n")
+            self.assertEqual(self.trial("more", flag, f"abc{i}").wait(), 0)
+            self.assertAlmostEqual(self.recorded(i + 1)[0]["usd"], 4.7 * (i + 1), places=2)
+        self.assertEqual(self.trial("silent", "--no-session-persistence").wait(), 0)      # nothing to read: a start and its minutes
+        one = self.recorded(3)[1][2]
+        self.assertTrue(one["estimated"])
+        self.assertAlmostEqual(one["eq"], h.TRIAL_START + one["minutes"] * h.TRIAL_MIN, places=3)
+
+    def test_its_price_has_the_agents_it_started_and_the_dearer_hour_of_cache(self):
+        d = Path(self.env["CRUCIBLE_HELPER_PROJECTS"]) / "x" / "s1" / "subagents" / "workflows" / "wf_1"
+        d.mkdir(parents=True)
+        line = lambda i, u: json.dumps({"type": "assistant", "timestamp": "2026-12-30T00:00:00.000Z", "message": {"id": i, "model": "claude-opus-5-6", "usage": u}}) + "\n"
+        (d.parent.parent.parent.parent / "s1.jsonl").write_text(line("a", {"output_tokens": 1000}))
+        (d.parent.parent / "agent-1.jsonl").write_text(line("b", {"output_tokens": 20000}))
+        (d / "agent-2.jsonl").write_text(line("c", {"output_tokens": 300000, "cache_creation_input_tokens": 500000, "cache_creation": {"ephemeral_1h_input_tokens": 400000}}))
+        old, os.environ["CRUCIBLE_HELPER_PROJECTS"] = os.environ.get("CRUCIBLE_HELPER_PROJECTS"), self.env["CRUCIBLE_HELPER_PROJECTS"]
+        try:
+            u = h._usage_from_transcript("s1")
+        finally:
+            os.environ.pop("CRUCIBLE_HELPER_PROJECTS") if old is None else os.environ.update(CRUCIBLE_HELPER_PROJECTS=old)
+        self.assertEqual((u["claude-opus-5-6"]["out"], u["claude-opus-5-6"]["write_1h"]), (321000, 400000))
+        new, out, write, _ = h.DEFAULTS["prices"]["opus"]
+        self.assertAlmostEqual(h._usd(u, h.DEFAULTS["prices"]), (321000 * out + 100000 * write + 400000 * 2 * new) / 1e6)
 
     def test_all_parts_share_the_places_and_nobody_is_refused(self):
         self.assertEqual(self.pool(2)["places"], 2)
-        ps = [self.trial("nap 0.5") for _ in range(5)]
+        ps = [self.trial("nap 0.7") for _ in range(5)]
         self.assertEqual([p.wait(timeout=60) for p in ps], [0] * 5)
         self.assertEqual(self.most_at_once(), 2)
-        self.assertEqual(h.trials(self.run_dir)["count"], 5)
+        self.assertGreater(max(x["waited"] for x in self.recorded(5)[1]), 0)
 
-    def test_one_that_builds_or_tests_takes_the_room_of_four(self):
+    def test_one_that_builds_or_tests_takes_the_room_of_four_or_all_there_is(self):
         self.pool(8)
         ps = [self.trial("nap 0.6", heavy=True) for _ in range(4)]
         self.assertEqual([p.wait(timeout=60) for p in ps], [0] * 4)
         self.assertEqual(self.most_at_once(), 2)
+        self.pool(2)
+        self.assertEqual(self.trial("nap 0.1", heavy=True).wait(timeout=30), 0)
+        self.assertTrue(self.recorded(5)[1][4]["heavy"])
 
     def test_a_session_started_by_a_trial_does_not_wait_for_it(self):
         self.pool(1)
         self.assertEqual(self.trial("nest").wait(timeout=30), 0)
-        self.assertEqual(h.trials(self.run_dir)["count"], 2)
+        self.recorded(2)
 
-    def test_a_stop_ends_what_runs_and_what_waits(self):
+    def test_a_run_started_from_a_trial_has_a_pool_of_its_own(self):
+        self.env["PATH"] = f"{self.pool()['bin']}{os.pathsep}{self.env['PATH']}"
+        self.run_dir = self.run_dir.parent / "inner"
+        self.pool()
+        self.assertEqual(self.trial("hi").wait(timeout=30), 0)
+        self.recorded(1)
+        self.assertEqual(h.trials(self.run_dir.parent / "run"), {})
+        (Path(self.tmp.name) / "real" / "claude").write_text(f"#!/bin/sh\nexec {self.told['bin']}/claude \"$@\"\n")      # one that leads back to the stand-in
+        r = self.trial("hi")
+        self.assertEqual((r.wait(timeout=20), "calls the stand-in of the run again" in r.stderr.read()), (127, True))
+
+    def test_a_stop_ends_what_runs_and_what_waits_and_the_next_launch_lifts_it(self):
         self.pool(1)
         ps = [self.trial("nap 60"), self.trial("nap 60")]
-        self.assertTrue(self.until(lambda: self.log.exists() and "start" in self.log.read_text()))
+        self.at_work()
         h.reap(self.run_dir, "the run was stopped")
+        self.assertEqual((h.trials(self.run_dir)["count"], self.recorded(1)[1][0]["stopped"]), (1, True))      # written down before the stop is over
         self.assertEqual(sorted(p.wait(timeout=20) for p in ps), [3, 7])
         self.assertIn(f"told {int(signal.SIGTERM)}", self.log.read_text())
         self.assertIn("ended or was stopped", "".join(p.stderr.read() for p in ps))
+        self.pool(1)
+        self.assertEqual(self.trial("hi").wait(timeout=20), 0)
 
-    def test_ending_the_stand_in_ends_the_session(self):
+    def test_however_its_caller_ends_it_the_session_ends_and_its_place_is_free(self):
+        self.pool(1)
+        for i, (sig, code) in enumerate(((signal.SIGTERM, 7), (signal.SIGHUP, -signal.SIGHUP), (signal.SIGKILL, -signal.SIGKILL)), 1):
+            p = self.trial("nap 60")
+            self.at_work(i)
+            os.killpg(p.pid, sig)      # and with it all that its caller started; a time limit ends it like the last of these
+            self.assertEqual(p.wait(timeout=20), code)
+            self.recorded(i)
+        self.assertEqual(self.trial("hi").wait(timeout=20), 0)
+
+    def test_the_wait_for_a_calmer_machine_is_one_for_all_starts(self):
+        load, wait, old = [99.0], h.BUSY_WAIT, os.environ.get("CRUCIBLE_PLACES")
+        real, h.os.getloadavg, h.BUSY_WAIT, os.environ["CRUCIBLE_PLACES"] = os.getloadavg, lambda: (load[0], 0, 0), 0.6, self.env["CRUCIBLE_PLACES"]
+        try:
+            self.assertFalse(h._calm())
+            self.assertTrue(self.until(h._calm, 3))       # after so long it goes on although the machine is as busy as before
+            self.assertTrue(h._calm())                    # and the next one does not wait anew
+            load[0] = 0.1
+            self.assertTrue(h._calm())
+            load[0] = 99.0
+            self.assertFalse(h._calm())                   # a new time of too much work: a new wait
+            time.sleep(0.8)
+            self.assertFalse(h._calm())                   # nobody has looked for a while: what was then is over
+        finally:
+            h.os.getloadavg, h.BUSY_WAIT = real, wait
+            os.environ.pop("CRUCIBLE_PLACES") if old is None else os.environ.update(CRUCIBLE_PLACES=old)
+
+    def test_what_is_wrong_with_the_pool_never_keeps_a_session_from_starting(self):
         self.pool()
-        p = self.trial("nap 60")
-        self.assertTrue(self.until(lambda: self.log.exists() and "start" in self.log.read_text()))
-        time.sleep(0.3)
-        p.terminate()
-        self.assertEqual(p.wait(timeout=20), 7)
-        self.assertEqual(h.trials(self.run_dir)["count"], 1)
+        closed, odd = Path(self.tmp.name) / "closed", Path(self.tmp.name) / "odd"
+        closed.mkdir(); closed.chmod(0o500); odd.mkdir()
+        (odd / "json.py").write_text("raise SystemExit('a module of the project')\n")
+        self.assertEqual(self.trial("hi", env={"CRUCIBLE_PLACES": str(closed / "x")}).wait(timeout=20), 0)
+        (Path(self.tmp.name) / "real" / "claude").write_text("#!/bin/sh\necho said: hi\n")
+        self.assertEqual(subprocess.run(["claude", "-p"], input="hi", capture_output=True, text=True, cwd=odd, env={**self.env, "PATH": self.path(), "PYTHONPATH": str(odd)}).stdout.split()[:2], ["said:", "hi"])
+        self.recorded(2)
+        self.assertEqual(h.open_pool(self.run_dir.parent / "a:b"), {})      # such a folder cannot stand in PATH
 
 
 if __name__ == "__main__":

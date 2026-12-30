@@ -206,14 +206,17 @@ const helperNote = (owner, tn) => (!HELP || !HELP.allow || tn === 'trivial') ? '
 // part one to four places of its own, so that nearly always a single one was at work. Now the plan says how many a part needs,
 // they are priced and shown at approval, and one pool (crucible_helper.py; the `claude` in <run>/bin) gives the places this
 // machine has to whoever asks next and counts what they use. The pool never slows a run down to save allowance; the ceiling
-// ends it, as ever. An average minute of one: 0.035 of an average agent (612 sessions of that run, 106 hours).
+// ends it, as ever. An average minute of one: 0.035 of an average agent (612 sessions of that run, 106 hours); and 0.015 for its
+// start, which is nearly all that a short one costs (222 sessions of five seconds in two small runs of 30 December).
 const POOL = A.trials && A.trials.bin ? { bin: String(A.trials.bin), before: Math.max(0, +A.trials.before || 0) } : null
-const PLACES = Math.max(1, Math.round(+(A.trials && A.trials.places)) || 6), TRIAL_MIN = 0.035, TRIAL_ROOM = 1.5
-const trialsOf = (sc, places = PLACES) => { const t = sc && !isTeam(sc) && sc.trials, n = t ? Math.min(5000, Math.round(+t.sessions) || 0) : 0; return n > 0 ? { n, min: Math.max(0.2, Math.min(600, +t.minutes || 10)), row: Math.max(1, Math.min(n, Math.round(+t.in_a_row) || 1)), heavy: t.heavy === true, side: t.heavy === true ? Math.max(1, Math.floor(places / 4)) : places } : null }
+const PLACES = Math.max(1, Math.round(+(A.trials && A.trials.places)) || 6), TRIAL_START = 0.015, TRIAL_MIN = 0.035, TRIAL_ROOM = 1.5
+// (a team counts with its own figure until one of its parts has one: its lead may not have planned them yet)
+const trialsOf = (sc, places = PLACES) => { const t = sc && !(isTeam(sc) && kidsOf(sc.id).some(x => trialsOf(x))) && sc.trials, n = t ? Math.min(5000, Math.round(+t.sessions) || 0) : 0; return n > 0 ? { n, min: Math.max(0.2, Math.min(600, +t.minutes || 10)), row: Math.max(1, Math.min(n, Math.round(+t.in_a_row) || 1)), heavy: t.heavy === true, side: t.heavy === true ? Math.max(1, Math.floor(places / 4)) : places } : null }
 const trialTime = (sc, places) => { const t = trialsOf(sc, places); return t ? Math.max(t.row, Math.ceil(t.n / t.side)) * t.min : 0 }
 const trialWork = (xs, open = () => 1, per = () => 1) => xs.reduce((n, x) => { const t = trialsOf(x); return n + (t ? t.n * t.min * open(x) / per(t) : 0) }, 0)      // minutes, all sessions together (per: how many work at once)
+const trialCost = (xs, open = () => 1) => xs.reduce((n, x) => { const t = trialsOf(x); return n + (t ? t.n * (TRIAL_START + t.min * TRIAL_MIN) * open(x) : 0) }, 0)      // average agents
 const trialNote = (sc, maker) => { const t = POOL && trialsOf(sc); return !t ? '' : `
-- Sessions of a model that you start yourself to try something out go through this run's pool: put its folder first in PATH for the command or the script that starts them (PATH="${POOL.bin}${t.heavy ? '/heavy' : ''}:$PATH" …). \`claude\` is then the same command with the same options. It waits by itself until this machine has a place free for it, whichever part asked first, and what the session uses is counted for the run. So set no limit of your own: start side by side all that do not need each other's result, detached (nohup … &), each with a folder and a log of its own, look at the logs with pauses that fit, and keep in a row only what builds on the one before.${maker ? ` The plan expects about ${t.n} here, of about ${t.min} minutes each.` : ''}` }
+- Sessions of a model that you start yourself to try something out go through this run's pool: put its folder first in PATH for the command or the script that starts them (PATH="${POOL.bin}${t.heavy ? '/heavy' : ''}:$PATH" …). \`claude\` is then the same command with the same options. It waits by itself until this machine has a place free for it, whichever part asked first (a time limit you put around it counts that wait too), and what the session uses is counted for the run. So set no limit of your own: start side by side all that do not need each other's result, detached (nohup … &), each with a folder and a log of its own, look at the logs with pauses that fit, and keep in a row only what builds on the one before.${maker ? ` The plan expects about ${t.n} ${maker === 'seat' ? 'from all of you together' : 'here'}, of about ${t.min} minutes each.` : ''}` }
 // Critical scopes: the ones the result is unusable without (the planner marks them; see DECOMPOSE_RULES 13). They
 // are started first, the budget they still need is kept back from optional spending, and they get the full set of
 // attempts. A plan that marks nothing (older plans, single-scope plans) treats every scope as critical.
@@ -370,7 +373,9 @@ for (const f of A.replay || []) {
 }
 // A step an earlier launch already took is taken again whatever the budget says: it costs nothing, and leaving it out would
 // make the continued run worse than the one it continues.
-const DONE = new Set([...REPLAY.keys()].map(k => k.slice(0, k.lastIndexOf('|')))), DONE_IDS = new Set([...DONE].flatMap(l => l.split(':').slice(1)))
+const DONE = new Set([...REPLAY.keys()].map(k => k.slice(0, k.lastIndexOf('|'))))
+const OF_UNIT = /^(?:contract|solver|critic2?|referee|debunk|appeal|repair|repair-check|put-back|lead|lead-critic|join|seat|sort|verify|look):([^:]+)/      // agents that work for one unit, and its id
+const DONE_IDS = new Set([...DONE].map(l => (OF_UNIT.exec(l) || [])[1]).filter(Boolean))
 const did = (...labels) => labels.some(l => DONE.has(l))
 const begun = sc => DONE_IDS.has(sc.id) || partsUnder(sc.id).some(id => DONE_IDS.has(id))
 if (REPLAY.size) log(`${REPLAY.size} finished agent(s) of earlier launches are at hand; none of them runs again unless its input changed`)
@@ -380,7 +385,7 @@ if (REPLAY.size) log(`${REPLAY.size} finished agent(s) of earlier launches are a
 // CEIL is about the agents this launch starts (live). own: it is the plan's own ceiling, made for the whole plan, so an agent
 // that is replayed takes its place in it; a stored answer nobody asks for any more takes none and gives none.
 // trials: what the pool has counted (the office reads its total); room: their part of the ceiling. What they take beyond it comes out of the agents' part.
-const METER = { live: 0, replayed: 0, exp: 0, ended: [0], factor: 1, spent: null, week: null, share: null, mean: 0, own: false, trials: 0, room: 0, over: 0 }
+const METER = { live: 0, replayed: 0, exp: 0, ended: [0], factor: 1, spent: null, week: null, share: null, mean: 0, own: false, trials: 0, room: 0, over: 0, typed: 0 }
 const LIVE_MAX = 950, WEEK_MAX = 97    // the host starts at most 1,000 agents in one launch; the last of a week is left to the user
 const DENIED = []
 function readOffice(label, x) {
@@ -394,6 +399,10 @@ function readOffice(label, x) {
     const over = Math.max(0, METER.trials - METER.room), more = Math.abs(over - METER.over) > 0.03 * (METER.share || 1)
     if (Math.abs(f / METER.factor - 1) > 0.15 || more) {
       METER.factor = f; METER.over = over
+      if (METER.typed && !WRAP) {
+        const c = Math.max(METER.live, METER.typed - Math.ceil(over / Math.max(0.01, METER.mean * f)))
+        if (c !== CEIL) { log(`trial sessions took ${over.toFixed(1)}% of a week more than there was room for, as much as ${METER.typed - c} agents of this run; its ceiling of ${METER.typed} agents is now ${c}`); CEIL = c }
+      }
       if (METER.share && !WRAP) {
         const open = METER.exp - METER.ended[METER.ended.length - 1]   // expected share of the agents still working
         const c = METER.live + Math.max(0, Math.floor((METER.share - over - x.spent - open * f) / (METER.mean * f)))
@@ -555,8 +564,8 @@ const PRIOR = (A.priorAtlases && A.priorAtlases.length) ? `EARLIER RUNS on relat
 // Continuation of an interrupted run: plan only what is left, never redo a finished checkpoint.
 const CONT = A.continueFrom ? `
 THIS IS A CONTINUATION of an interrupted run of the same problem. Read ${A.continueFrom} (machine checkpoint: every scope's stage, rounds, best claim file, open findings, review results, contract path) and ${A.handoff || 'the crucible-handoff.md next to it'} (what is established, what is open and the suggested next steps) before planning.
-- Finished work is not redone. Scopes at stage "reviewed", and scopes at stage "in_review" whose partial review found no core problem, go into established (status from the checkpoint; "unreviewed" for in_review), with their claim and claim file. They are inputs, not work.
-- Unfinished scopes (stage in_rounds, or contract_only) are re-planned with the SAME id and their original fields, plus resume_from_round = the last completed round, contract_path = their contract.md if one exists, and prior_state = where they stand (best claim and file, the open blocking findings in full because the critique itself is closed to whoever goes on, untried avenues). They continue from there.
+- Finished work is not redone. Scopes at stage "reviewed", and scopes at stage "in_review" whose partial review found no core problem, go into established (status from the checkpoint; "unreviewed" for in_review), with their claim and claim file. They are inputs, not work. Only a reviewed scope marked repair_open is not finished: the run stopped before the flaws under its caveats were mended.
+- Unfinished scopes (stage in_rounds, gathering or contract_only, or marked repair_open) are re-planned with the SAME id and their original fields, plus resume_from_round = the last round they have a version of (also one under unchecked), contract_path = their contract.md if one exists, and prior_state = where they stand (best claim and file, the open blocking findings or the flaws still to be mended in full because the critique itself is closed to whoever goes on, untried avenues; of a version under unchecked its file, and that nobody has judged it: whoever goes on starts from it, puts right what is wrong in it and hands it in, and does not make it anew). They continue from there.
 - Scopes that never started, and open trajectories in the handoff, are planned only if they still matter to the success definition; give new ones fresh ids. Say in risks what you dropped and why.
 - Rate difficulty and size the plan by the same rules as a fresh plan.` : ''
 
@@ -891,18 +900,18 @@ const decomposeRules = (unit, layered) => `How to design it (a scope is one unit
 10. Horizon: ${layered ? 'multi_layer only when later work genuinely cannot be planned until earlier results exist; the run can then re-plan on top of this layer\'s results. Say in later what the stages after this one will probably hold: the user is shown the price of the whole. Otherwise single_pass.' : `single_pass: ${unit ? 'this unit' : 'this run'} is planned once. Work that cannot be planned until earlier results exist waits behind them (depends_on) and is looked at again before it starts (rule 19)${MAX_TIERS > (unit ? 2 : 1) ? ', or is a team whose lead plans it when its turn comes (rule 17)' : ''}.`}
 11. Ownership. Break the success definition into its items (success_items) and give each exactly one owning scope: the scope that is held to it. An item nobody owns is not delivered (in one run the user's main quality concern had no owner: a reviewer found the problem and nobody fixed it). Give each item its quote: the user's own words it rests on, copied exactly from the problem or its context, not reworded. The quote goes to the agents that work on the item, so that they hold it against what the user said and not only against your wording of it. Leave the quote empty only for an item the user did not state, and then let the item say what in their request implies it. Give every scope an owns list: the interfaces, record formats, files or folders, user-facing surfaces and decisions it alone settles. Whatever two or more scopes touch (a shared record, a naming convention, the overall user interface, the data handed from one step to the next) gets one owner; the others use it and send the owner a request when it does not fit, instead of each working around it in its own way.
 12. A build made of several components (a product, a tool, a pipeline):
-   a. Plan one early scope, the skeleton: what the component scopes need before they can start, and nothing more. It writes down the data handed between the steps (for each: the fields and what they mean, one filled-in example, what holds when something is missing or wrong; names alone are not enough) and joins the steps in the thinnest form that runs on one small case. It owns both, and the overall structure the user sees. The component scopes depend on it and each deepens one step. Everything waits while it runs, so keep it to a small part of a working session: a proof on a real case that takes hours, a long row of trials or a first measurement is a part of its own beside the components, never inside the skeleton.
+   a. Plan one early scope, the skeleton: what the component scopes need before they can start, and nothing more. It writes down the data handed between the steps (for each: the fields and what they mean, one filled-in example, what holds when something is missing or wrong; names alone are not enough) and joins the steps in the thinnest form that runs on one small case. It owns both, and the overall structure the user sees. The component scopes depend on it and each deepens one step. Everything waits while it runs, so keep it to a small part of a working session: a proof on a real case that takes hours, a long row of trials or a first measurement is a part of its own beside the components, never inside the skeleton. It depends on the skeleton too: a part that registers no files and waits for nothing counts as exploration, and every part that changes files waits for it (rule 14).
    b. Plan the end-to-end proof (the assembled result run on a real case, the way the user will run it) as its own scope that depends only on the skeleton and on what the proof cannot run without. Never make it wait for hardening or optional scopes: when the budget runs out, the scopes that are last in the order are the ones that do not run.
    c. One component per scope, with its tests: what one agent can build in one working session. A scope that bundles several components (four data sources and a filter, say) is too large: its solver's context fills up and its review never closes. Split it by component.
    d. Research that should shape a component is a prerequisite of that component (depends_on). Research that runs beside the build cannot change it.
-   e. Trials. When a part has to start sessions of a model or an agent itself to see whether what it makes works (a skill, a prompt, an agent, a solver on a task), give it trials: how many, how long, how many in a row, and heavy when a session builds or runs test suites itself. They can cost more and take longer than all the agents of the run, so ask for what decides something and no more, and arrange them so that few wait for each other: several cases, or several versions of one text, side by side. All parts draw their places from one pool while the run goes on: never write into a statement how many a part may run at once, and never tell it to run them one by one.
+   e. Trials. When a part has to start sessions of a model or an agent itself to see whether what it makes works (a skill, a prompt, an agent, a solver on a task), give it trials: how many, how long, how many in a row, and heavy when a session builds or runs test suites itself. They can cost more and take longer than all the agents of the run, so ask for what decides something and no more, and arrange them so that few wait for each other: several cases, or several versions of one text, side by side. All parts draw their places from one pool while the run goes on: never write into a statement how many a part may run at once, and never tell it to run them one by one. A team whose lead plans its parts later gets the figure for all of them: what is not in the plan is not in the price the user agrees to.
 13. Mark what is critical: the scopes without which the result is unusable. For a build these are the skeleton, the end-to-end proof and whatever carries the user's main point or main risk; for a question, the scopes that decide the answer. Hardening, extra breadth, alternatives and optional extras are not critical. Critical scopes start first, the budget they need is kept for them, and they get every retry; the rest get what is left. If more than about half of the scopes are critical, you have not chosen.
 14. Files. A scope changes files outside the run directory only under the paths it registers in writes (absolute paths; a folder covers what is under it). Register what the scope must change and nothing more: code keeps two scopes with overlapping paths from running at the same time, so a path registered too broadly makes the plan serial, and a scope that registers nothing is told to change nothing. Give each file or folder to one scope; where two scopes must change the same file in turn, order them with depends_on. A page that several would only add to (a README, a change log, an index) belongs to one late scope: the others hand in their text for it in their own run folder, so that no part waits for another because of a few lines. The scopes that register nothing and wait for no writing scope are the exploration (research, analysis, proofs of concept kept inside the run directory): code starts no writing scope until every one of them has reported, so that work on the files begins with the boundaries known. If you cannot yet say which files each part will change, do not guess: ${layered ? 'plan the exploration alone with horizon multi_layer, and the next plan, made from its results, registers the paths' : 'plan the exploration and, waiting for it, one part that makes the changes and registers the folders it may need; name the exploring parts in rethink_after, and the look at the plan before that part starts narrows, splits or drops it'}.
 15. The organisation. Together the units are the organisation that does this task, and its shape follows the task: one part; a few side by side; teams next to single parts; different shapes in different places. Do not copy a company or any other fixed set of roles. Ask how people who do this kind of work for a living would divide it, who among them would want to know what from whom, and what they would never let the same person do twice; then say in who, for each part, what its agent must know and how it works. Checkers, reviewers, a joiner for every team and the final synthesis are added to every unit by the engine: never plan a unit that only checks, manages or sums up others.${A.orgGuide ? ` Patterns from many fields, with what each is good for: ${A.orgGuide} (read it when the task is more than a few parts or its field is new to you).` : ''}
 16. shape: how a unit's result comes about, and so how several hands are put together. make: one thing that has to fit together (a program, a design, a proof, a text): one maker. find: a list where a missed item hurts (faults, sources, candidates, risks): two or three finders who differ in method, source or slice; every item is then judged by someone who did not find it. settle: one question on which evidence conflicts (is it true, does it work, which source is right): seats that collect evidence for and against; the strongest evidence decides, never the number of voices. estimate: a number or a forecast: independent estimates written down before anyone sees another's; then the median and the spread. trace: what caused something: one owner of the timeline. Give seats only to find, settle and estimate, and only where a wrong or missing answer would matter: they add two or three agents, and a find part adds the checkers of its items (about seven more agents in all). A short list anyone could check at a glance is make. Two seats must differ in what they do, not in how the task is worded to them.
 17. ${MAX_TIERS > 1 ? `Teams. A unit is a team (team true) when it is more than one agent can hold in one working session and falls into two to eight parts that each carry a claim. Its parts are scopes of their own that name it as parent. A joiner who made none of them puts them together, and the joined result is checked like any other (about six agents on top of the parts). A team earns that only when its parts need each other's context more than the rest of the plan does; otherwise put the parts side by side. When its parts depend on what other parts find, give the team its statement, success criterion and expected_parts and list no parts: its lead plans them when its turn comes, from what is known by then. Say in why what one maker with one checker would lose. Teams may sit ${MAX_TIERS} tiers deep at most in this run, counting their parts; two tiers do for almost everything, because something is lost at every hand-over.` : 'Teams. This run has one tier: no scope is a team, and every scope stands directly under the whole task.'}
 18. What passes between units. A part gets the results of what it lists in depends_on, also across teams, and of nothing else: a need you do not list does not arrive. Where two units that run at the same time must agree on something, make one of them its owner and give them a line with talks_to (a line between two teams is open to the parts of both); keep the lines few. A choice that several units share and anyone could make (names, a layout, units, a format) is made in the plan and written out in the statement of each: units that each choose for themselves are sent back one after the other. Use apart where influence would spoil the result: two answers to one question that are meant to be independent, a reading that must not know what is expected. What runs earlier cannot see what comes later, so a part need not be kept apart from one that waits for it. Where the request itself would steer a part (the user\'s own guess at a diagnosis, the verdict they hope for on their own idea), name that in withhold: the part then works from its statement alone.
-19. Change points. Name in rethink_after the parts whose results could change the rest of the plan. A part waits for the change points it needs itself or through others (depends_on), and for no others: when those have reported, a fresh agent holds the results against the user's words and may drop, change, merge or add parts that have not started, and then the part starts. So list a change point in depends_on of every part its result could change, and of no other part. Between exploring and changing files this happens by itself.`
+19. Change points. Name in rethink_after the parts whose results could change the rest of the plan. A part waits for the change points it needs itself or through others (depends_on), and for no others: when those have reported, a fresh agent holds the results against the user's words and may drop, change, merge or add parts that have not started, and then the part starts. So list a change point in depends_on of every part its result could change, and of no other part. Each group of parts that waits for other change points costs one more look: name what could really change something. Between exploring and changing files this happens by itself.`
 
 // ═══════════════════════════ the organisation (v6) ═══════════════════════════
 // A run's organisation is data: units with a parent, a shape, seats, needs and lines. The planner proposes it, organise()
@@ -1172,7 +1181,8 @@ function planLint(p, goal, under = '') {
   const idle = (p.rethink_after || []).filter(id => ys.has(id) && !waitFor(id))
   if (idle.length) out.push(`${idle.join(', ')} stand(s) in rethink_after and no part waits for it: its result changes nothing. List it in depends_on of the parts it could change, or take it off the list`)
   // (counted for six places, wherever the run goes on: agents read these lines, and what they read must not change with the machine)
-  for (const x of p.scopes) { const long = trialTime(x, 6), n = long > 60 ? waitFor(x.id) : 0; if (n >= 3) out.push(`${n} parts wait while ${x.id} runs about ${Math.round(long / 60)} hour(s) of trials: leave in it what they need before they can start, and give the trials a part of their own beside them`) }
+  const explores = x => !writesOf(x).length && !needsOf(ys, x).length
+  for (const x of p.scopes) { const long = trialTime(x, 6), n = long > 60 ? waitFor(x.id) : 0; if (n >= 3) out.push(`${n} parts wait while ${x.id} runs about ${Math.round(long / 60)} hour(s) of trials: ${explores(ys.get(x.id)) && [...ys.values()].some(y => (y.after || []).includes(x.id)) ? 'it registers no files and waits for nothing, so it counts as exploration and every part that changes files waits for it. Unless its result decides what they change, let it depend on the first part they all need' : 'leave in it what they need before they can start, and give the trials a part of their own beside them'}`) }
   // order and files, level by level: units of different levels do not compete, a team answers for its parts
   for (const xs of new Set(p.scopes.map(x => parentOf(x)))) {
     const level = p.scopes.filter(x => parentOf(x) === xs), pre = xs && xs !== under ? `in team ${xs}: ` : ''
@@ -1235,7 +1245,7 @@ ${A.context && !team ? `\nCONTEXT FROM THE USER / MAIN SESSION:\n${A.context}\n`
 ROLE: ${role}
 
 ${problemText}
-${team ? `Size: about ${Math.max(6, Math.round(within(team, expect).n))} agents were expected for the inside of this unit.` : `Requested mode: ${A.mode || 'auto'} (auto = you choose). Run depth: ${DEPTH}.${A.allowance ? `\nSize: ${A.allowance}` : ''}
+${team ? `Size: about ${Math.max(6, Math.round(within(team, expect).n))} agents were expected for the inside of this unit.${(t => (t ? ` The price the user agreed to has room for about ${t.n} trial sessions of about ${t.min} minutes in it (rule 12e): divide them among the parts that need them.` : ''))(trialsOf(team))}` : `Requested mode: ${A.mode || 'auto'} (auto = you choose). Run depth: ${DEPTH}.${A.allowance ? `\nSize: ${A.allowance}` : ''}
 ${PRIOR}${k === 1 ? CONT : ''}`}
 
 ${decomposeRules(!!team, !team && k < MAX_LAYERS)}
@@ -1939,7 +1949,7 @@ Do:
 3. Carry limits and conditions over word for word ("only if", "up to", "not tested on", "assuming"): they are what gets lost when results are put together.
 4. Where two pieces meet, open both sides and compare. A contradiction is settled by the stronger evidence or reported as open, never smoothed over. What is not verified stays marked as not verified wherever you use it.
 5. Put the joined result and its artifacts under ${rd}/artifacts/, run the acceptance checks and negative tests on it, and report them.${Array.isArray(scope.writes) ? ' List in files_changed every file outside the run directory that differs from how it was before this unit began, the parts\' changes included.' : ''}${writesOf(scope).length ? ` Save that whole change as ${rd}/files.patch too (git diff against the state before this unit began; without git, copies under ${rd}/files/).` : ''}
-6. Write ${rd}/claim.md (human-readable record: claims, evidence, check results, what it rests on) and ${rd}/worklog.md.
+6. Write ${rd}/claim.md (human-readable record: claims, evidence, check results, what it rests on) and ${rd}/worklog.md.${trialNote(scope)}
 Checkers see only your structured return and your artifacts: a short claim, the assertions it rests on (atomic, plain, checkable), a high-level provenance, and evidence that points at artifacts. ${FOR_OTHERS}
 Status: "claim" = what you joined meets the contract; "progress" = something it needs is missing or did not hold (say what in boundary_issues). Never present a gap as filled.${replyNote(scope, rd)}`,
     at(opt('join', `join:${scope.id}:r${r}`, 'Pairs', JOIN, X.tn, eff('solver', X.tn)), seatFor(scope, 'make', X.plan)))
@@ -2026,7 +2036,7 @@ ${X.brief}
 ${X.contractText}
 
 ${SEAT_ROLE[shape][1]}${known ? `\nALREADY FOUND (do not report these again; look where they are not):\n${known}` : ''}
-Keep your notes and raw material under ${rd}/seat-${n}/, and return the rows.`,
+Keep your notes and raw material under ${rd}/seat-${n}/, and return the rows.${trialNote(scope, 'seat')}`,
         at(opt('seat', `seat:${scope.id}:r${r}:${n}`, 'Pairs', SEAT, X.tn), seatFor(scope, 'seat', X.plan, Array.from({ length: all }, (_, m) => m + 1).filter(m => m !== n).map(m => `${rd}/seat-${m}/`)))) }))
     got.forEach((g, i) => { hands.push({ seat: seats[i], back: !!g, gaps: reals(g && g.not_covered), summary: (g && g.summary) || '' }); for (const x of (g && g.rows) || []) if (x && real(x.text)) rows.push({ ...x, id: `F${rows.length + 1}`, by: first + i + 1 }) })
   }
@@ -2273,7 +2283,7 @@ ${RECORDS(sc)}${replyCheck(sc, rd)}`,
   // what became of the small points, by number; where the check does not say, or the repair is not kept, all of them stand
   const stands = i => !chk || !chk.repaired || !Array.isArray(chk.points_left) || chk.points_left.includes(i + 1)
   minor.forEach((o, i) => { if (!stands(i)) o.resolved = true })
-  const rest = points.filter((_, i) => stands(minor.length + i)).concat(aside)
+  const rest = (chk ? [] : flaws).concat(points.filter((_, i) => stands(minor.length + i)), aside)      // a repair that did not end, or that nobody checked, mended nothing
   return { ...pair, final: leftMat.length && final === 'verified' ? 'flawed' : final, votes, appeal, caveats: rest.concat(leftMat.concat(left).filter((f, i, all) => all.indexOf(f) === i && !rest.includes(f))), repair: chk ? { ...chk, remaining_material: leftMat, points: [minor.length + points.length, [...minor, ...points].filter((_, i) => stands(i)).length] } : chk, repairedClaim: fix && chk && chk.repaired ? fix.claim : null, fixed: fix && chk && chk.repaired ? fix : null }
 }
 
@@ -2418,7 +2428,8 @@ function adopt(news, plan, { k, team }, rest) {
 const needsOf = (by, sc) => [...(sc.depends_on || []), ...(sc.after || [])].filter(d => by.has(d))
 const pointsBehind = (by, points, sc, out = new Set(), been = new Set()) => { for (const d of needsOf(by, sc)) if (!been.has(d)) { been.add(d); if (points.includes(d)) out.add(d); pointsBehind(by, points, by.get(d), out, been) } return [...out] }
 // Where the plan is held against the first results: after the parts the plan names; else where exploring parts hand over
-// to two or more parts that change files; else, in a large plan, after the first parts that others wait for.
+// to two or more parts that change files; else, in a large plan, after the first part that most others wait for. One and no
+// more: every group of parts with change points of its own has a look of its own, and nobody asked for these.
 function changePoints(units, plan) {
   const byId = new Map(units.map(u => [u.id, u])), named = (plan.rethink_after || []).filter(id => byId.has(id))
   if (named.length || DEPTH === 'quick' || plan.strategy === 'race') return named
@@ -2428,7 +2439,8 @@ function changePoints(units, plan) {
   if (W.length > 1 && explorers.length) return explorers.map(s => s.id)
   if (units.length < 6) return []
   const first = units.filter(s => !(s.depends_on || []).some(d => byId.has(d)) && units.some(u => (u.depends_on || []).includes(s.id))), crit = first.filter(isCrit)
-  return (crit.length ? crit : first).map(s => s.id)
+  const waiting = s => units.filter(u => pointsBehind(byId, [s.id], u).length).length
+  return (crit.length ? crit : first).map(s => [s.id, waiting(s)]).sort((a, b) => b[1] - a[1]).slice(0, 1).map(x => x[0])
 }
 // The look at the plan (v6). A plan is made before anything is known. Splitting work that turns out to be one piece, or
 // building on a premise the first results refute, is cheap to put right while the waiting parts have not started, and
@@ -2592,14 +2604,15 @@ async function runUnits(units, plan, results, c) {
     // the looks an earlier launch of this run took, in their order: each saw what the one before it saw and more, the last one everything
     const pre = `${lookAt(c1).label}:after:`, past = [...DONE].filter(l => l.startsWith(pre)).map(l => l.slice(pre.length).split('+')).filter(xs => xs.every(p => points.includes(p))).sort((x, y) => x.length - y.length)
     if (DONE.has(lookAt(c1).label)) past.push(points)
-    const letGo = us => { const then = asItStands(); for (const u of us) { held.delete(u.id); since.set(u.id, then) } going.push(run(us)) }
+    // (with a part starts what it needs and what had come to nothing before)
+    const letGo = us => { const then = asItStands(); for (const u of us) since.set(u.id, then); going.push(run(us)); for (const id of [...held]) if (started.has(id)) held.delete(id) }
     let seen = 0
     while (held.size) {
       let now = past.shift()
       if (now) await Promise.all(now.map(id => go(byId.get(id))))
       else {
         // begun by an earlier launch without a look that came back: under way, and no longer open to change
-        letGo([...held].filter(id => DONE_IDS.has(id)).map(id => byId.get(id)))
+        letGo([...held].map(id => byId.get(id)).filter(begun))
         for (;;) {
           if (REPLAY.size) await wait(0)      // results that are at hand come in first
           now = points.filter(p => inNow.has(p))
@@ -2741,7 +2754,7 @@ if (A.close) {
 
 ROLE: CLOSER. This run was stopped before it finished (the user chose to stop it to save their usage limits). Close it gracefully from what is already finished. Do not start new research or re-run the work: read and integrate.
 PROBLEM: ${A.problem}
-Read ${ck} first: plan_file (the path of the plan the stopped session ran: read that file for what each scope was to establish and what it took as established) and, for every scope, its stage (not_started / contract_only / in_rounds / in_review / reviewed), rounds, best claim file, the last attack's open findings (blocking or not), review results and contract path. Then read the best claim files it points to (and the last critique where a finding matters). ${OWN_RECORD}
+Read ${ck} first: plan_file (the path of the plan the stopped session ran: read that file for what each scope was to establish and what it took as established) and, for every scope, its stage (not_started / contract_only / in_rounds / in_review / reviewed), rounds, best claim file, the last attack's open findings (blocking or not), review results and contract path; under unchecked, versions that were made and that nobody has judged (use one where nothing better is there, and say so). Then read the best claim files it points to (and the last critique where a finding matters). ${OWN_RECORD}
 Weigh each scope by how far it got: reviewed results with no core refutation are the firmest; a result whose last attack had no blocking findings is solid but less checked; a result with blocking findings still open is a best attempt only, caveated with those findings; scopes that never started are open.
 A scope with a parent is part of a team: when the team itself has no reviewed result yet, its finished parts are what there is.
 1. Return in report the internal record (saved as ${RUN}/report.md; may use the status vocabulary): what each scope established, how far it got, contradictions, what is open.
@@ -2787,12 +2800,13 @@ const withRoom = n => Math.ceil(METER.live + Math.max(n * D.headroom * (multi &&
 const UNIT = CALIB.perAgent * CALIB.factor, HELPS = !!HELP && (+A.helpers.allow > 0 || (HELP.share > 0 && plan.scopes.some(x => tierName(x) !== 'trivial')))
 const TYPED = +A.maxPct > 0 && !+A.maxAgents ? +A.maxPct : 0, FOR_HELP = !TYPED || !HELPS ? 0 : Math.min(TYPED / 3, +A.helpers.allow > 0 ? +A.helpers.allow * UNIT : TYPED * HELP.share / (1 + HELP.share))
 // Trial sessions have a part of the ceiling too: what the plan asks for with half as much again. Of a typed one, at most half.
-const TRIED = trialWork(plan.scopes, openShare) * TRIAL_MIN * UNIT
-METER.room = Math.min(TYPED ? TYPED / 2 : Infinity, (TYPED ? TRIED : trialWork(plan.scopes) * TRIAL_MIN * UNIT) * TRIAL_ROOM)
-CEIL = Math.round(+A.maxAgents) || (TYPED ? METER.live + Math.max(3, Math.floor((TYPED - FOR_HELP - METER.room - METER.exp) / METER.mean)) : withRoom(Math.ceil(WHOLE.n)))
-METER.own = !TYPED && !+A.maxAgents
+const TRIED = trialCost(plan.scopes, openShare) * UNIT, ASKED = trialCost(plan.scopes)      // ASKED: what the user is shown, in average agents, whatever becomes of the plan
+METER.typed = Math.round(+A.maxAgents) || 0; METER.own = !TYPED && !METER.typed
+METER.room = Math.min(TYPED ? TYPED / 2 : Infinity, (METER.own ? ASKED * UNIT : TRIED) * TRIAL_ROOM)
+CEIL = METER.typed || (TYPED ? METER.live + Math.max(3, Math.floor((TYPED - FOR_HELP - METER.room - METER.exp) / METER.mean)) : withRoom(Math.ceil(WHOLE.n)))
 const pctAt = n => METER.exp + Math.max(0, n - METER.live) * FULL.pct / Math.max(1, FULL.n)
-// a ceiling typed as a number of agents is a promise about agents; any other is a promise about the share of the week
+// a ceiling typed as a number of agents is a promise about agents, and what trial sessions take beyond their room counts as
+// so many of them; any other is a promise about the share of the week
 METER.share = +A.maxAgents ? null : TYPED ? TYPED - FOR_HELP - METER.room : pctAt(CEIL)
 // how long it takes: the longest chain of steps, or all the work shared among as many agents as this session runs at once;
 // from "everything holds at the first try" to somewhat more than such parts usually need
@@ -2974,7 +2988,7 @@ return {
   paused: PAUSED || null, // set: this is no answer; launch the run again (its finished agents are replayed)
   budget: { agents: SPAWNED, live: METER.live, replayed: METER.replayed, ceiling: CEIL + METER.replayed, estimate: ESTIMATE, wrapped: WRAP, why: WRAP_WHY, cost: costOf(SPAWNED, usedPct) },
   // percent of a week: expected by role, measured by the office mod (null without it), and what the host said was used of the week
-  meter: { ...(TRIED || METER.trials ? { trials: +METER.trials.toFixed(2), trialsExpected: +(trialWork(plan.scopes) * TRIAL_MIN * UNIT).toFixed(2), trialAgents: +(trialWork(plan.scopes) * TRIAL_MIN).toFixed(2) } : {}), expected: +METER.exp.toFixed(2), measured: METER.spent === null ? null : +METER.spent.toFixed(2), factor: +METER.factor.toFixed(2), share: METER.share === null ? null : +METER.share.toFixed(1), weekUsed: METER.week },
+  meter: { ...(TRIED || METER.trials ? { trials: +METER.trials.toFixed(2), trialsExpected: +(ASKED * UNIT).toFixed(2), trialAgents: +ASKED.toFixed(2) } : {}), expected: +METER.exp.toFixed(2), measured: METER.spent === null ? null : +METER.spent.toFixed(2), factor: +METER.factor.toFixed(2), share: METER.share === null ? null : +METER.share.toFixed(1), weekUsed: METER.week },
   org: { ...orgOf(scopesAll), maxTiers: MAX_TIERS, edits: EDITS, fixes: LAYERS[0].plan.fixes || [], denied: DENIED },
   codeMode: A.codeMode === undefined ? null : !!A.codeMode,
   host: A.host && typeof A.host === 'object' ? A.host : null,

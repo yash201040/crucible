@@ -194,6 +194,14 @@ test('a session of a model that an agent starts goes through the pool of the run
     }
   for (const cmd of [`PATH="${RUN}/bin:$PATH" claude -p hi`, `cd x; PATH="${RUN}/bin/heavy:$PATH" ./try.sh`, `"${RUN}/bin/claude" -p hi`, 'claude --version', 'which claude', 'grep -rn "claude -p" src', `cat > "${RUN}/scopes/s1/try.sh" <<'EOF'\nclaude -p hi\nEOF`])
     expect([cmd, await bash(cmd, card(), pool)]).toEqual([cmd, ''])
+  // however it is started, as far as the words of the command show it
+  for (const cmd of ['env -u CLAUDECODE claude -p hi', 'timeout -k 5 60 claude -p hi', 'timeout -s KILL 90 ~/.local/bin/claude -p hi', 'gtimeout 1.5h claude -p hi', 'out="$(claude -p "hi there" --model sonnet)"', 'nohup bash -c "cd x && claude -p hi" &', "zsh -lc 'claude -p hi'", 'eval "claude -p hi"',
+    'cat list | xargs -P4 -I{} claude -p {}', 'npx @anthropic-ai/claude-code -p hi', 'until claude -p hi; do sleep 1; done', 'PATH="/opt/homebrew/bin:$PATH" claude -p hi', 'python3 -c "import subprocess; subprocess.run([\'claude\', \'-p\', \'hi\'])"', 'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run(["claude", "--model", "opus", "-p", "hi"])\nEOF'])
+    expect([cmd, await bash(cmd, card(), pool)]).toEqual([cmd, expect.stringMatching(/goes through this run's pool/)])
+  // and one that does go through it, or starts none, is let through however it is written
+  for (const cmd of [`cd "${RUN}" && ./bin/claude -p hi`, `R="${RUN}"; PATH="$R/bin:$PATH" claude -p hi`, `cd "${RUN}/scopes" && export PATH="../bin:$PATH"; claude -p hi & claude -p ho`, 'bash -c "PATH=$POOL:$PATH claude -p hi"', 'python3 - <<EOF\nenv = {"PATH": f"{run}/bin:" + p}\nsubprocess.run(["claude", "-p", "hi"], env=env)\nEOF', 'python3 try.py claude -p',
+    'claude mcp add x -- npx -y -p pkg cmd', 'claude -p --help', 'git commit -m "Use \\`claude -p\\` for a try"', `git commit -m "$(cat <<'EOF'\nTry claude -p\nEOF\n)"`, 'echo "then: claude -p hi"', "echo 'x=$(claude -p hi)'"])
+    expect([cmd, await bash(cmd, card(), pool)]).toEqual([cmd, ''])
 })
 
 test('in a folder for temporary files that everybody shares, nothing is deleted by a pattern', async () => {

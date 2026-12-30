@@ -2,7 +2,7 @@
 //
 // The engine plans and starts agents, but it cannot see what an agent does, reach it while it works, or read the
 // allowance. This module can. It binds every agent the engine starts to its seat (the record in the last line of its
-// prompt) and then does five things that a prompt can only ask for:
+// prompt) and then does six things that a prompt can only ask for:
 //   identity   who works for which unit, in <run>/org/register-*.jsonl; one seat is never filled twice at the same time
 //   walls      what a seat must not open stays closed (a checker: the maker's reasoning; a maker: the reports of those who
 //              tested its work; a unit kept apart: the other's files; a part kept from the user's words: their message, which
@@ -10,6 +10,7 @@
 //              registered them
 //   lines      a note goes only to a unit the plan lets it reach, and reaches an agent that is already working
 //   size       an agent is told how full its session is
+//   trials     a session of a model that an agent starts itself goes through the run's pool (<run>/bin/claude), which counts it
 //   the meter  what the run has drawn from the week, reported to the engine with every hand-in, and ~/.crucible/meter.json
 // The engine works without it (older hosts, the standalone runner): then the same rules are words in the prompts.
 // It is a guard against mistakes, not against intent: of a shell command only the text is read, and only its plain forms.
@@ -98,9 +99,10 @@ export const veil = (text, closed, run, cwd, home0, command) => {
 // variable holds or a program does is not seen.
 // ended: the commands that end processes by a name or a pattern which others on this machine may share (pkill, killall, kill with
 // what pgrep found), or all of the user's at once (kill -9 -1). By number, by a variable or by a full path of one's own is fine.
+// models: the commands that start a session of a model (claude -p), as they are written.
 const TOKEN = /[ \t]+|\\\n|(?<=^|[\s;])#[^\n]*|(?:\d*>&\d?-?|<&\d?)|(\d*>>?\|?|&>>?|<<<|<)|(&&|\|\|?|[;&\n(){}])|((?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.|[^\s'"\\;|&<>()])+)/g
 const TREE = ['checkout', 'switch', 'restore', 'clean', 'rebase', 'merge', 'pull', 'cherry-pick', 'revert', 'am']
-const BEFORE = ['sudo', 'time', 'timeout', 'command', 'exec', 'env', 'nohup', 'then', 'do', 'else', 'if', 'while', '!']
+const BEFORE = ['sudo', 'time', 'timeout', 'command', 'exec', 'env', 'nohup', 'nice', 'then', 'do', 'else', 'if', 'while', '!']
 const LISTS = ['ls', 'find', 'stat', 'test', '[', '[[', 'echo', 'printf', 'mkdir', 'touch', 'cd', 'pushd', 'popd', 'git']      // they do not show what is in a file they name
 const PROGRAM = ['grep', 'egrep', 'fgrep', 'rg', 'sed', 'awk', 'gawk', 'jq']      // their first word is what to look for or to do, not a file
 const VALUED = /^(?:--(?:exclude|include|filter|exclude-from|include-from|files-from|rsh|log-file|suffix|mode|owner|group)|-[efSmog])$/      // an option of cp, install or rsync whose value is a word of its own
@@ -119,9 +121,9 @@ const wordOf = raw => {
   return { text: wild < 0 ? text : text.slice(0, text.lastIndexOf('/', wild) + 1) || '.', known, full: wild < 0 ? '' : text }
 }
 export const doings = (command, cwd, home0) => {
-  if (String(command || '').length > LONG) return { changed: [], read: [], ended: [] }
+  if (String(command || '').length > LONG) return { changed: [], read: [], ended: [], models: [] }
   const text = String(command || '').replace(/<<-?\s*\\?(['"]?)([\w.-]+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, '$3')      // what a heredoc holds is no command
-  const out = [], read = [], ended = [], outer = [], left = []      // outer: the folder in force before each open bracket; left: those pushd left
+  const out = [], read = [], ended = [], models = [], outer = [], left = []      // outer: the folder in force before each open bracket; left: those pushd left
   let base = cwd, words = [], into = '', cmd = '', listed = '', asks = ''      // listed: what this pipeline has found by name; asks: the command that $( feeds
   const at = w => (!w || !w.known || !w.text || (base === null && !/^[/~]/.test(w.text)) ? null : clean(w.text, base, home0))
   const put = (w, how) => { const p = at(w); if (p && !under(p, '/dev')) out.push({ path: p, how }) }
@@ -151,6 +153,7 @@ export const doings = (command, cwd, home0) => {
       put(named || rest.filter((x, i) => !x.text.startsWith('-') && !(i && VALUED.test(rest[i - 1].text))).pop(), 'write')
     }
     else if (['pkill', 'killall'].includes(name) ? byName(rest) : name === 'kill' && rest.slice(1).some(x => x.text === '-1')) ended.push(w.map(x => x.full || x.text).join(' '))
+    else if (name === 'claude') { if (flag(/^(?:-p|--print)$/)) models.push(w[0].text) }
     else if (name === 'ps') listed = 'all'
     else if (['pgrep', 'pidof'].includes(name) || (name === 'grep' && listed && !flag(/^-\w*v/))) listed = byName(rest) && listed !== 'own' ? 'by name' : 'own'
     else if (name === 'xargs' && listed === 'by name' && rest.some(x => x.text === 'kill')) ended.push(FOUND)
@@ -180,7 +183,7 @@ export const doings = (command, cwd, home0) => {
     } else if (m[3]) { const w = wordOf(m[3]); if (into) { if (into === 'in') see(w); else if (into !== 'text') put(w, into); into = '' } else words.push(w) }
   }
   end()
-  return { changed: out, read, ended }
+  return { changed: out, read, ended, models }
 }
 export const changes = (command, cwd, home0) => doings(command, cwd, home0).changed
 // can a pattern of a shell word (its * stays inside one folder and does not start a hidden name) and a closed path (its * is any
@@ -259,7 +262,8 @@ export async function refusal(e, card, cwd, home0, exists) {
       .replace(LEFT_OUT, '')
     const shut = closed.find(c => names(c, plain, run, cwd, home0))
     if (shut) return `the command names ${shut}, which is closed to this seat: ${why(shut)}`
-    const { changed, read, ended } = doings(text, cwd, home0)
+    const { changed, read, ended, models } = doings(text, cwd, home0), pool = `${run}/bin`
+    if (models.length && !text.includes(pool) && await exists(`${pool}/claude`)) return `a session of a model that you start yourself goes through this run's pool, which gives it a place on this machine and counts it: the same command with PATH="${pool}:$PATH" in front of it, or in front of the script that starts it (${pool}/heavy for sessions that build or run test suites themselves). Start side by side all that do not need each other's result`
     if (ended.length) return `${ended[0]} also ends what others on this machine have running, often under the same name. End your own by number: note it when you start one (cmd & echo $!), and for a script end its children first (pkill -P <number>). If you did not note it, pgrep -fl shows numbers with their command lines: end only what is surely yours`
     for (const { path, pattern } of read) for (const c of closed) if (pattern ? await reaches(c, path, exists) : shuts(c, path)) return `the command would show ${pattern ? `what ${path} stands for, and that includes ` : ''}${c}, which is closed to this seat: ${why(c)}. Name the files you need one by one`
     const own = /\bgit\b[^;&|\n]*\s(?:init|clone|worktree\s+add)\b|\b(?:cp|rsync)\s+-\w*[rRa]/.test(text)      // the command makes a copy of its own first
@@ -388,9 +392,10 @@ export function register(on) {
     if (!seat) { const r = await next(e), w = r && r.result; if (w && w.runId && w.transcriptDir) dirs.set(w.runId, w.transcriptDir); return r }
     const { card, run } = seat
     if (e.tool === 'StructuredOutput') {      // the hand-in: the engine reads what only the office can know
-      let w = null
+      let w = null, t = null
       try { w = weekOf((await $.session.usage()).rateLimits) } catch (x) { w = null }
-      return next({ ...e, _office: { ...(run.rates ? { spent: +run.spent.toFixed(3), n: run.n } : {}), ...(w ? { week: w.week, ...endOf(w) } : {}), ...(seat.denied.length ? { denied: seat.denied.slice(0, 20) } : {}) } })
+      try { t = JSON.parse(await $.fs.read(`${card.run}/helpers/trials.json`)) } catch (x) { t = null }      // what the pool of trial sessions has counted
+      return next({ ...e, _office: { ...(run.rates ? { spent: +run.spent.toFixed(3), n: run.n } : {}), ...(t && typeof t.eq === 'number' ? { trials: t.eq } : {}), ...(w ? { week: w.week, ...endOf(w) } : {}), ...(seat.denied.length ? { denied: seat.denied.slice(0, 20) } : {}) } })
     }
     if (home === null) home = (await $.env.get('HOME')) || ''
     const cwd = await $.session.cwd(), root = clean(card.run)

@@ -1,6 +1,6 @@
 # What the research on agent teams says, and what crucible does with it
 
-Four readings: 1 December 2026 (below), 24 December 2026 ("Organisations", further down), which revised two decisions of the first, 26 December 2026 ("Two sources the owner named") and 28 December 2026, on models and effort ("Which setting does what").
+Five readings: 1 December 2026 (below), 24 December 2026 ("Organisations", further down), which revised two decisions of the first, 26 December 2026 ("Two sources the owner named"), 28 December 2026, on models and effort ("Which setting does what"), and 30 December 2026, on many agents at once ("What keeps agents waiting").
 
 Read on 2026-12-01 from the primary sources, after a talk that summarised them ("7 agent orchestration patterns backed by research", CS Dojo, 30 Nov 2026; its article version is "5 agent orchestration patterns backed by research", Google Cloud, 19 Nov 2026). A review that wants to add or remove an orchestration mechanism reads this first, and adds to it what it reads. Figures are the papers' own; "not verified" marks what was not read in the source.
 
@@ -129,6 +129,31 @@ The owner named four settings, by what they score and what they cost: Sonnet at 
 Our own floor test the same day: the 12 small tasks of `calibration/` on Sonnet and Opus at low, medium and high effort, 72 runs. Every setting found all five planted flaws, accepted all four pieces of clean work, solved the three tasks and claimed nothing false. That shows that each can fill a role, not which is better.
 
 Sources: artificialanalysis.ai (the article on the two models, their pages, the page on coding agents); cursor.com (CursorBench); the system card of the 5.6 models (FrontierCode); vals.ai; coderabbit.ai/blog/claude-opus-sonnet-5-6-code-review (it sells a review product); vanja.io/opus-5-6-tuning; dev.to/matt_cheegyuu; benchmark.towardsai.com (writing); Theo Browne's test of his own prompts (aicodingweekly.news, and a viewer's table of it on X); Anthropic's guides to prompting the two models. Per effort in `model-map.json`.
+
+## What keeps agents waiting: read on 30 December 2026, for v6.3
+
+The owner asked whether the last large run had used its agents well, and what December 2026 had brought on "swarms". Five reports by separate agents (papers, makers of such systems, X, forums, GitHub), then a search for what speaks against the plan. The first four rows were checked against their sources word for word; the others stand as the reports give them.
+
+| Question | Source | What it found | In v6.3 |
+| --- | --- | --- | --- |
+| Are more agents at once what makes a run fast? | EZO Labs, 30 October 2026, revised 22 December (ezolabs.net/research/agent-fleet-occupancy) | 47 builds with 12 places: 1.31 agents at work in the median build, 4.35 in the best. Starting every part that could be named at once changed no build's time (median ratio 1.000 over 34 builds). Finer parts: 0.905 times the time for 1.535 times the tokens, taken back | No more places for agents and no finer parts. What counts is the longest chain, and what stands in it without need |
+| May a part start before the one it needs is finished? | SpecLM, arXiv 2612.30721 | 11 builds, four agents: 91.9 minutes and $32 when each part waits, 69.4 minutes and $37 when it starts early and is told what changed, both 93.9% right. Starting early and beginning again after a change: 121 minutes and $58 | Not taken over (below). The same end by another way: what others need is a small part of its own |
+| Who gets a scarce thing first? | Anthropic, "Multi-agent governance", 9 December 2026 | 50 agents, 200 requests an hour. Urgent work in time and reviews right: with no rule 20 and 33%, with one clear written rule 100 and 80%, a script does as well; a quota for each agent 81 and 41%, free messages 81 and 61%, prices 20 and 36% | One pool with one rule, held by a script, in place of a number for each part |
+| What do parallel changes collide on? | Microsoft, "How we built Copilot Cowork: Python to Rust", 2 November 2026 | 401 pieces of work, 40 to 44 ready at once. "Almost none of our conflicts were in actual logic": they were in lists that everybody adds to | A page that several would only add to belongs to one late part; the others hand in their text |
+| What must stand before parts start side by side? | arXiv 2603.24284 | Parts made apart fit in 58% of cases with the full contract and in 25% with bare signatures. The largest loss comes from leaving out what data structures mean | The first part writes down fields, their meaning, a filled-in example, and what holds when something is wrong. Names are not enough |
+| | arXiv 2609.25396 | Of 834 real runs only one was spoiled by a neighbour's work; of 108 constructed ones 105 | The common case needs no more machinery than the register of files |
+| Must a joining step wait for everything? | Async-RBench, arXiv 2610.32429 | Yes: joining on part of the results is where such systems fail | Only change points are looked at one by one. A joiner and the final answer wait for all |
+| Are the waits ours alone? | issues of superpowers (#2599) and oh-my-openagent (#10049) | Finished packages lay idle for 2.5 hours behind "waves". Without waves the waits were gone, but the one run compared took longer (61 against 48 minutes), because more was checked | The hold behind all change points goes, the checks stay as they are |
+| How many sessions fit one machine? | three write-ups of people who measured it, December 2026 | About ten at work for eight cores without test suites; eight on four cores each 1.4 to 2 times slower; about six by default elsewhere | One place for each core, 4 to 12; a session that builds or tests takes four |
+| What does an agent too many cost? | arXiv 2609.19759, 2612.28759, 2609.30734 | Gains end at about four helpers; one agent is usually up to three times cheaper; much checking can be skipped where nothing hangs on it | No change here adds an agent. See "Weighed", first point |
+
+**Weighed and left out.** What would bring one of them back is in brackets.
+- *Fewer reviewers.* The run's 47 reviewers found 57 different material faults; half of them would have missed about 4 in 10. 12 of the 47 found nothing that mattered, and nothing told in advance which. (A sign by which a panel can be left out.)
+- *Starting on a result that nobody has checked yet.* In the run it would have saved another 1.9 of 62 hours, and 16 of 17 first versions had flaws that mattered. (A run whose longest chain consists mostly of checks.)
+- *More places for agents, a least number of busy agents.* Nothing was waiting for a place.
+- *Finer parts, against long sessions.* 16 of the 17 makers of first versions went beyond 300,000 tokens, but finer parts cost half as much again for a tenth of the time (EZO Labs). (Faults that come from a session's length.)
+- *A board from which agents pick their work, a merge queue, locks on files.* The registry of files and the order in the plan do this before the start. Agents who share a board also stay on each other's wrong answers (Anthropic: from 32 to 69% wrong on one model, from 37 to 57% on another).
+- *A stop of the pool at the ceiling.* A maker in the middle of its measurements would lose them. The sessions count, and the run wraps up. (A run that goes far beyond its ceiling by trials alone.)
 
 ## What a model costs, as a share of the weekly allowance
 

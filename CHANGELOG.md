@@ -2,6 +2,35 @@
 
 Every change to the framework, newest first. Automatic entries come from `crucible-evolve` (run = after one run, periodic = weekly/monthly review) and cite the run and evidence they rest on.
 
+## 2026-12-30 (manual; asked for by the user): v6.3, nobody waits for what they do not need
+
+The user asked three things about the first large run on v6 (the run of 27 December 2026; v6.1, `deep`): was it efficient, was everything side by side that could be, was the work divided well. They added that a budget used up fast is welcome when it saves time; what they want kept small is the number of agents nobody needed.
+
+**What the run's records show**
+- *The agents were not too many.* 175 against 195 announced; about 6 of them could have been spared. Arranging took 2% of what the agents drew, making 53%, checking 46%.
+- *Waiting was the waste.* 62 hours at work against 8 to 29 announced. In 62% of that time exactly one agent was at work. The same agents with the same durations, put in a better order, would have needed 40 to 45 hours.
+- *Nobody had counted the sessions that parts start themselves.* To try out what they made, they started 612 sessions of a model, which drew two and a half times what the agents did. The plan did not price them and the ceiling did not see them: together with them the run went beyond its ceiling (about 39% of a week against 36.8), and no one was told. Makers had such a session running for 76% of their time, nearly always one.
+- *The checking was worth its price.* It found flaws that mattered in 16 of 17 first versions. Checks frozen wrongly, the subject of v6.1, went down from 48 to 16% of hand-ins.
+
+**Five changes**
+1. *A part waits for the change points it needs itself.* Until now every part that needed any of them waited until all had reported and the plan had been looked at once: up to 20 hours, for parts that nothing held. Now a look comes after each change point, and releases whoever waits for that one alone. A plan in which nobody waits for a change point is sent back.
+2. *What others need first is a small part of its own.* The rules asked for a first part that "carries one real case through the whole chain". It took eleven hours, and what the others needed was there after 25 minutes. Now it holds the data that is handed on, with a filled-in example, and the thinnest form that runs on one small case. Proof on a real case, long rows of trials and first measurements stand beside the components. Pages that several would only add to belong to one late part.
+3. *One pool for trial sessions, in the price and in the ceiling.* The one-at-a-time limits had been written by the planner; nothing in the request asked for them. Now a part says in the plan how many sessions it needs, how long they take and how many build on each other. They are priced, shown at approval and counted. When they run, `<run>/bin/claude` gives them their places: one for each core of the machine, 4 to 12, and four for a session that runs test suites. The number depends on the machine and never on the budget (`PROTECTED.md`, 22). The office refuses the command that goes past the pool.
+4. *Parts that join later know what the others know.* Agreements for the whole plan did not reach parts added on the way (five agents had to put one of them right), and requests to a part that was finished were never read (wrong answer keys stood for 40 hours). Both reach the look at the plan and the parts that are added.
+5. *A run that was stopped keeps an honest record.* Its record called every reviewed part verified and dropped what was still open. Now it follows the engine's own rule, lists what is open and not what was mended, and carries its figures and its title into the history. Tried on the records of that run: 16 parts verified, one refuted, 78 points still open; before, it named none.
+
+No change adds an agent. For one and the same task the old planner asked for 88 and 95 agents in two tries, the new one for 100 and 93.
+
+**Weighed and left out**, with what would bring them back, is in `references/orchestration-research.md` ("What keeps agents waiting"): fewer reviewers, starting on unchecked results, more places for agents, finer parts, boards and locks, a hard stop of the pool at the ceiling.
+
+**To be shown by real runs** (`references/expectations.json`): at most half of the time with exactly one agent at work (0.62 in that run; 0.44 to 0.51 for the same work in the new order), and at most a third of what trial sessions draw beyond the plan (0.82). An older entry, `v5.4-more-agents-at-once`, wants seven agents alive on average. That was a guess: the same work in the new order comes to 2.2 to 2.7, and other people's builds to 1.3. A review should drop it. Still open from the same run: half of the makers worked with more than 300,000 tokens of context (wanted: a quarter).
+
+**Tried before release**
+- Real planners on a chain of five skills that only real sessions can settle, old and new rules, two each: with the old ones 0 of 2 right (limits like "at most 3 sessions at once" in four and five parts, no trials in the price, the skills in a row behind two change points), with the new ones 3 of 3. The case stays (`calibration/calibrate_rules.py`, `planner-trials`). The older case for builds: 2 of 2 and 3 of 3. The planners of these cases now get the file with the patterns too (`references/organisation.md`), as in every real run; two of its patterns had still advised to build the whole chain first.
+- The pool with four real sessions on two places: two waited, all came through, and what it counted agrees with what Claude Code reports ($0.0584 and $0.0585). The first try had it a third too low, because an entry in the one-hour cache costs twice the input price.
+- A whole small run: four parts, one of which tries two wordings of a prompt on four notes. 13 agents of 17 announced, 15 minutes, 0.15% of a week for the agents and 0.16% for 78 trial sessions of a few seconds each. The maker started its eight at once instead of one after the other, and later ones waited only until a place was free. The answer is right and says how small the lead of the better wording is. The run showed two faults of this version, both mended with a test: two figures side by side had different units, and the share of the week it reported at the end left the trial sessions out.
+- 2,400 random organisations with trials, some of them continued on a machine with another number of places. One in 300 showed a fault at first: a line for the checker of a team's plan was worked out with the number of places here, so that the checker would have run again on another machine.
+
 ## 2026-12-28 (manual; asked for by the user): v6.2, four settings for every agent
 
 Asked for by the user: every agent is picked from four settings, the ones that give the most for what they draw: Sonnet at low or medium effort, Opus at medium or high. Until now Sonnet at high effort did most of the checking and reviewing, Opus stood in the table at high effort, at extra high for the checkers of the hardest parts and at medium in deep runs only, and Haiku did small errands.

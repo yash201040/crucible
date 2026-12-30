@@ -14,9 +14,9 @@ How to answer a question:
 ## The work (lens `work`)
 
 **1. efficiency: where did the agent time go?**
-Figures: agent time against wall time, agents alive at once (mean against peak), the share of time with two or fewer alive, estimate against use, the share of agent time on attempts that were not kept; the share of a week that was drawn and the time it took, each against what was shown at approval, and how the share divides into making, checking and arranging.
+Figures: agent time against wall time, agents alive at once (mean against peak), the share of time with two or fewer alive and with exactly one, estimate against use, the share of agent time on attempts that were not kept; the share of a week that was drawn and the time it took, each against what was shown at approval, and how the share divides into making, checking and arranging; the sessions that parts started to try things out: how many, what they drew against what the plan asked for, how many worked at once.
 Open: the slowest parts in `digest.json` (`parts`), `efficiency.json`.
-A problem looks like: a long thin tail on one serial chain; most attempt time discarded; use far above the estimate shown at approval; more spent on arranging than the parts gained by it.
+A problem looks like: a long thin tail on one serial chain; a part that was ready and waited for something it did not need; one large part that all the others waited for, though they needed only a piece of it; trials run one after the other that did not build on each other, or under a limit that nobody but the plan had set; most attempt time discarded; use far above the estimate shown at approval; more spent on arranging than the parts gained by it.
 
 **2. loops: did any part go round without getting closer?**
 Figures: parts over two rounds, parts whose rounds did not shrink the blocking findings, findings by kind, parts whose acceptance list has a clause over an open set, hand-ins that dispute a test of that list.

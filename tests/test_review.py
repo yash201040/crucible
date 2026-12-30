@@ -197,6 +197,15 @@ class Digest(unittest.TestCase):
     def test_context_and_answer(self):
         self.assertEqual(self.d["context"]["solvers_over_300k"], 2); self.assertEqual(self.d["answer"]["success_items"], {"met": 1, "open": 1}); self.assertEqual(self.d["finals"], {"flawed": 1})
 
+    def test_time_with_one_agent_and_trials_nobody_had_planned_are_measured(self):
+        t = lambda **k: rv.metric({"trials": k}, "trials.unplanned_share")
+        self.assertEqual([t(weighted_agents=4.0, expected_agents=3.0), t(weighted_agents=2.0, expected_agents=3.0), t(weighted_agents=2.0, expected_agents=None), t()], [0.25, 0.0, 1.0, None])
+        self.assertIsNone(rv.metric({}, "trials.unplanned_share"))
+        d = json.loads(json.dumps(self.d)); d["time"]["single_live_share"] = 0.44
+        self.assertEqual(rv.metric(d, "time.single_live_share"), 0.44); self.assertIn("with exactly one 0.44", rv.digest_md(d)); self.assertIn("did not count them", rv.digest_md(d))
+        d["trials"] = {"count": 8, "hours": 0.5, "usd": 1.2, "weighted_agents": 0.4, "expected_agents": 0.2, "over_expected": 2.0, "mean_live": 1.5, "places": 8, "waited_hours": 0.0}
+        self.assertIn("8 session(s) that parts started to try something out", rv.digest_md(d)); self.assertIn("mean 1.5 of 8 places", rv.digest_md(d))
+
     def test_the_text_form_carries_the_figures(self):
         md = rv.digest_md(self.d)
         for piece in ("used / estimate 2.0", "essential parts never started: ['proof']", "{'p1': 1}", "| p1 | - | one agent | hard |", "not recorded (a run from before v6)"):

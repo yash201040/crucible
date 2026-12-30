@@ -17,6 +17,8 @@ only way a run starts one, and it does those four things in code.
   crucible_helper.py reap  <runDir> [--why <text>]  stop every helper of the run and refuse new ones (run stopped or ended)
   crucible_helper.py open  <runDir>                 before a launch: lift an earlier stop; prints what the engine needs
   crucible_helper.py status <runDir>                counts, spend against the allowance, who is alive
+  crucible_helper.py trial <runDir> [claude's own arguments]
+        what the `claude` in <runDir>/bin calls: a session that a part starts to try out what it makes (see below)
 
 A helper that starts a helper calls `run --task-file <file>` only: the run, its owner and its level come from its
 environment. Levels are limited by --depth-max (set by the run), spend by --allow.
@@ -30,6 +32,13 @@ What is kept, under <runDir>/helpers/:
 
 The unit of spend is the run's own: one weighted agent = an average agent of a run on the strongest routine model.
 A helper's cost is what the CLI itself reports for its session, divided by the cost of that average agent.
+
+Trial sessions are something else: sessions of a model that a part starts to try out what it makes (a skill, a prompt, an
+agent). They belong to the work, so they take their own options, prompt and output, and nobody refuses them for their number
+or their cost. Each waits for one of the places this machine has for all runs together (one that builds or runs tests itself,
+through <runDir>/bin/heavy, for four of them), and what it used is written down:
+  trials.json            their sum: count, weighted agents, dollars at list prices, minutes, and minutes spent waiting for a place
+  trials.jsonl           one line for each
 """
 import argparse
 import contextlib
@@ -37,6 +46,7 @@ import fcntl
 import glob
 import json
 import os
+import pwd
 import re
 import shlex
 import shutil
@@ -45,6 +55,7 @@ import subprocess
 import sys
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve()
@@ -341,11 +352,27 @@ def _family(model: str) -> str:
 
 
 def _projects() -> Path:
-    return Path(os.environ.get("CRUCIBLE_HELPER_PROJECTS") or Path.home() / ".claude" / "projects")
+    return Path(os.environ.get("CRUCIBLE_HELPER_PROJECTS") or Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects")
 
 
-def _usage_from_transcript(session: str) -> dict:
-    """Tokens per model of a session that ended without a cost report (it was killed)."""
+def _when(stamp) -> float:
+    try:
+        return datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _usd(usage: dict, prices: dict) -> float:
+    total = 0.0
+    for m, u in usage.items():
+        new, out, write, read = prices.get(_family(m), prices["opus"])
+        hour = u.get("write_1h", 0)      # what is cached for an hour costs twice the price of new input
+        total += u["in"] * new + u["out"] * out + (u["write"] - hour) * write + hour * 2 * new + u["read"] * read
+    return total / 1e6
+
+
+def _usage_from_transcript(session: str, since: float = 0) -> dict:
+    """Tokens per model of a session that ended without a cost report (it was killed); since: only what came after that moment."""
     out, seen = {}, set()
     for f in glob.glob(str(_projects() / "*" / f"{session}.jsonl")) + glob.glob(str(_projects() / "*" / session / "subagents" / "*.jsonl")):
         for line in Path(f).read_text(errors="replace").splitlines():
@@ -354,17 +381,18 @@ def _usage_from_transcript(session: str) -> dict:
             except Exception:
                 continue
             m = r.get("message")
-            if r.get("type") != "assistant" or not isinstance(m, dict):
+            if r.get("type") != "assistant" or not isinstance(m, dict) or (since and _when(r.get("timestamp")) < since):
                 continue
             u, mid = m.get("usage") or {}, m.get("id")
             if not u or mid in seen or r.get("isVirtual") or m.get("model") == "<synthetic>":
                 continue
             seen.add(mid)
-            o = out.setdefault(m.get("model") or "unknown", {"in": 0, "out": 0, "read": 0, "write": 0})
+            o = out.setdefault(m.get("model") or "unknown", {"in": 0, "out": 0, "read": 0, "write": 0, "write_1h": 0})
             o["in"] += u.get("input_tokens") or 0
             o["out"] += u.get("output_tokens") or 0
             o["read"] += u.get("cache_read_input_tokens") or 0
             o["write"] += u.get("cache_creation_input_tokens") or 0
+            o["write_1h"] += (u.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0
     return out
 
 
@@ -394,8 +422,7 @@ def _settle(run: Path, hid: str, rc, status: str, reason: str, cfg: dict):
             err = (d / "err.txt").read_text(errors="replace")[-600:] if (d / "err.txt").exists() else ""
             status, reason = ("limit" if LIMIT_RE.search(err) else "failed"), reason or (err.strip().splitlines() or [f"exit code {rc}"])[-1][:300]
     if usd is None:      # no report from the CLI: price the tokens the transcript shows
-        usd = sum(sum(n * p for n, p in zip((u["in"], u["out"], u["write"], u["read"]), cfg["prices"].get(_family(m), cfg["prices"]["opus"]))) / 1e6
-                  for m, u in usage.items())
+        usd = _usd(usage, cfg["prices"])
     if result.strip():
         (d / "result.md").write_text(result.strip() + "\n")
     if status == "limit":
@@ -623,9 +650,139 @@ def summary(run: Path) -> dict:
     }
 
 
+# ── trial sessions ──────────────────────────────────────────────────────────────────────────────────────────────────────
+# On the run of 27 December 2026 they were 71% of what the run drew, counted nowhere, and one at a time: the plan had given
+# each part places of its own, and most lay idle. Here whoever asks next gets the next free place, whichever part it works for.
+TRIAL_MIN = 0.035       # weighted agents a minute of one draws on average (engine: TRIAL_MIN); for a session that left no record
+HEAVY = 4               # places a session takes that builds or runs test suites itself (six of those at once: load 300 on 8 cores)
+BUSY_WAIT = 180         # seconds a start waits for a machine that has more than twice as much to do as it has cores
+
+
+def places(run=None) -> int:
+    """How many sessions work side by side here: one for each core, never fewer than 4 nor more than 12, unless the user set a number."""
+    n = (_read(hdir(run) / "config.json", {}) or {}).get("trial_places") if run else None
+    return max(1, min(64, int(n))) if n else max(4, min(12, os.cpu_count() or 4))
+
+
+def _real_claude(mine: Path):
+    """The program behind the stand-in of the same name."""
+    own = {mine.resolve(), (mine / "heavy").resolve()}
+    return shutil.which("claude", path=os.pathsep.join(d for d in (os.environ.get("PATH") or os.defpath).split(os.pathsep) if d and Path(d).resolve() not in own))
+
+
+def open_pool(run: Path, at_once=None) -> dict:
+    """Before a launch: the stand-ins for `claude` in <run>/bin, and what the engine is told about them. at_once: a number the user set."""
+    run = Path(run).resolve()
+    real = _real_claude(run / "bin")
+    if not real:
+        return {}
+    hdir(run).mkdir(parents=True, exist_ok=True)
+    (hdir(run) / "STOP").unlink(missing_ok=True)
+    if at_once:
+        with locked(run):
+            _write(hdir(run) / "config.json", {**(_read(hdir(run) / "config.json", {}) or {}), "trial_places": int(at_once)})
+    for d, word in ((run / "bin", "trial"), (run / "bin" / "heavy", "trial-heavy")):
+        d.mkdir(exist_ok=True)
+        f = d / "claude"
+        f.write_text("#!/bin/sh\n# Sessions of this run go through its pool: a place on this machine, and counted (crucible_helper.py trial).\n"
+                     f"command -v python3 >/dev/null || exec {shlex.quote(real)} \"$@\"\nexec python3 {shlex.quote(str(HERE))} {word} {shlex.quote(str(run))} \"$@\"\n")
+        f.chmod(0o755)
+    return {"bin": str(run / "bin"), "places": places(run), "before": trials(run).get("eq", 0)}
+
+
+def trials(run: Path) -> dict:
+    return _read(hdir(Path(run)) / "trials.json", {}) or {}
+
+
+def _lock(name: str):
+    """One of the machine's locks, shared by all runs, or None. It ends with the process that holds it, however that ends."""
+    d = Path(os.environ.get("CRUCIBLE_PLACES") or Path(pwd.getpwuid(os.getuid()).pw_dir) / ".crucible" / "places")      # not $HOME: a trial may have one of its own
+    d.mkdir(parents=True, exist_ok=True)
+    f = open(d / f"{name}.lock", "a+")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return f
+    except OSError:
+        f.close()
+        return None
+
+
+def _value(argv: list, *names):
+    for i, x in enumerate(argv):
+        for n in names:
+            if x == n and i + 1 < len(argv) and not argv[i + 1].startswith("-"):
+                return argv[i + 1]
+            if n.startswith("--") and x.startswith(n + "="):
+                return x[len(n) + 1:]
+    return None
+
+
+def cmd_trial(run: Path, argv: list, need: int = 1) -> int:
+    """`claude` with a place and a record. Input, output, options, signals and exit code are the caller's and the session's own."""
+    real = _real_claude(run / "bin")
+    if not real:
+        print("claude: command not found", file=sys.stderr); return 127
+    if not any(x in ("-p", "--print") for x in argv) or not run.is_dir():      # a version, a setting, a session with a person: nothing to share or to count
+        os.execv(real, [real, *argv])
+    over, asked, turn, held, since = (lambda: (hdir(run) / "STOP").exists()), now(), None, [], None
+    n = places(run)
+    # Requests are served one after the other, so that one which needs several places gets them in its turn and none waits for ever.
+    # A session started by one that has a place takes none: it could end up waiting for itself.
+    while not os.environ.get("CRUCIBLE_TRIAL"):
+        if over():
+            print("this run has ended or was stopped: no more sessions start for it", file=sys.stderr); return 3
+        turn = turn or _lock("turn")
+        if turn and len(held) < min(need, n):
+            for k in range(n):
+                f = _lock(str(k)) if len(held) < min(need, n) else None
+                held += [f] if f else []
+        if turn and len(held) >= min(need, n):
+            since = since or now()
+            if os.getloadavg()[0] < 2 * (os.cpu_count() or 4) or now() - since > BUSY_WAIT:
+                break
+        time.sleep(0.4)
+    if turn:
+        turn.close()
+    sid = _value(argv, "--session-id") or _value(argv, "--resume", "-r")
+    if not sid and not any(x in ("-c", "--continue", "-r", "--resume", "--no-session-persistence") for x in argv):
+        sid = str(uuid.uuid4())
+        argv = ["--session-id", sid, *argv]
+    t0 = now()
+    os.nice(5)                                           # the agents and whoever sits at this machine come first
+    p = subprocess.Popen([real, *argv], env={**os.environ, "CRUCIBLE_TRIAL": "1"})
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(s) != signal.SIG_IGN:        # under nohup it stays ignored
+            signal.signal(s, lambda x, _: p.send_signal(x))
+    signal.signal(signal.SIGINT, signal.SIG_IGN)         # the terminal gives it to both
+    ending = None
+    while True:
+        try:
+            rc = p.wait(timeout=2); break
+        except subprocess.TimeoutExpired:
+            if over():
+                ending = ending or now()
+                p.kill() if now() - ending > 15 else p.terminate()
+    for f in held:
+        f.close()
+    minutes, usage = (now() - t0) / 60, _usage_from_transcript(sid, t0 - 5) if sid else {}
+    import crucible_launch as cl      # weighed as the agents of the run are: by what its tokens take of a week
+    eq = sum(cl.share_of_week({"input": u["in"], "output": u["out"], "cache_write": u["write"], "cache_read": u["read"]}, m, cl._weights(run)) for m, u in usage.items()) / cl.PER_AGENT if usage else minutes * TRIAL_MIN
+    usd = _usd(usage, DEFAULTS["prices"]) if usage else eq * DEFAULTS["agent_usd"]
+    one = {"at": datetime.fromtimestamp(t0).astimezone().isoformat(timespec="seconds"), "minutes": round(minutes, 2), "waited": round((t0 - asked) / 60, 2), "usd": round(usd, 4),
+           "eq": round(eq, 4), "models": sorted(usage), "session": sid, "cwd": os.getcwd(), "exit": rc, **({"heavy": True} if need > 1 else {}), **({} if usage else {"estimated": True})}
+    with locked(run):
+        with open(hdir(run) / "trials.jsonl", "a") as f:
+            f.write(json.dumps(one) + "\n")
+        t = trials(run)
+        _write(hdir(run) / "trials.json", {"count": t.get("count", 0) + 1, **{k: round(t.get(k, 0) + one[k], 4) for k in ("eq", "usd", "minutes", "waited")}, "places": n})
+    return rc if rc >= 0 else 128 - rc
+
+
 def main(argv) -> int:
     if argv and argv[0] == "_supervise":
         return supervise(Path(argv[1]), argv[2])
+    if argv and argv[0] in ("trial", "trial-heavy"):        # everything behind the run folder is claude's own
+        return cmd_trial(Path(argv[1]), argv[2:], HEAVY if argv[0] == "trial-heavy" else 1)
     ap = argparse.ArgumentParser(prog="crucible_helper.py", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("run", "start"):

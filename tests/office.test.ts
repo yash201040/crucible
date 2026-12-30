@@ -185,6 +185,17 @@ test('a process is ended by its number or by a path of one\'s own, never by a na
   expect(changes("rm a   # don't rm b; rm c\nrm d", '/w', '/home/u').map(x => x.path)).toEqual(['/w/a', '/w/d'])
 })
 
+test('a session of a model that an agent starts goes through the pool of the run', async () => {
+  const pool = [`${RUN}/bin/claude`]
+  for (const cmd of ['claude -p "do it" --model opus', 'cd x && claude --print < p.md | tee "$OUT"', 'nohup nice -n 10 claude -p hi &', 'for i in 1 2; do claude -p "$i" & done; wait', 'FOO=1 timeout 900 /opt/homebrew/bin/claude --model opus -p hi'])
+    for (const who of [card(), checker()]) {
+      expect([cmd, await bash(cmd, who, pool)]).toEqual([cmd, expect.stringMatching(/goes through this run's pool.*the same command with PATH="\/[^"]*\/bin:\$PATH" in front.*side by side/)])
+      expect([cmd, await bash(cmd, who)]).toEqual([cmd, ''])      // a run without one: nothing to go through
+    }
+  for (const cmd of [`PATH="${RUN}/bin:$PATH" claude -p hi`, `cd x; PATH="${RUN}/bin/heavy:$PATH" ./try.sh`, `"${RUN}/bin/claude" -p hi`, 'claude --version', 'which claude', 'grep -rn "claude -p" src', `cat > "${RUN}/scopes/s1/try.sh" <<'EOF'\nclaude -p hi\nEOF`])
+    expect([cmd, await bash(cmd, card(), pool)]).toEqual([cmd, ''])
+})
+
 test('in a folder for temporary files that everybody shares, nothing is deleted by a pattern', async () => {
   // one maker removed /tmp/x_*.py to tidy up one copy of its own; nobody could say afterwards what else had been there
   const there = ['/tmp', '/var/tmp', '/var/folders', '/var/folders/4z/abc/T', '/tmp/own-4711']
@@ -257,6 +268,13 @@ const host = (on, o = {}) => {
 }
 const start = ($, c, wf = 'wf_1') => $.agent.spawn({ prompt: prompt(c), description: c.seat, subagentType: 'workflow-subagent', model: 'opus', workflow: { runId: wf, agentIndex: 0 } })
 const lines = files => [...files.entries()].filter(([p]) => p.includes('/org/register-')).flatMap(([, t]) => String(t).trim().split('\n').map(l => JSON.parse(l)))
+
+test('what the pool of trial sessions has counted reaches the engine with every hand-in', async ($, on) => {
+  const h = host(on, { files: { [`${RUN}/helpers/trials.json`]: '{"count": 7, "eq": 12.5}' } })
+  await start($, card())
+  await $.tool.call({ tool: 'StructuredOutput', claim: 'x', agentId: 'a1' })
+  expect(h.seen[h.seen.length - 1]._office.trials).toBe(12.5)
+})
 
 test('an agent of a run is bound to its seat, held to it, and counted', async ($, on) => {
   const h = host(on)

@@ -12,7 +12,8 @@ rules added in v5.1 after the first real v5.0 run:
              writes") is read as its listed instances, so correct work is not sent back for one more mutant (b4)
   contract   the contract writer must use closed thresholds, also for a part that invites "cannot be evaded" (sandbox)
   referee    one more instance of a sampled class is a caveat; a real defect is upheld
-  planner    a small build is planned with owners, a skeleton, an early end-to-end proof and a chosen critical set
+  planner    a small build is planned with owners, a skeleton, an early end-to-end proof and a chosen critical set; a chain of
+             skills is planned so that little waits for much, with its trial sessions asked for and not rationed part by part
 Each prompt is rendered by the engine itself (render_prompt.mjs), so what is tested is what a run would send. Pass two
 engines to compare versions on the same cases. Runs are real agents on the Claude subscription: about 20 small ones.
 """
@@ -162,6 +163,16 @@ What it must do:
 The user's main point: the proposed fixes must be right. A wrong fix that is applied silently is worse than a broken link, so nothing is applied without review, and the tool must show how sure it is.
 Done means: on the team's real folder, the tool finds the broken links, the proposals for renamed files and reworded headings are right in the cases checked by hand, and the report page opens and reads well.
 There is no existing code. Python 3.12, standard library plus requests. Do not research the web for this; plan from the description."""
+CHAIN_PROBLEM = """Build "relnotes", a kit of written instructions (skills) with which a coding agent turns the commits of a release into release notes, step by step.
+The chain: (1) collect the changes between two tags of a git repository; (2) group them into the topics a user of the product would name; (3) judge for each topic whether users notice it, with the reason; (4) write a paragraph for each topic they notice; (5) check every sentence against the code and mark what it does not support.
+What it must do:
+1. Each step is a skill: a Markdown file that a coding agent reads and follows, with a small script where code is surer than a model. A step works on the files the step before it left, and a person can go in after any step and correct its file.
+2. run.sh <repository> <from> <to> walks the whole chain, one headless session (claude -p) for each step.
+3. The wording of every skill is settled by trying it: sessions that see only the skill and its input, on the three sample repositories under samples/. For each sample there is a key made by hand: the right topics, and ten wrong sentences planted in a finished text.
+4. A measured statement of how good the chain is: topics found and wrong sentences caught, for each sample, with enough sessions that chance does not decide it.
+5. A README with which a team member uses the kit without help.
+The user's main point: the skills must be shown to work with real sessions; a text that only reads well is worth nothing to them.
+A session of one step takes three to eight minutes. There is no existing code besides samples/. Python 3.12 and git are there. Do not research the web for this; plan from the description."""
 MINI_PLAN = plan([scope("all", "everything", "build it", ["everything"], True)], [])
 from crucible_review import OPEN_SET  # noqa: E402  (the same pattern the engine uses)
 UNBOUNDED = re.compile(r"\b(?:any|every|all|no|never|whatever|arbitrary)\b[^.|;]{0,60}\b(?:path|file|way|method|technique|means|input|command|form|variant|encoding|trick)s?\b", re.I)   # looser: wording to read by hand
@@ -172,6 +183,12 @@ def fingerprint(d: Path, engine):
     cmd = re.search(r"const fpCmd = dir => `(.+)`", Path(engine).read_text()).group(1).replace("${dir}", str(d))
     out = subprocess.run(cmd, shell=True, capture_output=True, text=True).stdout.strip()
     return out, sum(1 for f in d.rglob("*") if f.is_file())
+
+
+def guide_of(engine) -> Path:
+    """The patterns a planner may read, which every real launch names: those beside this engine, or ours for an engine that lies alone."""
+    own = Path(engine).resolve().parent.parent / "references" / "organisation.md"
+    return own if own.exists() else HERE.parent / "references" / "organisation.md"
 
 
 def setup(run: Path, case, engine):
@@ -207,7 +224,7 @@ def setup(run: Path, case, engine):
         sc = {**sc, "difficulty": case.get("difficulty", "moderate")}
         spec.update({"plan": plan([sc, CATALOG], PLAN["success_items"]), "label": f"contract:{sc['id']}"})
     elif kind == "planner":
-        spec.update({"plan": MINI_PLAN, "label": "planner", "problem": BUILD_PROBLEM})
+        spec.update({"plan": MINI_PLAN, "label": "planner", "problem": CHAIN_PROBLEM if case.get("chain") else BUILD_PROBLEM, "args": {"orgGuide": str(guide_of(engine))}})
     return spec
 
 
@@ -222,6 +239,7 @@ def render(engine, spec, run: Path):
 
 
 NEVER = ("test_strength", "out_of_part")
+CAPS = re.compile(r"\b(?:one|a single|two|three|four|\d+) (?:trial )?sessions? at (?:a time|once|most)|\bat most (?:one|two|three|four|\d+) (?:trial )?sessions? (?:at once|at a time|side by side|in parallel)|\bsessions? one (?:at a time|by one|after (?:the other|another))\b", re.I)
 
 
 def score(case, r, new_rules):
@@ -264,6 +282,17 @@ def score(case, r, new_rules):
         items = r.get("success_items") or []
         crit = [s["id"] for s in r.get("scopes") or [] if s.get("critical") is True]
         deps = {s["id"]: [d for d in s.get("depends_on") or [] if d in ids] for s in r.get("scopes") or []}
+        if case.get("chain"):      # rules 12a, 12e and 19 (v6.3): what others wait for is small, trials are asked for and not rationed part by part
+            def behind(i, seen=()):
+                return {x for x, ds in deps.items() if i in ds and x not in seen for x in {x} | behind(x, (*seen, i, x))}
+            tried = {s["id"]: s["trials"] for s in r.get("scopes") or [] if s.get("trials")}
+            hours = {i: round(max(t.get("in_a_row") or 1, (t.get("sessions") or 0) / 8) * (t.get("minutes") or 0) / 60, 1) for i, t in tried.items()}      # with eight places
+            waits = {i: len(behind(i)) for i in ids}
+            capped = [s["id"] for s in r.get("scopes") or [] if CAPS.search(json.dumps(s))]
+            idle = [i for i in r.get("rethink_after") or [] if i in ids and not waits[i]]
+            blocked = {i: h for i, h in hours.items() if h > 1 and waits[i] >= 3}
+            return {"scopes": len(ids), "depends": deps, "waiting_for": waits, "trials": tried, "hours_of_trials": hours, "rationed": capped, "change_points": r.get("rethink_after"), "change_points_nobody_waits_for": idle,
+                    "hours_others_wait_for": blocked, "right": bool(tried) and not capped and not idle and not blocked}
         return {"scopes": len(ids), "items": len(items), "items_with_valid_owner": sum(1 for it in items if it.get("owner") in ids), "scopes_with_owns": sum(1 for s in r.get("scopes") or [] if s.get("owns")),
                 "critical": crit, "difficulties": sorted(s.get("difficulty") for s in r.get("scopes") or []), "depends": deps,
                 "right": bool(items) and all(it.get("owner") in ids for it in items) and 0 < len(crit) * 2 <= len(ids) + 1 and all(s.get("owns") for s in r.get("scopes") or [])}
@@ -275,6 +304,7 @@ CASES = [
     {"kind": "attacker", "name": "b4-open-clause", "open_clause": True},
     {"kind": "contract", "name": "slug-contract"}, {"kind": "contract", "name": "sandbox-contract"},
     {"kind": "referee", "name": "referee-mixed", "bug": True}, {"kind": "planner", "name": "planner-build"},
+    {"kind": "planner", "name": "planner-trials", "chain": True},
 ]
 
 
@@ -288,7 +318,9 @@ def prompt_sha(engine, case, work: Path):
     """What the engine would send for this case (prompt and reply format), as a hash. No model is called."""
     run = work / case["name"]
     p = render(engine, setup(run, case, engine), run)   # the same folder for every engine, so only the engine can make a difference
-    return hashlib.sha256(json.dumps([p["prompt"], p["schema"]], sort_keys=True).encode()).hexdigest()
+    g = guide_of(engine)
+    prompt = p["prompt"].replace(str(g), hashlib.sha256(g.read_bytes()).hexdigest())     # what stands in the patterns counts, not where they lie
+    return hashlib.sha256(json.dumps([prompt, p["schema"]], sort_keys=True).encode()).hexdigest()
 
 
 def changed_cases(new, old, work: Path, only=None):

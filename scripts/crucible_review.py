@@ -326,6 +326,7 @@ def run_digest(run_dir: Path, row: dict | None = None) -> dict:
     finals = {}
     for x in results:
         finals[x.get("final")] = finals.get(x.get("final"), 0) + 1
+    finals = finals or res.get("finals") or {}      # a run that was stopped and closed
     syn = res.get("synthesis") or {}
     items = syn.get("success_items") or []
     ac = res.get("answerCheck") or None
@@ -340,7 +341,7 @@ def run_digest(run_dir: Path, row: dict | None = None) -> dict:
         "run": str(run_dir), "name": run_dir.name, "engine": res.get("engineVersion") or row.get("engine"), "depth": res.get("depth"),
         "routing": (res.get("routing") or {}).get("profile"), "saved": saved, "transcript_dir": td, "session_transcript": st,
         "agents": (m.get("totals") or {}).get("agents"), "agents_returned_nothing": nothing, "output_tokens": (m.get("totals") or {}).get("output"),
-        "time": {k: eff.get(k) for k in ("wall_s", "active_s", "stalled_s", "busy_s", "mean_live", "peak_live", "at_peak_share", "low_live_share", "second_half_mean_live", "slowest_part", "slowest_part_span_share")},
+        "time": {k: eff.get(k) for k in ("wall_s", "active_s", "stalled_s", "busy_s", "mean_live", "peak_live", "at_peak_share", "low_live_share", "single_live_share", "second_half_mean_live", "slowest_part", "slowest_part_span_share")},
         "loops": {"loop_share_of_output": eff.get("loop_share_of_output"), "parts_over_two_rounds": eff.get("parts_over_two_rounds"),
                   "parts_with_rounds_not_shrinking": [p["id"] for p in parts if p["rounds_not_shrinking"]], "parts_with_open_clauses": {k: len(v) for k, v in open_bar.items()},
                   "hand_ins": len(made), "hand_ins_disputing_a_test": disputed},
@@ -354,7 +355,7 @@ def run_digest(run_dir: Path, row: dict | None = None) -> dict:
         # percent of a week: what the run was expected to draw (by role and model), what the office measured, what its tokens come to
         "week": ({**(eff.get("week") or {}), "expected": mt.get("expected"), "measured": mt.get("measured"), "factor": mt.get("factor"), "ceiling_share": mt.get("share"), "week_used_at_end": mt.get("weekUsed"),
                   "drawn_over_expected": round((mt.get("measured") or (eff.get("week") or {}).get("drawn") or 0) / mt["expected"], 2) if mt.get("expected") else None} if eff.get("week") or mt else None),
-        "context": eff.get("context"), "steps": eff.get("steps"), "cache": eff.get("cache"), "host": eff.get("host"), "helpers": eff.get("helpers"), "solvers": len(sol), "first_round": eff.get("first_round"), "by_role_model": eff.get("by_role_model"),
+        "context": eff.get("context"), "steps": eff.get("steps"), "cache": eff.get("cache"), "host": eff.get("host"), "helpers": eff.get("helpers"), "trials": eff.get("trials"), "solvers": len(sol), "first_round": eff.get("first_round"), "by_role_model": eff.get("by_role_model"),
         "answer": {"solved": syn.get("solved"), "confidence": syn.get("confidence"), "contradictions": len(syn.get("contradictions") or []), "human_review_items": len(syn.get("human_review_items") or []),
                    "answer_file": (run_dir / "answer.md").exists(), "handoff_file": (run_dir / "crucible-handoff.md").exists(), "inline": bool(syn.get("inline")),
                    "success_items": {s: sum(1 for it in items if it.get("status") == s) for s in sorted({it.get("status") for it in items})} if items else None,
@@ -383,7 +384,7 @@ def digest_md(d: dict) -> str:
          f"- agent transcripts: `{d.get('transcript_dir')}` (journal.jsonl holds what each agent returned)",
          f"- conversation: `{d.get('session_transcript')}`", "",
          "## Time and budget",
-         f"- {d.get('agents')} agents, wall {h(t.get('wall_s'))}, active {h(t.get('active_s'))}, agent time {h(t.get('busy_s'))}; alive at once: mean {t.get('mean_live')}, peak {t.get('peak_live')} (share of time at the peak {t.get('at_peak_share')}: high with a low peak means the host's cap held the run back); share of time with two or fewer alive {t.get('low_live_share')}",
+         f"- {d.get('agents')} agents, wall {h(t.get('wall_s'))}, active {h(t.get('active_s'))}, agent time {h(t.get('busy_s'))}; alive at once: mean {t.get('mean_live')}, peak {t.get('peak_live')} (share of time at the peak {t.get('at_peak_share')}: high with a low peak means the host's cap held the run back); share of time with two or fewer alive {t.get('low_live_share')}, with exactly one {t.get('single_live_share')}",
          f"- estimate {b.get('estimate')}, ceiling {b.get('ceiling')}, used {b.get('used')} (used / estimate {b.get('used_over_estimate')}); wrapped up at the ceiling: {b.get('wrapped')}",
          f"- never started: {b.get('not_started') or 'none'}; essential parts never started: {b.get('critical_not_started') or 'none'}",
          f"- agents that returned nothing: {len(d.get('agents_returned_nothing') or [])}; makers that handed back nothing to attack: {len(d.get('empty_handbacks') or [])}",
@@ -423,6 +424,10 @@ def digest_md(d: dict) -> str:
           f"- {x.get('count')} helper session(s) under {x.get('owners')} solver(s), deepest level {x.get('max_depth')}, by level {json.dumps(x.get('by_depth'))}, by model {json.dumps(x.get('by_model'))}; "
           f"ended {json.dumps(x.get('by_status'))}; cost {x.get('weighted_agents')} weighted agents of {x.get('allowance')} allowed ({x.get('share_of_agents')} per agent of the run); "
           f"handoffs never read {x.get('unread')}; still alive after the run {x.get('still_alive')}; refused {x.get('refused')} {json.dumps(x.get('refused_by'))}")(d.get("helpers") or {}), "",
+         "## Trial sessions",
+         (lambda x: "- none counted (a run from before v6.3 did not count them)" if not x.get("count") else
+          f"- {x.get('count')} session(s) that parts started to try something out, {x.get('hours')} h, ${x.get('usd')}; drew as much as {x.get('weighted_agents')} average agents, expected {x.get('expected_agents')} (drawn / expected {x.get('over_expected')}); "
+          f"at work at once: mean {x.get('mean_live')} of {x.get('places')} places; waited {x.get('waited_hours')} h for a place")(d.get("trials") or {}), "",
          "## Parts", "", "| part | in | made by | difficulty | essential | final | rounds | blocking by round (round, attempt, count) | attempts | open-set clauses |", "|---|---|---|---|---|---|---|---|---|---|"]
     for p in d.get("parts") or []:
         L.append(f"| {p['id']} | {p.get('in') or '-'} | {p.get('made_by')}{', ' + p['shape'] if p.get('shape') not in (None, 'make') else ''} | {p['difficulty']} | {p['critical']} | {p['final']} | {p['rounds']} | {json.dumps(p['blocking_by_round'])} | {', '.join(p['attempts']) or '-'} | {p['open_clauses']} |")
@@ -451,6 +456,7 @@ METRICS = {
         [p["first_check"] for p in d.get("parts") or [] if p.get("difficulty") == "moderate" and p.get("made_by") == "one agent" and p.get("first_check") is not None]),
     "loops.disputed_test_share": lambda d: _share((d.get("loops") or {}).get("hand_ins_disputing_a_test", 0), (d.get("loops") or {}).get("hand_ins")),
     "time.low_live_share": lambda d: (d.get("time") or {}).get("low_live_share"),
+    "time.single_live_share": lambda d: (d.get("time") or {}).get("single_live_share"),
     "time.mean_live": lambda d: (d.get("time") or {}).get("mean_live"),
     "time.at_peak_share": lambda d: (d.get("time") or {}).get("at_peak_share"),
     "cache.rebuild_share_of_writes": lambda d: (d.get("cache") or {}).get("rebuild_share_of_writes"),
@@ -466,6 +472,8 @@ METRICS = {
     "answer.open_blocking_recorded": lambda d: (d.get("answer") or {}).get("open_blocking_recorded"),
     "answer.check_points": lambda d: ((d.get("answer") or {}).get("check") or {}).get("points") if not str(((d.get("answer") or {}).get("check") or {}).get("status") or "not").startswith("not") else None,
     "week.drawn_over_expected": lambda d: (d.get("week") or {}).get("drawn_over_expected"),
+    # of what trial sessions drew, the share that the plan had not asked for (all of it when the plan asked for none)
+    "trials.unplanned_share": lambda d: (lambda t: round(max(0, t["weighted_agents"] - (t.get("expected_agents") or 0)) / t["weighted_agents"], 2) if t.get("weighted_agents") else None)(d.get("trials") or {}),
     "week.arranging_share": lambda d: ((d.get("week") or {}).get("by_side") or {}).get("arranging", 0) if (d.get("week") or {}).get("by_side") else None,
     "org.items_unaccounted": lambda d: (d.get("org") or {}).get("items_unaccounted") if (d.get("org") or {}).get("joins") else None,
     "org.one_agent_after_all": lambda d: len((d.get("org") or {}).get("one_agent_after_all") or []) if (d.get("org") or {}).get("teams") else None,

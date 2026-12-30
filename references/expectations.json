@@ -240,6 +240,30 @@
    "why": "every first version that does not pass its check costs at least another maker and another checker. In the one large run whose record is kept (v5.0) none of 8 moderate parts passed at the first check; the process has changed since, so what counts is whether the share is well above that. If it is not, the dearer maker does not pay: go back to Sonnet at medium effort",
    "status": "open",
    "checked": []
+  },
+  {
+   "id": "v6.3-nobody-waits-for-what-they-do-not-need",
+   "since": "v6.3",
+   "change": "a part waits only for the change points it lists itself; what others need before they can start is a small part of its own; trials run side by side from one pool",
+   "metric": "time.single_live_share",
+   "baseline": 0.62,
+   "op": "<=",
+   "target": 0.5,
+   "why": "in the run of 27 December 2026 exactly one agent was at work for 62% of 62 hours. The same agents with the same durations, put in the new order, come to 44 to 51%: a last part that needs all the others is alone by nature. A task whose steps all need the step before says nothing here",
+   "status": "open",
+   "checked": []
+  },
+  {
+   "id": "v6.3-trial-sessions-are-in-the-price",
+   "since": "v6.3",
+   "change": "a part that has to start sessions of a model itself says how many in the plan; they are priced, shown and counted",
+   "metric": "trials.unplanned_share",
+   "baseline": 0.82,
+   "op": "<=",
+   "target": 0.33,
+   "why": "in the same run such sessions drew about 28% of a week, 2.5 times what the agents did. The approval had named about 5% for all kinds of extra sessions, and nothing counted them. A third over the plan is the room the ceiling leaves for them",
+   "status": "open",
+   "checked": []
   }
  ]
 }

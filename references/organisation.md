@@ -19,12 +19,13 @@ Not reasons: "it is important" (rate it harder instead: stronger model, two chec
 ## 2. Questions that find the shape
 
 1. What does the user hold in their hands at the end, and who in this field would sign it?
-2. What must be known before anything else is worth starting: the exact question, what already exists, a danger that ends the task? That is the first part. Name it in rethink_after.
+2. What must be known before anything else is worth starting: the exact question, what already exists, a danger that ends the task? That is the first part. Name it in rethink_after, and list it in depends_on of every part its answer could change: only those wait for it.
 3. What has to be in one head to come out right? That is one part, however large the topic sounds.
 4. Which mistake would its maker never see? Give that to a part or a seat of its own.
 5. Whose result would be spoiled by knowing the other's? Put them `apart`.
 6. Which two must agree while both work? One owns the thing, the other gets a line (`talks_to`).
 7. Which result could make the rest pointless? Do that early, and cheaply.
+8. What does everybody wait for? Make it as small as it can be: what the others need before they can start, tried on one small case. The proof of it on a real case is a part of its own beside them.
 
 ## 3. Patterns from different fields
 
@@ -40,11 +41,11 @@ Read "→" as "then" (`depends_on`), "∥" as "side by side". Small tasks of eve
 
 **Facts from social media or sources that disagree.** The claims, one by one (make) → for each group of claims: where it first appeared (trace) and what speaks for and against (settle) → one account that says what is established, disputed and unknown. Count origins, not mentions.
 
-**A change in a code base.** One part, nearly always. Larger: how it works now (make, changes nothing) → the thinnest version that runs end to end → the components, each with its own files and tests ∥ the end-to-end proof. One owner per interface, lines to those who use it.
+**A change in a code base.** One part, nearly always. Larger: how it works now (make, changes nothing) → what the components share: the data they hand on, with a filled-in example, joined in the thinnest version that runs on one small case (make, short) → the components, each with its own files and tests ∥ the proof on a real case. One owner per interface, lines to those who use it. Often wrong: the first part builds and proves the whole chain while everybody waits.
 
 **An experiment, also in reinforcement learning.** Question, measure, baseline and stopping rule fixed before the first run (make) ∥ leaks and shortcuts in data, environment and reward (find) → the runs (one part per question, not per run) → what the numbers show (settle or estimate: someone else, from the raw results before reading what the runners made of them). The final measure lies outside the reach of who is being measured.
 
-**Something ambitious and new.** Stage one explores: what exists and why it was not enough (find) ∥ the riskiest assumption tried in the cheapest way (make) ∥ what the user cannot do without (make). Look at the plan again. Stage two builds: the thin version end to end, then teams per subsystem whose leads plan them from what is known by then, and the proof on a real case. Hardening last.
+**Something ambitious and new.** Stage one explores: what exists and why it was not enough (find) ∥ the riskiest assumption tried in the cheapest way (make) ∥ what the user cannot do without (make). Look at the plan again. Stage two builds: what the subsystems share, tried on one small case, then teams per subsystem whose leads plan them from what is known by then ∥ the proof on a real case. Hardening last.
 
 **Mistakes in something large.** A map of all areas with size and risk (make) → one part per area (find: seats by method, one of them looks for what is missing) ∥ what falls between the areas (find). Every item is tried by someone who did not find it. Repairs only if asked, as parts that register their files.
 
@@ -68,6 +69,7 @@ A part gets the results it lists as needs, and may write to its siblings, to the
 |---|---|
 | two parts keep asking each other | merge them |
 | everything waits in one chain | one part, or fewer |
+| all wait for one long part, and need only a piece of it | make that piece a small part of its own; the rest runs beside them |
 | several parts read the same material | fetch it once, or merge |
 | a part comes back as too large | make it a team |
 | a part's checker needs everything the neighbour knows | the cut is in the wrong place |

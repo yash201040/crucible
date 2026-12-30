@@ -366,5 +366,130 @@ class InTheRun(Base):
         self.assertIn("crucible_helper", cr.build_efficiency.__code__.co_names + cr.save.__code__.co_names)
 
 
+CLAUDE = """#!/usr/bin/env python3
+import json, os, signal, subprocess, sys, time
+from datetime import datetime, timezone
+a = sys.argv[1:]
+if "-p" not in a:
+    print("version 9"); sys.exit(0)
+word = sys.stdin.read().split()
+log = open(os.environ["FAKE_LOG"], "a", buffering=1)
+sid = a[a.index("--session-id") + 1] if "--session-id" in a else a[a.index("--resume") + 1] if "--resume" in a else None
+log.write(f"start {time.time()}\\n")
+def off(n, f):
+    log.write(f"told {n}\\n"); log.write(f"end {time.time()}\\n"); sys.exit(7)
+signal.signal(signal.SIGTERM, off)
+if "nest" in word:
+    subprocess.run(["claude", "-p"], input="nap 0.1", text=True, check=True)
+time.sleep(float(word[word.index("nap") + 1]) if "nap" in word else 0)
+if sid and "silent" not in word:
+    d = os.path.join(os.environ["CRUCIBLE_HELPER_PROJECTS"], "x"); os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, sid + ".jsonl"), "a") as f:
+        f.write(json.dumps({"type": "assistant", "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                            "message": {"id": f"m{time.time()}", "model": "claude-opus-5-6", "usage": {"input_tokens": 0, "output_tokens": 235000, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}}}) + "\\n")
+log.write(f"end {time.time()}\\n")
+print("said:", " ".join(word), "|", " ".join(x for x in a if x != sid)); print("a warning", file=sys.stderr)
+sys.exit(3 if "fail" in word else 0)
+"""
+
+
+class Trials(Base):
+    """Sessions a part starts to try out what it makes: the caller's own, with a place on the machine and a record."""
+
+    def setUp(self):
+        super().setUp()
+        here = Path(self.tmp.name).resolve()
+        (here / "real").mkdir()
+        (here / "real" / "claude").write_text(CLAUDE)
+        (here / "real" / "claude").chmod(0o755)
+        self.log = here / "log.txt"
+        self.env.update({"PATH": f"{here / 'real'}{os.pathsep}{self.env['PATH']}", "CRUCIBLE_PLACES": str(here / "places"), "FAKE_LOG": str(self.log)})
+
+    def pool(self, n=None):
+        code = f"import sys, json; sys.path.insert(0, {str(REPO / 'scripts')!r}); import crucible_helper as h; print(json.dumps(h.open_pool({str(self.run_dir)!r}, {n!r})))"
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.told = json.loads(r.stdout)
+        return self.told
+
+    def trial(self, text, *args, heavy=False, env=None):
+        d = f"{self.told['bin']}{'/heavy' if heavy else ''}"
+        p = subprocess.Popen(["claude", "-p", *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env={**self.env, "PATH": f"{d}{os.pathsep}{self.env['PATH']}", **(env or {})})
+        p.stdin.write(text); p.stdin.close()
+        self.addCleanup(lambda: (p.stdout.close(), p.stderr.close()))
+        return p
+
+    def most_at_once(self):
+        t = [(float(l.split()[1]), 1 if l.startswith("start") else -1) for l in self.log.read_text().splitlines() if not l.startswith("told")]
+        n = top = 0
+        for _, d in sorted(t):
+            n += d; top = max(top, n)
+        return top
+
+    def test_it_is_the_same_command_with_a_record(self):
+        self.pool()
+        self.assertEqual(self.told["before"], 0)
+        p = self.trial("hello there fail", "--model", "opus")
+        self.assertEqual((p.stdout.read(), p.stderr.read(), p.wait()), ("said: hello there fail | --session-id -p --model opus\n", "a warning\n", 3))
+        t = h.trials(self.run_dir)
+        self.assertEqual(t["count"], 1)
+        self.assertAlmostEqual(t["usd"], 4.7, places=2)          # 235,000 output tokens of Opus at 20 USD a million
+        self.assertAlmostEqual(t["eq"], 1.07, places=2)          # and 0.21% of a week, where an average agent of a run takes 0.2%
+        one = json.loads((self.run_dir / "helpers" / "trials.jsonl").read_text())
+        self.assertEqual((one["exit"], one["models"]), (3, ["claude-opus-5-6"]))
+        self.assertEqual(self.pool()["before"], t["eq"])         # the next launch knows what was used before it
+
+    def test_what_is_no_trial_goes_straight_through(self):
+        self.pool()
+        r = subprocess.run(["claude", "--version"], capture_output=True, text=True, env={**self.env, "PATH": f"{self.told['bin']}{os.pathsep}{self.env['PATH']}"})
+        self.assertEqual((r.stdout, r.returncode, h.trials(self.run_dir)), ("version 9\n", 0, {}))
+
+    def test_a_session_that_goes_on_is_charged_for_what_is_new(self):
+        self.pool()
+        old = Path(self.env["CRUCIBLE_HELPER_PROJECTS"]) / "x"
+        old.mkdir(parents=True)
+        (old / "abc.jsonl").write_text(json.dumps({"type": "assistant", "timestamp": "2026-01-01T00:00:00.000Z", "message": {"id": "old", "model": "claude-opus-5-6", "usage": {"output_tokens": 9000000}}}) + "\n")
+        self.assertEqual(self.trial("more", "--resume", "abc").wait(), 0)
+        self.assertAlmostEqual(h.trials(self.run_dir)["usd"], 4.7, places=2)
+        self.assertEqual(self.trial("silent", "--no-session-persistence").wait(), 0)      # nothing to read: by its minutes
+        self.assertTrue(json.loads((self.run_dir / "helpers" / "trials.jsonl").read_text().splitlines()[1])["estimated"])
+
+    def test_all_parts_share_the_places_and_nobody_is_refused(self):
+        self.assertEqual(self.pool(2)["places"], 2)
+        ps = [self.trial("nap 0.5") for _ in range(5)]
+        self.assertEqual([p.wait(timeout=60) for p in ps], [0] * 5)
+        self.assertEqual(self.most_at_once(), 2)
+        self.assertEqual(h.trials(self.run_dir)["count"], 5)
+
+    def test_one_that_builds_or_tests_takes_the_room_of_four(self):
+        self.pool(8)
+        ps = [self.trial("nap 0.6", heavy=True) for _ in range(4)]
+        self.assertEqual([p.wait(timeout=60) for p in ps], [0] * 4)
+        self.assertEqual(self.most_at_once(), 2)
+
+    def test_a_session_started_by_a_trial_does_not_wait_for_it(self):
+        self.pool(1)
+        self.assertEqual(self.trial("nest").wait(timeout=30), 0)
+        self.assertEqual(h.trials(self.run_dir)["count"], 2)
+
+    def test_a_stop_ends_what_runs_and_what_waits(self):
+        self.pool(1)
+        ps = [self.trial("nap 60"), self.trial("nap 60")]
+        self.assertTrue(self.until(lambda: self.log.exists() and "start" in self.log.read_text()))
+        h.reap(self.run_dir, "the run was stopped")
+        self.assertEqual(sorted(p.wait(timeout=20) for p in ps), [3, 7])
+        self.assertIn(f"told {int(signal.SIGTERM)}", self.log.read_text())
+        self.assertIn("ended or was stopped", "".join(p.stderr.read() for p in ps))
+
+    def test_ending_the_stand_in_ends_the_session(self):
+        self.pool()
+        p = self.trial("nap 60")
+        self.assertTrue(self.until(lambda: self.log.exists() and "start" in self.log.read_text()))
+        time.sleep(0.3)
+        p.terminate()
+        self.assertEqual(p.wait(timeout=20), 7)
+        self.assertEqual(h.trials(self.run_dir)["count"], 1)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

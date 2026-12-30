@@ -825,7 +825,7 @@ def build_efficiency(run_dir: Path, agents: list, returned: dict, write: bool = 
         fin = {}
         for x in res.get("results") or []:
             fin[x.get("final")] = fin.get(x.get("final"), 0) + 1
-        extra["finals"] = fin
+        extra["finals"] = fin or res.get("finals") or {}
     sol = sorted(r.get("ctx_peak") or 0 for r in rows if r["role"] in MAKERS)
     if sol and sol[-1]:
         extra["context"] = {"solver_ctx_peak_median": sol[len(sol) // 2], "solver_ctx_peak_max": sol[-1], "solvers_over_300k": sum(1 for x in sol if x > 300000),
@@ -852,6 +852,10 @@ def build_efficiency(run_dir: Path, agents: list, returned: dict, write: bool = 
     hs = hp.summary(run_dir)
     if hs:           # helper sessions under solvers: outside the workflow, so counted by their launcher (scripts/crucible_helper.py)
         extra["helpers"] = {**hs, "share_of_agents": round(hs["weighted_agents"] / len(rows), 3) if rows else None}
+    ts, planned = hp.trials(run_dir), (res.get("meter") or {}).get("trialAgents")
+    if ts:           # sessions parts started to try out what they made, counted by the run's pool (<run>/bin/claude)
+        extra["trials"] = {"count": ts["count"], "weighted_agents": round(ts["eq"], 2), "usd": round(ts["usd"], 2), "hours": round(ts["minutes"] / 60, 1), "waited_hours": round(ts["waited"] / 60, 1),
+                           "places": ts.get("places"), "expected_agents": planned, "over_expected": round(ts["eq"] / planned, 2) if planned else None, "mean_live": round(ts["minutes"] * 60 / active, 2)}
     eff = {
         "wall_s": round(wall), "stalled_s": round(at.get(0, 0)), "active_s": round(active), "busy_s": round(busy), "agents": len(rows),
         "mean_live": round(busy / active, 2), "peak_live": peak,
@@ -869,6 +873,7 @@ def build_efficiency(run_dir: Path, agents: list, returned: dict, write: bool = 
                        "context.solvers_over_300k counts makers (solvers, joiners, seats) whose part was too large for one session; agents_compacted those whose memory the host cut short on the way. "
                        "week.drawn is the percent of a week this run's tokens come to; week.by_side says how much of it went into making, checking and arranging. "
                        "helpers (when a solver started any): weighted_agents is what they cost in average agents on the strongest routine model, against allowance; unread counts handoffs no owner read (wasted work), still_alive must be 0, refused_by says which limit turned requests away. "
+                       "trials (when parts tried things out in sessions of their own): weighted_agents is what those cost beside the agents, over_expected against what the plan asked for, mean_live how many worked at once, waited_hours how long calls stood in the queue for a place. "
                        "steps.turns_per_agent is model calls per agent (each re-reads the context so far); steps.agents_using_scripts above 0 means agents ran scripts that call tools (Code Mode), which should lower turns and cached tokens per agent.",
     }
     if write:
@@ -1247,6 +1252,49 @@ def _planned_units(plan: dict, res: dict) -> list:
     return units
 
 
+def _settled(votes: list, planned: int, appeal=None, repair=None, check=None, given=None) -> tuple:
+    """(status, what is still open) of a part whose reviews are in: the engine's own rule (its step `debunk`), for a run that was
+    stopped before the engine could return it. planned: the reviewers that were started; given: the small points the check of
+    the repair was shown, by number. A repair that did not end, or was never checked, mended nothing. Until v6.3 the votes alone
+    decided: flaws no repair had mended were called verified, and those left after a repair were dropped (40 in one run)."""
+    empty = re.compile(r"\W*(none|n/?a|null|nothing)?\W*", re.I)
+    texts = lambda xs: [str(x).strip() for x in xs or [] if not empty.fullmatch(str(x))]
+    against, unsure = [v for v in votes if v.get("core_verdict") == "core_refuted"], sum(v.get("core_verdict") == "cannot_determine" for v in votes)
+    if appeal and len(against) * 2 >= planned:
+        said = appeal.get("per_refutation")
+        if any((x or {}).get("verdict") == "AGREE" for x in said) if isinstance(said, list) else appeal.get("refutation_stands"):
+            return "debunked", []
+    final = "contested" if against or unsure * 2 >= len(votes) or (planned > 1 and len(votes) * 2 <= planned) else "verified"
+    named = [f for v in against for f in texts(v.get("material_flaws"))]
+    fell = [f for i, f in enumerate(named, 1) if appeal and i not in (appeal.get("flaws_standing") or [])]      # a second look did not confirm them
+    flaws = [f for v in votes for f in texts(v.get("material_flaws")) if v not in against or f not in fell]
+    small = lambda vs: [f for v in vs for f in texts(v.get("fixable_flaws")) if f not in texts(v.get("material_flaws"))]
+    points, aside = small([v for v in votes if v not in against]), small(against) + [f"one reviewer says so, a second one did not confirm it: {f}" for f in fell]
+    once = lambda xs: list(dict.fromkeys(xs))
+    if not flaws:
+        return final, once(points + aside)
+    if not check or not (repair or {}).get("status") == "claim":
+        return "flawed" if final == "verified" else final, once(flaws + points + aside)
+    if check.get("core_still_holds") is False:
+        return "contested", once(flaws + points + aside + ["the repair checker found that the core claim may not hold" + (f": {check['note']}" if check.get("note") else "")])
+    left = texts(check.get("remaining_flaws"))
+    matter = texts(check["remaining_material"]) if isinstance(check.get("remaining_material"), list) else left
+    if check.get("repaired") and isinstance(check.get("points_left"), list) and (given or not check["points_left"]):
+        points = [given[n] for n in check["points_left"] if n in given] if given else []
+    return "flawed" if final == "verified" and (matter or not check.get("repaired")) else final, once(matter + left + points + aside)
+
+
+def _points_of(run_dir: Path, transcript, agent) -> dict:
+    """The small points the check of a repair was shown, by number: they stand in its prompt only ({} when the host has deleted that)."""
+    import crucible_launch as cl
+    for d in cl.launches_of(run_dir, [transcript]) if agent else []:
+        text = cl._first_prompt(d, agent)
+        if "\n" in text:
+            shown = re.search(r"Smaller points the repair was given as well.*?\n(.*?)\n[ \t]*\n", text, re.S)
+            return {int(n): x.strip() for n, x in re.findall(r"^[ \t]*(\d+)\. (.+)$", shown.group(1), re.M)} if shown else {}
+    return {}
+
+
 def build_checkpoint(run_dir: Path, transcript=None, write=True):
     """checkpoint.json: where every unit stands, from what the run's agents returned.
     Agents that were still running when the run stopped are lost; everything they built on is kept.
@@ -1321,10 +1369,13 @@ def build_checkpoint(run_dir: Path, transcript=None, write=True):
                 rec["open_findings"] = [{**{"id": o.get("id"), "severity": o.get("severity"), "class": o.get("class"), "issue": o.get("issue"), "failing_check": o.get("check")}, **full.get(o.get("id"), {}), "blocking": bool(o.get("blocking"))}
                                         for o in final[sid]["open"]]
                 rec["caveats"] = final[sid].get("caveats") or []
-        elif votes and len(votes) == len(deb_started) and (not repair_started or repair_done):
+        elif votes and len(votes) == len(deb_started):
             rec["stage"] = "reviewed"
-            rec["final"] = "debunked" if any(v.get("core_verdict") == "core_refuted" for v in votes) and f"appeal:{sid}" not in res else (
-                "verified" if all(v.get("core_verdict") == "core_holds" for v in votes) else "contested")
+            chk = res.get(f"repair-check:{sid}")
+            given = _points_of(run_dir, transcript, started.get(f"repair-check:{sid}")) if chk else {}
+            rec["final"], rec["caveats"] = _settled(votes, len(deb_started), res.get(f"appeal:{sid}"), res.get(f"repair:{sid}"), chk, given)
+            if given and chk.get("repaired"):      # what the attacker saw was among these points: what is left of it stands under caveats now
+                rec["open_findings"] = [o for o in rec["open_findings"] if o["blocking"]]
         elif deb_started:
             rec["stage"] = "in_review"
         elif rounds:
@@ -1377,7 +1428,7 @@ def build_checkpoint(run_dir: Path, transcript=None, write=True):
           "built": time.strftime("%Y-%m-%dT%H:%M:%S"), "agents_finished": len(res), "agents_lost_in_flight": lost,
           "stages": {k: sum(1 for x in scopes if x["stage"] == k) for k in ("finished", "reviewed", "in_review", "in_rounds", "gathering", "contract_only", "not_started")},
           "scopes": scopes,
-          "how_to_read": "stage: finished (the run ended normally; final = its status), reviewed (attacker and review panel done), in_review (survived the attacker; review incomplete), "
+          "how_to_read": "stage: finished (the run ended normally; final = its status), reviewed (attacker and review panel done; caveats = what is still open on it: a flaw named only under review was mended), in_review (survived the attacker; review incomplete), "
                          "in_rounds (best attempt so far; open_findings are from the last attack), gathering (its parts or finders have begun to report, nothing is joined yet: read the parts, or its files), "
                          "contract_only, not_started. A unit with parts is a team; a part names its parent. Blocking findings are what kept a scope from being accepted."}
     if not write:
@@ -1412,6 +1463,20 @@ def continue_info(path: Path) -> int:
     return 0
 
 
+def _closed_figures(run_dir: Path) -> dict:
+    """What the one agent of a closing launch cannot know: the price shown at approval, how many agents all launches started,
+    and where every part stood. Without it the run stands in the history with nothing to learn from."""
+    import crucible_launch as cl
+    ck, cost = json.loads((run_dir / "checkpoint.json").read_text()), (cl._read(cl.lay(run_dir) / "planned.json", {}) or {}).get("cost") or {}
+    finals = {}
+    for s in ck.get("scopes") or []:
+        k = s.get("final") or s["stage"]
+        finals[k] = finals.get(k, 0) + 1
+    return {"finals": finals, "skipped": [s["id"] for s in ck.get("scopes") or [] if s["stage"] == "not_started"],
+            "budget": {"agents": ck.get("agents_finished", 0) + len(ck.get("agents_lost_in_flight") or []), "estimate": (cost.get("estimate") or {}).get("agents"),
+                       "ceiling": (cost.get("ceiling") or {}).get("agents"), "wrapped": True}}
+
+
 def save(output_file: Path, run_dir: Path, transcript_arg=None, run_id_arg=None, session_arg=None, kind="run") -> int:
     run_dir = run_dir.resolve()
     result, transcript, wf_id = parse_output(output_file)
@@ -1442,6 +1507,11 @@ def save(output_file: Path, run_dir: Path, transcript_arg=None, run_id_arg=None,
     if result is None:
         print(f"could not find the crucible result in {output_file}; write it to {run_dir}/result.json and run: crucible_run.py index {run_dir}")
         return 1
+    if result.get("closed"):
+        try:
+            result.update(_closed_figures(run_dir))
+        except Exception as e:      # bookkeeping must never block giving the user their answer
+            print(f"the figures of the stopped run were not added: {e}")
     (run_dir / "result.json").write_text(json.dumps(result, indent=1))
     meta = {"transcriptDir": transcript, "workflowRunId": wf_id, "outputFile": str(output_file), "savedAt": time.strftime("%Y-%m-%dT%H:%M:%S")}
     old_meta = run_dir / "run-meta.json"
@@ -1465,6 +1535,9 @@ def save(output_file: Path, run_dir: Path, transcript_arg=None, run_id_arg=None,
         if hs:
             print(f"helpers: {hs['count']} started ({', '.join(f'{k} {v}' for k, v in hs['by_status'].items())}), {hs['weighted_agents']} of {hs['allowance']} weighted agents used, "
                   f"deepest level {hs['max_depth']}, {hs['refused']} refused" + (f"; {n} still alive at the end, now stopped" if n else ""))
+        ts = hp.trials(run_dir)
+        if ts:
+            print(f"trial sessions: {ts['count']}, {ts['minutes'] / 60:.1f} hours, as much as {ts['eq']:.1f} average agents of the run")
     except Exception as e:      # bookkeeping must never block giving the user their answer
         print(f"helpers not closed: {e}")
     metrics = build_metrics(run_dir, meta)
@@ -1494,8 +1567,8 @@ def save(output_file: Path, run_dir: Path, transcript_arg=None, run_id_arg=None,
     problem = ""
     pf = next((p for p in (run_dir / "request.md", run_dir / "problem.md") if p.exists()), None)
     if pf:
-        problem = next((l.strip()[:200] for l in pf.read_text(errors="replace").splitlines() if l.strip() and not l.startswith("# ")), "")
-    counts = {}
+        problem = next((l.strip()[:200] for l in pf.read_text(errors="replace").splitlines() if l.strip() and not l.startswith("# ") and not re.fullmatch(r"\[[^\]]*\]:?", l.strip())), "")      # nor a note in brackets
+    counts = dict(result.get("finals") or {})
     for r in result.get("results", []):
         counts[r["final"]] = counts.get(r["final"], 0) + 1
     m, eff, org = metrics or {}, (metrics or {}).get("efficiency") or {}, result.get("org") or {}
@@ -1515,7 +1588,8 @@ def save(output_file: Path, run_dir: Path, transcript_arg=None, run_id_arg=None,
     if metrics:
         pc = metrics.get("paid_calls", {})
         if use:
-            print(f"share of a week drawn by this run: about {use['drawn']}%")
+            tried = use.get("trials") or 0
+            print(f"share of a week drawn by this run: about {round(use['drawn'] + tried, 2)}%" + (f" ({use['drawn']}% by its agents, {tried}% by the sessions they started to try things out)" if tried else ""))
         if LEDGER:
             print(f"paid data calls in this run: {pc.get('calls', 0)}, ${pc.get('cost_usd', 0):.4f}, {pc.get('failed', 0)} failed")
     for q in result.get("askUser") or []:
@@ -1562,13 +1636,14 @@ def _left_open(r: dict) -> list:
 
 
 def _week_use(run_dir: Path, result: dict, metrics: dict):
-    """What the run drew of the week: expected by the engine, and drawn, from the tokens of all its agents or as the office
-    mod measured it. Later launches learn from it (crucible_launch.calibration)."""
+    """What the run's agents drew of the week: expected by the engine, and drawn, from their tokens or as the office mod measured
+    it. Later launches learn from it (crucible_launch.calibration). trials: what the sessions drew that they started to try something out."""
     m = result.get("meter") or {}
     if not m.get("expected"):
         return None
     try:
         import crucible_launch as cl
+        import crucible_helper as hp
         w, agents = cl._weights(run_dir), (metrics or {}).get("agents") or []
         tokens = sum(_drew(a, w) for a in agents if a.get("launch") == agents[-1].get("launch"))      # the engine's figure is for the last launch, so the tokens must be too
         opts, rates = (cl._read(cl.lay(run_dir) / x, {}) or {} for x in ("options.json", "office.json"))
@@ -1577,7 +1652,7 @@ def _week_use(run_dir: Path, result: dict, metrics: dict):
         whole = sum(_drew(a, w) for a in agents)
         cost = (cl._read(cl.lay(run_dir) / "planned.json", {}) or {}).get("cost") or {}      # the time shown at approval, for the next forecast
         time_ = {"minutes_shown": cost["minutes"], "pace_used": (cost.get("calibration") or {}).get("pace") or 1, "wrapped": bool((result.get("budget") or {}).get("wrapped"))} if cost.get("minutes") else {}
-        return {**time_, "expected": m["expected"], "measured": round(m.get("measured") or tokens, 2), "drawn": round(whole, 2), "by": "office" if m.get("measured") else "tokens",
+        return {**time_, "expected": m["expected"], "measured": round(m.get("measured") or tokens, 2), "drawn": round(whole, 2), "trials": round(hp.trials(run_dir).get("eq", 0) * cl.PER_AGENT * base, 2), "by": "office" if m.get("measured") else "tokens",
                 "factor_used": opts.get("factor") or base, "factor_base": base, "week_used": m.get("weekUsed")}
     except Exception as e:      # bookkeeping must never block giving the user their answer
         print(f"share of the week not computed: {e}")

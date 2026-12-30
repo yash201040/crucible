@@ -39,7 +39,7 @@ They want their task done, not a tour of the machinery. Talk like one expert who
 They normally type only the task. Everything else is chosen for them:
 - **Depth**, silently: `quick` for a narrow question with a checkable answer; `standard` by default; `deep` when it is open-ended, new, large, expensive to get wrong, or when they ask for thoroughness in any words; `max` only when they name it. Never go lower to save usage: a small task stays small by itself, whatever the depth.
 - **Ceiling**: `--budget N%` → `--pct N`; `--budget N` → `--agents N`; `--budget rest`, or any wish to use up what is left of the week ("my limit resets soon", "use as much as you need") → `--pct rest --depth deep`. Without a wish, the plan's own estimate plus some headroom is the ceiling. It covers the whole run, planning included; one they give later counts from there, and `--pct own` goes back to the plan's own.
-- `--go`: no approval. `--mode`, `--profile`, `--no-evolve`, `--no-helpers`, `--helper-depth N`: pass them on as they are. A flag the additions above define: `--flag /name`, and take it out of the request.
+- `--go`: no approval. `--mode`, `--profile`, `--no-evolve`, `--no-helpers`, `--helper-depth N`: pass them on as they are. A number of sessions their machine may run at once for trials: `--trial-places N`. A flag the additions above define: `--flag /name`, and take it out of the request.
 - `--stop`, `--continue <path>`, or the same in any words: section 5. `--review`, `--improve`, `--calibrate`: Read `~/.claude/skills/crucible/references/upkeep.md` and follow it.
 - No task: ask for it and stop. If the line above says a self-review is due, end your first message with: "Crucible's periodic self-review is due: run /crucible --review when convenient."
 

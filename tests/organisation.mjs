@@ -272,6 +272,36 @@ export async function organisation(engine, check) {
     const full = await go(plan, [], 'standard', { office: (l, n) => ({ spent: n * 0.1, n, week: n > 6 ? 97 : 60 }) })
     check('budget: at 97% of the week the run wraps up with what it has', full.res.stoppedForBudget === true && /97% of the weekly allowance/.test(full.res.budget.why) && full.calls.includes('synthesizer') && full.calls.length < 20, full.calls.join(' '))
     check('budget: what the office adds to a hand-in does not reach other agents', !Object.values(cheap.prompts).some(p => /_office/.test(p))) }
+  // ── trial sessions: what a part starts itself to try out what it makes (v6.3) ──
+  { const pool = { trials: { bin: '/tmp/run/bin', places: 8, before: 0 } }, asks = more => planOf([unit('a'), unit('t', { trials: { sessions: 40, minutes: 30, in_a_row: 2, ...more } }), ...['b', 'c', 'd'].map(n => unit(n, { depends_on: ['t'] }))], { success_items: [{ id: 'S1', item: 'i', owner: 'a' }] })
+    const price = async (plan, extra = pool) => (await go(plan, [], 'standard', { planOnly: true, ...extra })).res, plain = asks(), near = (x, y, by = 0.11) => Math.abs(x - y) <= by
+    plain.scopes.forEach(x => { delete x.trials })
+    const [some, none, heavy, row, bare, typed] = [await price(asks()), await price(plain), await price(asks({ heavy: true })), await price(asks({ in_a_row: 20 })), await price(asks(), {}), await price(asks(), { ...pool, maxPct: 20 })]
+    check('trials: they are priced by the minute, shown apart, and have room of their own in the ceiling', JSON.stringify(some.cost.trials) === JSON.stringify({ sessions: 40, hours: 20, weeklyPct: 8.4, places: 8 }) && near(some.cost.estimate.weeklyPct - none.cost.estimate.weeklyPct, 8.4) && near(some.cost.ceiling.weeklyPct - none.cost.ceiling.weeklyPct, 12.6) && some.cost.ceiling.agents === none.cost.ceiling.agents && none.cost.trials === undefined, JSON.stringify([some.cost, none.cost]))
+    const longer = x => x.cost.minutes[0] - none.cost.minutes[0]
+    check('trials: the time counts how many work side by side and how many wait for each other', near(longer(some), 150, 2) && near(longer(heavy), 600, 2) && near(longer(row), 600, 2) && near(longer(bare), 210, 2), JSON.stringify([some, heavy, row, bare].map(longer)))
+    check('trials: a ceiling the user set holds for agents and trials together', typed.cost.ceiling.weeklyPct === 20 && typed.cost.ceiling.agents < (await price(plain, { ...pool, maxPct: 20 })).cost.ceiling.agents)
+    check('trials: code says when parts wait behind hours of them', some.plan.lint.some(x => /^3 parts wait while t runs about 4 hour\(s\) of trials/.test(x)) && !none.plan.lint.some(x => /of trials/.test(x)), some.plan.lint.join(' | '))
+    const x = await go(asks(), [], 'standard', pool), h = await go(asks({ heavy: true }), [], 'standard', pool), old = await go(asks())
+    check('trials: the maker of such a part is told of the pool, how many it was planned with, and to set no limit of its own', /PATH="\/tmp\/run\/bin:\$PATH"[^\n]*set no limit of your own[^\n]*about 40 here, of about 30 minutes each/.test(x.prompts['solver:t:r1']) && !/run's pool/.test(x.prompts['solver:a:r1']))
+    check('trials: its checkers use the same pool', /run's pool/.test(x.prompts['critic:t:r1']) && !/The plan expects about/.test(x.prompts['critic:t:r1']) && !/run's pool/.test(x.prompts['critic:a:r1']))
+    check('trials: sessions that build or run tests get the room of four', /PATH="\/tmp\/run\/bin\/heavy:\$PATH"/.test(h.prompts['solver:t:r1']))
+    check('trials: without the launcher nobody is told of a pool', !Object.values(old.prompts).some(p => /run's pool/.test(p)))
+    const other = await go(asks(), [], 'standard', { trials: { bin: '/tmp/run/bin', places: 3, before: 5 } })
+    check('trials: a machine with another number of places changes no prompt, so no finished agent runs again', Object.keys(x.prompts).every(l => x.prompts[l] === other.prompts[l]), Object.keys(x.prompts).filter(l => x.prompts[l] !== other.prompts[l]).join(' '))
+    const line = async places => (await price(asks({ sessions: 30, minutes: 30 }), { trials: { ...pool.trials, places } })).plan.lint.filter(l => /of trials/.test(l)).join('|')
+    check('trials: what the checker of a plan reads about them is the same on every machine', !!(await line(2)) && await line(2) === await line(12), await line(2))
+    const used = (eq, more = {}) => go(asks(), [], 'standard', { ...pool, ...more, office: (l, n) => ({ spent: n * 0.1, n, week: 10, trials: eq }) })
+    const within = await used(60), beyond = await used(200), before = await used(110, { maxPct: 20, trials: { ...pool.trials, before: 100 } })
+    check('trials: what they use within their room costs no agent; what goes beyond it comes out of the agents\' part, and the run wraps up in time', !within.res.budget.wrapped && within.res.meter.trials === 12 && within.res.meter.trialsExpected === 8.4 && within.res.meter.trialAgents === 42 && beyond.res.budget.wrapped && said(beyond, /trial sessions 27\.4% more than there was room for/) && beyond.calls.includes('synthesizer'), JSON.stringify([within.res.meter, within.res.budget, beyond.res.meter, beyond.res.budget]))
+    check('trials: a ceiling set for what is left counts from there', !before.res.budget.wrapped && before.res.meter.trials === 2, JSON.stringify([before.res.meter, before.res.budget]))
+    const idle = await price(planOf([unit('a'), unit('b'), unit('c', { depends_on: ['a'] })], { rethink_after: ['a', 'b'] }))
+    check('look: code names a change point that nobody waits for', idle.plan.lint.some(l => /^b stand\(s\) in rethink_after and no part waits for it/.test(l)) && !idle.plan.lint.some(l => /^a[, ]/.test(l)), idle.plan.lint.join(' | ')) }
+
+  // ── what the plan settled for all parts reaches the parts that are added later (v6.3) ──
+  { const x = await go(planOf([unit('a'), unit('b', { depends_on: ['a'] })], { rethink_after: ['a'], integration_notes: 'every part hands in a page called NOTES' }))
+    check('added parts: whoever adds one knows how the whole was meant to fit together', ['rethink:top', 'completeness:1'].every(l => /HOW THE PLAN MEANT THE WHOLE TO FIT TOGETHER: every part hands in a page called NOTES\nWhat of this concerns a part you add or change goes into its statement/.test(x.prompts[l])), x.calls.join(' '))
+    check('requests: one that shows a finished result to be wrong becomes work for a part', /requests to a finished part that have no reply/.test(x.prompts['rethink:top']) && /add a part that puts it right and registers the files concerned/.test(x.prompts['rethink:top']) && /one new scope that registers the files concerned settles all such requests/.test(x.prompts['completeness:1']) && /whoever looks at the plan next has a part put it right/.test(x.prompts['solver:a:r1'])) }
   // the budget ends inside a team: the parts are kept, not joined, and named as open
   { const plan = planOf([unit('t', { team: true, difficulty: 'moderate', why: 'too_big', critical: true }), ...['1', '2', '3', '4', '5'].map(n => unit('p' + n, { parent: 't' })), unit('u')])
     const x = await go(plan, [], 'standard', { maxAgents: 9 })

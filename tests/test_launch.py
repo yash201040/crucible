@@ -3,6 +3,7 @@
 engine and runner in which tests/stand_in_agent.py answers for the agents. No model.
     python3 tests/test_launch.py [class]"""
 import hashlib, json, os, subprocess, sys, tempfile, time, unittest
+from unittest import mock
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -164,6 +165,48 @@ class Arguments(Base):
         a, b, gone = json.loads((rd / "approved-plan.json").read_text())["established"]
         self.assertEqual((a["open"][0]["issue"], a["open"][0]["blocks_acceptance"], a["caveats"], b["caveats"], gone), ("drops empty rows", True, ["only for UTF-8"], ["no rollback", "slow"], {"id": "gone", "title": "G"}))
 
+    def test_what_is_left_open_after_a_repair_is_known_when_a_run_is_stopped(self):
+        ok, no, unsure = ({"core_verdict": v, "material_flaws": m, "fixable_flaws": f} for v, m, f in (("core_holds", ["loses rows"], ["loses rows", "slow", "None"]), ("core_refuted", ["wrong sum", "bad unit"], []), ("cannot_determine", [], [])))
+        fine, claim = {"core_verdict": "core_holds", "material_flaws": [], "fixable_flaws": ["slow"]}, {"status": "claim"}
+        chk = lambda **more: {"repaired": True, "core_still_holds": True, "remaining_flaws": [], "remaining_material": [], "points_left": [], **more}
+        for what, args, want in (
+                ("nothing that matters", ([fine, fine], 2, None, None, None), ("verified", ["slow"])),
+                ("a flaw nobody mended", ([ok, fine], 2, None, None, None), ("flawed", ["loses rows", "slow"])),
+                ("a repair that did not end", ([ok, fine], 2, None, {"status": "progress"}, None), ("flawed", ["loses rows", "slow"])),
+                ("a repair nobody checked", ([ok, fine], 2, None, claim, None), ("flawed", ["loses rows", "slow"])),
+                ("mended", ([ok, fine], 2, None, claim, chk()), ("verified", [])),
+                ("mended, small points left", ([ok, fine], 2, None, claim, chk(remaining_flaws=["a typo"], points_left=[2])), ("verified", ["a typo", "slow"])),
+                ("the same, and their numbers are known", ([ok, fine], 2, None, claim, chk(points_left=[1]), {1: "the attacker saw a gap", 2: "slow"}), ("verified", ["the attacker saw a gap"])),
+                ("mended in part", ([ok, fine], 2, None, claim, chk(repaired=False, remaining_flaws=["loses rows", "a typo"], remaining_material=["loses rows"], points_left=None)), ("flawed", ["loses rows", "a typo", "slow"])),
+                ("the core fell in the repair", ([ok], 1, None, claim, chk(repaired=False, core_still_holds=False, note="sum")), ("contested", ["loses rows", "slow", "the repair checker found that the core claim may not hold: sum"])),
+                ("refuted, and a second look agrees", ([no, fine], 2, {"per_refutation": [{"verdict": "AGREE"}]}, None, None), ("debunked", [])),
+                ("refuted, a second look does not agree", ([no, fine], 2, {"per_refutation": [{"verdict": "DISAGREE_EVIDENCE"}], "flaws_standing": [2]}, None, None), ("contested", ["bad unit", "slow", "one reviewer says so, a second one did not confirm it: wrong sum"])),
+                ("refuted, nobody looked again", ([no, fine], 2, None, None, None), ("contested", ["wrong sum", "bad unit", "slow"])),
+                ("one of four against", ([no, fine, fine, fine], 4, None, None, None), ("contested", ["wrong sum", "bad unit", "slow"])),
+                ("half cannot tell", ([unsure, fine], 2, None, None, None), ("contested", ["slow"]))):
+            self.assertEqual(cr._settled(*args), want, what)
+
+    def test_the_record_of_a_stopped_run_names_what_is_still_open_and_nothing_that_was_mended(self):
+        rd, td = self.new(), self.here / "wf_stopped"
+        (rd / "plan").mkdir(exist_ok=True); td.mkdir()
+        (rd / "plan" / "plan.json").write_text(json.dumps({"scopes": [{"id": "a", "title": "A", "difficulty": "moderate"}]}))
+        minor = {"id": "o1", "severity": "minor", "blocks_acceptance": False, "class": "behaviour", "issue": "a gap the attacker saw", "failing_check": "f"}
+        said = {"solver:a:r1": {"status": "claim", "claim": "c"}, "critic:a:r1": {"verdict": "minor_issues", "objections": [minor]}, "debunk:a:1": {"core_verdict": "core_holds", "material_flaws": ["loses rows"], "fixable_flaws": ["slow", "unclear"]},
+                "debunk:a:2": {"core_verdict": "core_holds", "material_flaws": [], "fixable_flaws": []}, "repair:a": {"status": "claim", "claim": "c"},
+                "repair-check:a": {"repaired": True, "core_still_holds": True, "remaining_flaws": ["a typo"], "remaining_material": [], "points_left": [3]}}
+        def stopped(*without):
+            (td / "journal.jsonl").write_text("".join(json.dumps(e) + "\n" for n, (l, r) in enumerate(said.items()) for e in ({"type": "started", "agentId": f"x{n}", "label": l}, *([] if l in without else [{"type": "result", "agentId": f"x{n}", "result": r}]))))
+            return json.loads(cr.build_checkpoint(rd, str(td), write=False))["scopes"][0]
+        prompt = "ROLE: REPAIR CHECKER\n  Flaws: [\n  1. ...]\n  Smaller points the repair was given as well, to mend where it was quick.\n  1. a gap the attacker saw (w) Check: f\n  2. slow\n  3. unclear\n  \n  The submission\n  4. no point"
+        (td / "agent-x5.jsonl").write_text(json.dumps({"type": "user", "message": {"content": prompt}}) + "\n")
+        done = stopped()
+        self.assertEqual((done["stage"], done["final"], done["caveats"], done["open_findings"]), ("reviewed", "verified", ["a typo", "unclear"], []))
+        (td / "agent-x5.jsonl").unlink()      # the host deletes what agents were sent after a while: then all of them may be open
+        self.assertEqual((stopped()["caveats"], len(stopped()["open_findings"])), (["a typo", "slow", "unclear"], 1))
+        cut = stopped("repair-check:a")
+        self.assertEqual((cut["stage"], cut["final"], cut["caveats"]), ("reviewed", "flawed", ["loses rows", "slow", "unclear"]))
+        self.assertEqual(stopped("debunk:a:2", "repair:a", "repair-check:a")["stage"], "in_review")
+
     def test_a_run_keeps_the_engine_it_started_with(self):
         rd = self.new()
         self.launch(rd, "--plan")
@@ -251,6 +294,21 @@ class Record(Base):
             self.assertEqual([x["agentId"] for x in json.loads((a / "metrics.json").read_text())["agents"]], ["a1"], more)
         row = json.loads((self.here / "registry.jsonl").read_text().splitlines()[-1])
         self.assertLess(row["meter"]["drawn"], 0.1)
+
+    def test_the_sessions_parts_started_are_part_of_what_the_run_drew(self):
+        rd = self.planned("--approved")
+        self.host(rd, "wf_1", [("a1", "solver:s1:r1", "c1", {"x": 1}, int(2 * ONE / cl.base_factor("other")))])
+        meter = {"expected": 1.0, "measured": None, "trialAgents": 5}
+        said = self.cr("save", self.result(rd, meter=meter, atlas=[]), rd)
+        self.assertIn("drawn by this run: about 2.0%\n", said)
+        (rd / "helpers").mkdir(exist_ok=True)
+        (rd / "helpers" / "trials.json").write_text(json.dumps({"count": 8, "eq": 10 / cl.base_factor("other"), "usd": 47, "minutes": 280, "waited": 2, "places": 4}))
+        said = self.cr("save", self.result(rd, meter=meter, atlas=[]), rd)
+        self.assertIn("drawn by this run: about 4.0% (2.0% by its agents, 2.0% by the sessions they started to try things out)", said)
+        row = json.loads((self.here / "registry.jsonl").read_text().splitlines()[-1])
+        self.assertEqual((row["meter"]["drawn"], row["meter"]["trials"]), (2.0, 2.0))        # apart: the next forecast of the agents learns from theirs alone
+        t = json.loads((rd / "efficiency.json").read_text())["trials"]
+        self.assertEqual((t["count"], t["expected_agents"], t["over_expected"]), (8, 5, round(2 / cl.base_factor("other"), 2)))
 
     def test_launches_are_found_whatever_was_written_to_the_run_folder_since(self):
         rd = self.planned("--approved", "--pct", "10")
@@ -643,7 +701,11 @@ class WholeRun(Base):
         self.assertEqual((out["launch"], a["close"], "helpers" in a, "replay" in a), ("close", True, False, False))
         ran, _ = self.run_engine(rd, self.here / "closing")
         self.assertEqual(sorted(ran), ["closer", "reflector"])
-        self.assertIn("closed from checkpoint", self.cr("save", self.here / "closing" / "output.json", rd))
+        self.assertIn("status counts: verified=5", self.cr("save", self.here / "closing" / "output.json", rd))
+        row = json.loads((self.here / "registry.jsonl").read_text().splitlines()[-1])      # the history knows what a stopped run was
+        planned = json.loads((rd / ".launches" / "planned.json").read_text())["cost"]
+        self.assertEqual((row["counts"], row["efficiency"]["budget"]["estimate"], row["efficiency"]["budget"]["not_started"]), ({"verified": 5}, planned["estimate"]["agents"], []))
+        self.assertGreater(row["efficiency"]["budget"]["used"], 5)
 
     def test_a_pause_on_a_limit_is_no_answer_and_loses_nothing(self):
         rd = self.new()
@@ -684,6 +746,30 @@ class WholeRun(Base):
         self.assertEqual(a["helpers"]["allow"], allow)
         ran, _ = self.run_engine(rd, self.here / "two")
         self.assertEqual(ran, [])       # a solver asked in other words would run again
+
+    def test_every_run_has_a_pool_for_trial_sessions(self):
+        import crucible_helper as h, crucible_launch as cl
+        b = self.here / "bin"; b.mkdir(); os.symlink(REPO / "tests" / "fake_claude.py", b / "claude")
+        self.env["PATH"] = f"{b}:{self.env['PATH']}"
+        rd = self.new()
+        _, a = self.launch(rd, "--plan", "--no-helpers", "--trial-places", "3")
+        self.assertEqual(a["trials"], {"bin": str(rd.resolve() / "bin"), "places": 3, "before": 0})
+        for f in ("claude", "heavy/claude"):
+            self.assertTrue(os.access(rd / "bin" / f, os.X_OK), f)
+        self.run_engine(rd)
+        self.cr("save", rd / ".runner" / "output.json", rd)
+        # what they used before counts in a ceiling for the whole run, as the agents' tokens do
+        agents = cl.drawn(rd)
+        (rd / "helpers" / "trials.json").write_text(json.dumps({"count": 9, "eq": 30, "usd": 141, "minutes": 700, "waited": 5, "places": 3}))
+        _, a = self.launch(rd, "--approved", "--pct", "20")
+        self.assertEqual(a["trials"]["before"], 30)
+        with mock.patch.object(cl, "base_factor", lambda **_: 1.0):
+            self.assertAlmostEqual(cl.drawn(rd) - agents, 30 * 0.2, places=2)
+        engine = (REPO / "engine" / "crucible-engine.js").read_text()
+        self.assertIn(f"TRIAL_MIN = {h.TRIAL_MIN}", engine)              # one price in both
+        self.assertIn(f"perAgent: {cl.PER_AGENT},", engine)
+        self.assertNotIn("trials", self.launch(rd, "--close")[1])        # an ending starts nothing
+        self.assertTrue((rd / "helpers" / "STOP").exists())
 
 
 if __name__ == "__main__":

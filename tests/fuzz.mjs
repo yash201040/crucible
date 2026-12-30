@@ -19,6 +19,7 @@ function drawUnit(r, id, ids, more = {}) {
   return { id, title: `${id} title`, statement: `${id} statement`, in_scope: 'i', out_of_scope: 'o', success_criterion: 'c', verification_oracles: ['t'], domain_checks: ['d'], debunk_lenses: ['L1'], starting_angle: 'a',
     depends_on: some(ids, 0.18), priority: 1 + Math.floor(r() * 5), difficulty: pick(DIFF), writes: r() < 0.4 ? some(PATHS, 0.3) : [], owns: [`${id} surface`],
     ...(r() < 0.3 ? { critical: true } : {}), ...(r() < 0.25 ? { shape: pick(['make', 'find', 'settle', 'estimate', 'trace', 'nonsense']) } : {}), ...(r() < 0.12 ? { apart: some(ids, 0.2) } : {}),
+    ...(r() < 0.15 ? { trials: { sessions: Math.floor(r() * 60) - 2, minutes: Math.floor(r() * 30), ...(r() < 0.5 ? { in_a_row: Math.floor(r() * 80) } : {}), ...(r() < 0.3 ? { heavy: true } : {}) } } : {}),
     ...(r() < 0.12 ? { talks_to: some(ids, 0.2).map(w => ({ with: w, why: 'y' })) } : {}), ...(r() < 0.2 ? { team: true, expected_parts: Math.floor(r() * 6) } : {}), ...more }
 }
 export function drawPlan(r, prefix = 'u', most = 9, tree = true) {
@@ -67,7 +68,8 @@ export async function seedRun(engine, seed) {
   const r = rng(seed), bad = [], depth = ['quick', 'standard', 'standard', 'deep', 'max'][Math.floor(r() * 5)], evil = r() < 0.3 ? 0 : r() < 0.7 ? 1 : 4
   const plan = drawPlan(r), tight = r() < 0.3 ? { maxAgents: 5 + Math.floor(r() * 40) } : r() < 0.2 ? { maxPct: 1 + r() * 8 } : {}
   const delays = rng(seed ^ 0x5bd1e995), slow = new Map()
-  const extra = { plan, answers: drawAnswers(seed, evil), ...tight, ...(r() < 0.5 ? { noReflect: true } : {}), delay: l => { if (!slow.has(l)) slow.set(l, Math.floor(delays() * 4)); return slow.get(l) } }
+  const pool = rng(seed ^ 0x2545f491), machine = () => (pool() < 0.7 ? { trials: { bin: '/tmp/run/bin', places: 1 + Math.floor(pool() * 12), before: Math.floor(pool() * 9) } } : null), first = machine()
+  const extra = { plan, answers: drawAnswers(seed, evil), ...first, ...tight, ...(r() < 0.5 ? { noReflect: true } : {}), delay: l => { if (!slow.has(l)) slow.set(l, Math.floor(delays() * 4)); return slow.get(l) } }
   let x, again
   try { x = await run(engine, 'org', depth, JSON.parse(JSON.stringify({ ...extra, answers: undefined, delay: undefined })) && { ...extra, plan: JSON.parse(JSON.stringify(plan)) }) } catch (e) { return { bad: [`the engine threw: ${String(e.stack || e).slice(0, 400)}`] } }
   const { res, calls, prompts, logs, beside } = x
@@ -136,7 +138,7 @@ export async function seedRun(engine, seed) {
     if (tight.maxAgents) say(res.budget.agents <= Math.max(tight.maxAgents, 0) + 12, `${res.budget.agents} agents with a ceiling of ${tight.maxAgents}`)
     say(!!res.synthesis, 'no synthesis')
     // the same launch again, with what the first one finished: no agent runs twice, whatever finishes first this time
-    again = await run(engine, 'org', depth, { ...extra, plan: JSON.parse(JSON.stringify(plan)), delay: l => Math.floor(rng(hash(l) ^ 77)() * 3), files: { '/r.js': x.results }, replay: ['/r.js'] }).catch(e => ({ calls: [], threw: e }))
+    again = await run(engine, 'org', depth, { ...extra, ...(first ? { trials: { ...first.trials, places: 1 + Math.floor(pool() * 12), before: 20 } } : {}), plan: JSON.parse(JSON.stringify(plan)), delay: l => Math.floor(rng(hash(l) ^ 77)() * 3), files: { '/r.js': x.results }, replay: ['/r.js'] }).catch(e => ({ calls: [], threw: e }))
     say(!again.threw, `a second launch threw: ${again.threw}`)
     // (a first launch that left optional steps out for its budget is taken further by the second one, and what rests on them changes)
     const short = logs.some(l => /^skipping |not started: the budget|the budget left checks/.test(l))

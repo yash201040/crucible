@@ -20,7 +20,7 @@ These are the engine's own estimates, from what 775 agents of earlier runs used,
 
 What keeps this in hand:
 - **You approve the approach first**, with its price and a rough time, and can change it, ask for less or cancel. A changed plan is priced again. Where the work goes in stages, the price holds the later ones as far as they can be foreseen.
-- **Every run has a ceiling**: the estimate plus some room, or your own `--budget 5%`. Everything the run starts counts. At the ceiling it starts nothing new, writes the best answer the finished work supports, and can be continued later.
+- **Every run has a ceiling**: the estimate plus some room, or your own `--budget 5%`. Everything the run starts counts, also the sessions its parts start themselves to try out a prompt, a skill or an agent. Those are priced and shown separately, because they can cost more than all the agents: in the run of 27 December 2026 they drew two and a half times as much. At the ceiling it starts nothing new, writes the best answer the finished work supports, and can be continued later.
 - **You can stop it at any time** and lose nothing that is finished.
 - **`--budget rest`** is for the opposite case, a week that ends with most of it unused: everything that is left is room for the task. It is room and not a target: a small task stays small. And it ends with that week: a run that is still at work at the reset writes its answer and does not go on into the new one.
 
@@ -32,11 +32,11 @@ They work unattended and can run commands and write files in the folder you star
 
 ## Status
 
-Version 6.2, December 2026.
+Version 6.3, December 2026.
 
 - **Tested without a model:** about 600 checks of the engine with scripted agents, 400 random organisations per run of the suite that must break none of its rules, 158 tests of the scripts and 33 of the office. Three reviewers who had not seen the work found 48 faults before the release; each has a test now.
 - **Tested live, in small:** sixteen tasks with a known answer or one that can be checked line by line, among them a broken tool, a training reward that an agent can game, papers and posts that contradict each other, an insurance claim from a folder of bills, a business question whose obvious advice is wrong, a health question, a question each from biology and the stock market, a production line whose owner is sure of the wrong cause, and a booklet made by teams inside a team whose writers may not read each other's papers. They took 3 to 71 agents, one to 84 minutes and at most about 1.5% of a normal week each, and every answer was right. They also showed faults that the tests had not; `CHANGELOG.md` lists them, and the tests know them now.
-- **Not yet proven:** a large run. The last ones (280 and 302 agents) were made on v4 and v5.0. The first on v6 will show faults that small ones do not.
+- **Large runs:** the first on v6 (v6.1, 27 to 30 December 2026: 175 agents, 62 hours at work) delivered 16 of 19 parts that held up under review, but took twice the longest time it had shown. Its parts had waited for things they did not need, and tried things out one at a time. v6.3 mends that. It has been tried in small only: the next large run has to show it.
 - **Codex:** written from the documented flags of its CLI and tested against a stand-in. It has not run against the real Codex yet. Expect to fix a detail, and please report it.
 
 ## Install
@@ -98,12 +98,12 @@ You can also just say it: "how far is it", "stop", "one more thing: …", "use w
 ```
 
 **One maker with one checker is the default.** Studies and our own runs say the same: a team does worse than one agent on what one agent can hold. Every step above that carries its reason in the plan, and there are four: too big for one session, independent parts, eyes that must not influence each other, or something that is not known yet. The steps:
-- parts side by side, in the order in which they need each other;
+- parts side by side, in the order in which they need each other. What the others need before they can start is a small part of its own, so that nobody waits for a long one;
 - *seats*: two or three agents on one part who do not see each other, each with its own method, source or slice. For finding, settling a question and estimating only, never as several makers of the same thing;
 - a *team*: parts that need each other's context, with a lead who plans them and a joiner who puts their results together. At `deep` a team can hold teams;
 - a later *stage*, planned from the results of the first.
 
-**The shape changes while it runs.** The lead of a team plans it when its turn comes, from what is known by then. A part that turns out to be several agents' work becomes a team, and a team that turns out to be one agent's work becomes a part. Parts that cannot be separated are merged. After the results that were named as decisive, one look at the plan may change what has not started. Afterwards one agent asks what is missing.
+**The shape changes while it runs.** The lead of a team plans it when its turn comes, from what is known by then. A part that turns out to be several agents' work becomes a team, and a team that turns out to be one agent's work becomes a part. Parts that cannot be separated are merged. After a result that was named as decisive, one look at the plan may change what has not started; only the parts that need this result wait for it. A part that joins later gets everything the whole plan had agreed on. At the end one agent asks what is missing.
 
 **How a part is settled.** An agent that will not do the work writes the list of checks first. The list is about a page long. It says what a right answer must withstand, never which one it is, and leaves the method to the maker; what this agent came across on the way goes to the checker alone, as a second view. A maker works, and a checker tries its result without seeing the reasoning or who made it. Only a wrong behaviour or a failed check on the list sends it back, twice at most. Then a referee rules, one repair is tried, and only if that fails do further attempts start. What survives is attacked once more by reviewers with different questions. If that leads to a repair, the repair mends the smaller points as well, and someone else checks it. The answer is checked as well: whoever puts one together from several parts has it held against the record and your words by someone else, and where the whole task is one part, its maker writes the answer and the checkers read it with the rest. What stands only in a maker's own notes counts as checked by nobody.
 
@@ -114,6 +114,7 @@ You can also just say it: "how far is it", "stop", "one more thing: …", "use w
 A workflow script starts agents, but cannot see what they do. The office (`hooks/register.js`, a hooks module of the plugin) can. For the agents of a run, and for nobody else in your session, it
 - keeps the register: who works for which part, and what came of it;
 - refuses to open what is closed to that seat, to change a file its part has not registered, to end processes by a name that others on the machine use too, and to delete by a pattern right in the temporary folder that everybody shares;
+- sends the sessions that agents start themselves to try something out through the run's pool (below);
 - delivers notes to agents that are already working: a note to a team reaches everyone at work in it, an answer whoever asked;
 - tells an agent when its session gets long, before the host cuts it short;
 - measures what the run draws of your week, so that the ceiling is held by what was used and not by what was expected.
@@ -142,6 +143,10 @@ Link `bin/crucible-claude` into a folder on your path, or put both into the `env
 ## Helpers
 
 Claude Code gives the agents of a run no tool to start agents. A maker with a very large body of files to read, a wide search or a long build can hand that to a helper: a session of its own, started by `scripts/crucible_helper.py`, which can start another below it. The script counts helpers against the run's ceiling, lets four work at once per level, records each with its cost, and ends each when its owner finishes, its time is up, or the run stops. Only makers may use them, and what a helper brings back is material to be checked. `--no-helpers` switches them off. Under Codex there are none.
+
+## Trial sessions
+
+Whoever makes a prompt, a skill or an agent has to try it on a model, and starts sessions of its own for that. They go through one pool: `<run>/bin/claude` takes the place of `claude`, waits until this machine has a place free, hands everything on unchanged and writes down what the session drew. All parts draw their places from the same pool (one for each core, 4 to 12; a session that builds or runs test suites takes four), so nobody rations them in advance, and what can run side by side does. The number of places depends on the machine and never on the budget: using the week up faster is no reason to wait. `--trial-places N` sets another number. Sessions of other tools, and those inside a container, are not counted.
 
 ## How it improves itself
 

@@ -15,6 +15,7 @@
      options, kept for the run's later launches: --depth quick|standard|deep|max  --mode race|exhaustive|staged  --profile NAME
         --pct N|rest|own (ceiling as a share of the week; rest = what is left of it, up to its reset; own = the plan's own)
         --agents N (ceiling in agents)  --no-evolve
+        --trial-places N (how many trial sessions this machine runs at once for all parts together, when the user set a number)
         --no-helpers  --helper-depth N  --code-mode yes|no  --prior <atlas.md> (repeatable)  --flag /name (a flag of the local
         additions)  --data-budget $N  --set key=<json> (any other engine argument)  --session ID
      --new-engine takes the installed engine and model table instead of the ones the run started with; --refresh-data fetches
@@ -345,10 +346,14 @@ def factor_of(rd: Path, d: Path) -> float:
     return float(f) if f else base_factor(at=j.stat().st_mtime if j.exists() else None)
 
 
+PER_AGENT = 0.2        # percent of a week an average agent of a run on Opus draws (engine: CALIB.perAgent)
+
+
 def drawn(rd: Path, more=()) -> float:
-    """Percent of a week the agents of this run have drawn so far, from their tokens."""
+    """Percent of a week this run has drawn so far: its agents, from their tokens, and the trial sessions they started."""
     import crucible_run as cr
-    w, t = _weights(rd), 0.0
+    import crucible_helper as hp
+    w, t = _weights(rd), hp.trials(rd).get("eq", 0) * PER_AGENT * base_factor()
     for d in launches_of(rd, more):
         f = factor_of(rd, d)
         for e in _events(d):
@@ -446,6 +451,8 @@ def _parse(argv: list) -> tuple:
                 o["maxAgents"], o["maxPct"] = int(v), None
             elif a == "--helper-depth":
                 o["helperDepth"] = int(v)
+            elif a == "--trial-places":
+                o["trialPlaces"] = max(1, int(v))
             elif a == "--code-mode":
                 o["codeMode"] = v in ("yes", "true", "1")
             elif a == "--prior":
@@ -610,6 +617,11 @@ def launch(rd: Path, argv: list) -> int:
             hh["allow"] = o["helperAllow"] = allow
         args["helpers"] = hh
 
+    # sessions that parts start to try out what they make: one pool for all of them, which counts what they use
+    pool = {} if phase == "close" else hp.open_pool(rd, o.get("trialPlaces"))
+    if pool:
+        args["trials"] = pool
+
     if phase == "plan":
         args["planOnly"] = True
     elif phase in ("approved", "check"):
@@ -753,7 +765,7 @@ def keep_plan(rd: Path, result: dict) -> str:
         if s:
             e["open"] = [{"id": x.get("id"), "severity": x.get("severity"), "class": x.get("class"), "blocks_acceptance": bool(x.get("blocking")), "issue": x.get("issue"), "failing_check": x.get("failing_check")}
                          for x in s.get("open_findings") or []]
-            e["caveats"] = s.get("caveats") or list(dict.fromkeys(str(x) for v in s.get("review") or [] for k in ("material_flaws", "fixable_flaws") for x in v.get(k) or []))
+            e["caveats"] = s["caveats"] if isinstance(s.get("caveats"), list) else list(dict.fromkeys(str(x) for v in s.get("review") or [] for k in ("material_flaws", "fixable_flaws") for x in v.get(k) or []))
     f.write_text(json.dumps(result["plan"], indent=1, ensure_ascii=False))
     _write(lay(rd) / "planned.json", {"cost": result.get("cost"), "org": result.get("org"), "at": _now(), "plan": _plan_key(f)})
     return plan_text(rd)
@@ -798,6 +810,9 @@ def plan_text(rd: Path) -> str:
         return "\n".join(out)
     cost = f"about {est.get('weeklyPct')}% of a week expected, wraps up at {top.get('weeklyPct')}% ({est.get('agents')} agents expected, at most {top.get('agents')}; {org.get('units')} parts, {org.get('teams')} teams)"
     out.append(f"cost: {cost}" + (f"; this week {w['used']:g}% is used" + (f" and it resets in {w['hours_to_reset']:g} hours" if w.get("hours_to_reset") else "") if w else ""))
+    if c.get("trials"):
+        t = c["trials"]
+        out.append(f"SAY: about {t.get('weeklyPct')}% of a week of that price is for trying things out: {t.get('sessions')} sessions, {t.get('hours')} hours of them, up to {t.get('places')} side by side")
     if p.get("horizon") == "multi_layer":
         out.append("SAY: the work goes in stages. " + (f"Of that price about {(c.get('first') or {}).get('weeklyPct')}% is for the stage planned here; the rest is a rough estimate of what comes after it (" + "; ".join(f"{_short(x['what'], 90)}: about {x.get('parts') or 1} {x.get('difficulty') or 'moderate'} part(s)" for x in later) + "), planned once the first findings are in"
                    if later else "What comes after this stage is planned once the first findings are in, and is not in that price"))

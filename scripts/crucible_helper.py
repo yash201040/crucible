@@ -664,7 +664,9 @@ def summary(run: Path) -> dict:
 TRIAL_START, TRIAL_MIN = 0.015, 0.035      # weighted agents one draws on average, to begin with and by the minute (engine: the same); for a session that left no record
 HEAVY = 4               # places a session takes that builds or runs test suites itself (six of those at once: load 300 on 8 cores)
 BUSY_WAIT = 180         # seconds that starts wait, once for all of them, for a machine that has more than twice as much to do as it has cores
+PATIENCE = 15           # seconds a session has to end by itself when the run is stopped
 STAND_IN = "# Sessions of this run go through its pool"
+COMMAND = re.compile(r"(?:mcp|plugins?|config|update|upgrade|doctor|install|import|auth|auto-mode|agents|gateway|purge|accept-program|attach|logs|respawn|rm|setup-token)$")      # the first word of a call that is no session
 
 
 def places(run=None) -> int:
@@ -675,29 +677,33 @@ def places(run=None) -> int:
         return max(4, min(12, os.cpu_count() or 4))
 
 
-def _real_claude():
+def _real_claude(run=None):
     """The program behind the stand-ins of the same name: this run's, and those of another run that this one was started from."""
+    been = [x for x in os.environ.get("CRUCIBLE_CLAUDE", "").split(os.pathsep) if x]      # as which programs of this name the calls that led here went on
     for d in (os.environ.get("PATH") or os.defpath).split(os.pathsep):
         f = shutil.which("claude", path=d) if d else None
         with contextlib.suppress(OSError):
             if f:
                 with open(f, "rb") as x:
-                    if STAND_IN.encode() not in x.read(300):
-                        return f
-    return None
+                    head = x.read(300)
+                # a script of that name that was here before and asks for `claude` again wants the next one, and the program itself does so for a new session
+                if STAND_IN.encode() not in head and not (f in been and head.startswith(b"#!") and "/@anthropic-ai/" not in os.path.realpath(f)):
+                    return f, been
+    # none in PATH: the one that stood there when the run was launched (a trial may have an environment of its own), or the last one that was here before
+    noted = (_read(hdir(run) / "config.json", {}) or {}).get("trial_claude") if run else None
+    return next((f for f in (None if noted in been else noted, *been[::-1]) if f and os.access(f, os.X_OK)), None), been
 
 
 def open_pool(run: Path, at_once=None) -> dict:
     """Before a launch: the stand-ins for `claude` in <run>/bin, and what the engine is told about them. at_once: a number the user set."""
     run = Path(run).resolve()
-    real = _real_claude()
+    real = _real_claude()[0]
     if not real or os.pathsep in str(run):               # a folder with such a name cannot stand in PATH
         return {}
     hdir(run).mkdir(parents=True, exist_ok=True)
     (hdir(run) / "STOP").unlink(missing_ok=True)
-    if at_once:
-        with locked(run):
-            _write(hdir(run) / "config.json", {**(_read(hdir(run) / "config.json", {}) or {}), "trial_places": int(at_once)})
+    with locked(run):
+        _write(hdir(run) / "config.json", {**(_read(hdir(run) / "config.json", {}) or {}), "trial_claude": real, **({"trial_places": int(at_once)} if at_once else {})})
     py, me, real = shlex.quote(sys.executable or "python3"), shlex.quote(str(HERE)), shlex.quote(real)
     for d, word in ((run / "bin", "trial"), (run / "bin" / "heavy", "trial-heavy")):
         d.mkdir(exist_ok=True)
@@ -796,6 +802,24 @@ def _value(argv: list, *names):
     return None
 
 
+def _flag(argv: list, short: str, long: str) -> bool:
+    """Is this flag set? -c, -p and at the end -r may stand in one word (-cp)."""
+    return any(x == long or re.fullmatch(f"-(?=[cpr]*{short})[cp]*r?", x) for x in argv)
+
+
+def _below(pid: int) -> list:
+    """Every process this one has started, itself or through others."""
+    kids, out, todo = {}, [], [pid]
+    for line in subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True).stdout.splitlines():
+        p, parent = map(int, line.split())
+        kids.setdefault(parent, []).append(p)
+    while todo:
+        new = kids.get(todo.pop(), [])
+        out += new
+        todo += new
+    return out
+
+
 def _ended(pid: int):
     """What to ask again and again whether this process has ended, which takes up to two seconds each time. It is no child of
     ours, and one that its own parent has not collected yet counts as ended."""
@@ -829,8 +853,9 @@ def _beside(run: Path, pid: int, over, held: list, sid, t0: float, about: dict):
     while not ended():
         if over():
             ending = ending or now()
-            with contextlib.suppress(OSError):
-                os.kill(pid, signal.SIGKILL if now() - ending > 15 else signal.SIGTERM)
+            for p in [*_below(pid), pid]:                # and all it has started: a script in front of it does not pass this on, and one that has to be ended cannot
+                with contextlib.suppress(OSError):
+                    os.kill(p, signal.SIGKILL if now() - ending > PATIENCE else signal.SIGTERM)
     t1 = now()
     for f in held[1:]:                                   # the places; the first one is the run's own lock, kept until the record is written
         f.close()
@@ -849,13 +874,16 @@ def _beside(run: Path, pid: int, over, held: list, sid, t0: float, about: dict):
 
 def cmd_trial(run: Path, argv: list, need: int = 1) -> int:
     """`claude` with a place and a record. This process becomes the session, so its caller has the very thing it asked for."""
-    real = _real_claude()
-    if not real or os.environ.get("CRUCIBLE_TRIAL") == str(os.getpid()):      # or what we became led back to us: never round and round
+    real, been = _real_claude(run)
+    if not real or been.count(real) > 8:                 # or what we became leads back to us, and there is nothing else to become: never round and round
         print("claude: command not found" + (f" ({real} calls the stand-in of the run again)" if real else ""), file=sys.stderr); return 127
     if signal.getsignal(signal.SIGINT) != signal.SIG_IGN:
         signal.signal(signal.SIGINT, signal.SIG_DFL)     # ended while it waits: without a python trace
-    env = dict(os.environ)
-    if any(x in ("-p", "--print") for x in argv) and hdir(run).is_dir():      # else a version, a setting, a session with a person: nothing to share or to count
+    env = {**os.environ, "CRUCIBLE_CLAUDE": os.pathsep.join([*been, real])}
+    said = argv[:argv.index("--")] if "--" in argv else argv
+    sid, mine = _value(said, "--session-id") or _value(said, "--resume", "-r", "-pr", "-cpr"), os.environ.get("CRUCIBLE_TRIAL")
+    again = mine and mine in (sid, str(os.getpid()), str(os.getppid()))      # a script of that name passes on the very session that has its place already
+    if _flag(said, "p", "--print") and not again and not COMMAND.match(argv[0]) and hdir(run).is_dir():      # else a version, a setting, a session with a person: nothing to share or to count
         over, asked, held = (lambda: (hdir(run) / "STOP").exists()), now(), []
         try:
             held = _place(run, need, over)
@@ -863,8 +891,7 @@ def cmd_trial(run: Path, argv: list, need: int = 1) -> int:
             pass
         if held is None or over():
             print("this run has ended or was stopped: no more sessions start for it", file=sys.stderr); return 3
-        sid = _value(argv, "--session-id") or _value(argv, "--resume", "-r")
-        if not sid and not any(x in ("-c", "--continue", "-r", "--resume", "--no-session-persistence") for x in argv):
+        if not sid and not (_flag(said, "c", "--continue") or _flag(said, "r", "--resume") or "--no-session-persistence" in said):
             sid = str(uuid.uuid4())
             argv = ["--session-id", sid, *argv]
         me, t0, about = os.getpid(), now(), {"heavy": need > 1, "cwd": ""}
@@ -882,8 +909,9 @@ def cmd_trial(run: Path, argv: list, need: int = 1) -> int:
                 finally:
                     os._exit(0)
             os.waitpid(first, 0)
-        os.nice(5)                                       # the agents and whoever sits at this machine come first
-        env["CRUCIBLE_TRIAL"] = str(os.getpid())
+        with contextlib.suppress(OSError):               # one that was started with `nice -n 20` is as far back as it can be: macOS refuses another step
+            os.nice(5)                                   # the agents and whoever sits at this machine come first
+        env["CRUCIBLE_TRIAL"] = sid or str(os.getpid())
     for x in (signal.SIGPIPE, signal.SIGXFSZ):           # python ignores these, and what is ignored would stay so for the session
         signal.signal(x, signal.SIG_DFL)
     try:

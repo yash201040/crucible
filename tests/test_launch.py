@@ -202,6 +202,9 @@ class Arguments(Base):
             (td / "agent-x5.jsonl").write_text(json.dumps({"type": "user", "message": {"content": shown}}) + "\n")
             done = stopped()
             self.assertEqual((done["stage"], done["final"], done["caveats"], done["open_findings"]), ("reviewed", "verified", ["a typo", "unclear,\nand long"], []))
+        left = said["repair-check:a"].pop("points_left")      # a check that says nothing about them: all of them stand, also what the attacker saw
+        self.assertEqual((stopped()["caveats"], len(stopped()["open_findings"])), (["a typo", "slow", "unclear"], 1))
+        said["repair-check:a"]["points_left"] = left
         (td / "agent-x5.jsonl").unlink()      # the host deletes what agents were sent after a while: then all of them may be open
         self.assertEqual((stopped()["caveats"], len(stopped()["open_findings"])), (["a typo", "slow", "unclear"], 1))
         cut = stopped("repair-check:a")
@@ -250,6 +253,60 @@ class Arguments(Base):
             self.assertEqual(of(**check), ("in_rounds", None), what)
         self.assertEqual(of(integrity_ok=None, integrity_violation="None."), ("reviewed", "verified"))
         self.assertEqual(stopped({"solver:a:r1": claim(1), "critic:a:r1": {**ran, "verdict": "unrefuted", "objections": []}})["a"]["stage"], "in_rounds")      # an easy part waits for its reviewer
+
+    def test_the_record_takes_the_version_the_engine_takes(self):
+        rd, td = self.new(), self.here / "wf_stopped"
+        (rd / "plan").mkdir(exist_ok=True); td.mkdir()
+        (rd / "plan" / "plan-v1.json").write_text(json.dumps({"scopes": [{"id": "a", "title": "A", "difficulty": "trivial"}]}))
+        ran, claim = {"checks_run": [{"check": "x", "executed": True, "kind": "ran"}], "integrity_ok": True, "verdict": "minor_issues", "objections": []}, lambda n: {"status": "claim", "claim": f"version {n}"}
+        found = lambda i, **more: {"id": i, "severity": "major", "class": "behaviour", "issue": "x", **more}
+        def stopped(said):
+            (td / "journal.jsonl").write_text("".join(json.dumps(e) + "\n" for n, (l, r) in enumerate(said.items()) for e in ({"type": "started", "agentId": f"x{n}", "label": l}, {"type": "result", "agentId": f"x{n}", "result": r})))
+            a = json.loads(cr.build_checkpoint(rd, str(td), write=False))["scopes"][0]
+            return (a["stage"], a.get("final"), a["best_round"], [(o["id"], o["blocking"]) for o in a["open_findings"]]), [x["verdict"] for x in a["rounds"]]
+        two = lambda one, other: {"solver:a:r1": claim(1), "critic:a:r1": {**ran, **one}, "solver:a:r2": claim(2), "critic:a:r2": {**ran, **other}}
+        for what, said, want in (
+                ("a check that ran nothing has tested nothing", two({"verdict": "unrefuted", "checks_run": []}, {}), (("reviewed", "verified", 2, []), ["unverified", "minor_issues"])),
+                ("the version that passed, whatever the words of its verdict", two({"objections": [found("o1")]}, {"verdict": "major_issues", "objections": [found("o2", blocks_acceptance=False)]}), (("reviewed", "flawed", 2, [("o2", False)]), ["minor_issues", "major_issues"])),
+                ("a breach is a major issue", two({}, {"verdict": "unrefuted", "integrity_ok": False}), (("reviewed", "verified", 1, []), ["minor_issues", "major_issues"])),
+                *((f"a major finding that never blocks: {c}", {"solver:a:r1": claim(1), "critic:a:r1": {**ran, "objections": [found("o1", **{"class": c})]}}, (("reviewed", "flawed", 1, [("o1", False)]), ["minor_issues"])) for c in cr.NEVER_BLOCKS),
+                ("two checkers side by side", {"solver:a:r1": claim(1), "critic:a:r1": {**ran, "objections": [found("o1", severity="minor")]}, "critic2:a:r1": {**ran, "verdict": "refuted", "objections": [found("o1")]}}, (("in_rounds", None, 1, [("o1", False), ("o1-b", True)]), ["refuted"])),
+                ("the second of them alone", {"solver:a:r1": claim(1), "critic:a:r1": None, "critic2:a:r1": ran}, (("reviewed", "verified", 1, []), ["minor_issues"]))):
+            self.assertEqual(stopped(said), want, what)
+        js = (REPO / "engine" / "crucible-engine.js").read_text()
+        self.assertIn(f"const NEVER_BLOCKS = {json.dumps(cr.NEVER_BLOCKS).replace(chr(34), chr(39))}", js)
+
+    def test_a_review_counts_for_the_version_it_was_about(self):
+        rd = self.new()
+        (rd / "approved-plan.json").write_text(json.dumps({"scopes": [{"id": "a", "title": "A", "difficulty": "moderate"}], "established": []}))
+        self.launch(rd, "--approved")
+        ran, claim = {"checks_run": [{"check": "x", "executed": True, "kind": "ran"}], "integrity_ok": True, "verdict": "unrefuted", "objections": []}, {"status": "claim", "claim": "five"}
+        ok = {"core_verdict": "core_holds", "material_flaws": [], "fixable_flaws": []}
+        def after(wf, *said):
+            self.host(rd, wf, [(f"{wf}-{n}", seat, f"{wf}-{seat}", r, 10) for n, (seat, r) in enumerate(said)])
+            return json.loads(self.cr("continue-info", rd))["parts"][0], json.loads((rd / "checkpoint.json").read_text())["scopes"][0]
+        said, a = after("wf_1", ("solver:a:r1", claim), ("critic:a:r1", ran), ("debunk:a:1", {**ok, "material_flaws": ["loses rows"]}), ("debunk:a:2", ok))
+        self.assertEqual((said, a["caveats"]), ("A: flawed (its flaws were still to be mended)", ["loses rows"]))
+        new = ("solver:a:r2", claim)
+        said, a = after("wf_2", new)                                           # taken up again, and stopped before anybody looked at the new version
+        self.assertEqual((said, a["caveats"], [u["round"] for u in a["unchecked"]], a["repair_open"]), ("A: flawed (there is a newer version that nobody has checked yet)", ["loses rows"], [2], True))
+        said, a = after("wf_2", new, ("critic:a:r2", ran), ("debunk:a:1", None), ("debunk:a:2", None))
+        self.assertEqual((said, a["best_round"], a["review"], "caveats" in a, "unchecked" in a), ("A: in_review", 2, [], False, False))
+        said, a = after("wf_2", new, ("critic:a:r2", ran), ("debunk:a:1", ok), ("debunk:a:2", ok))
+        self.assertEqual((said, a["best_round"], a["caveats"], "repair_open" in a), ("A: verified", 2, [], False))
+        said, a = after("wf_3", ("solver:a:r3", claim))                        # a part that holds is taken up once more: it is not finished until the new version is judged
+        self.assertEqual((said, a["best_round"], a["repair_open"]), ("A: verified (there is a newer version that nobody has checked yet)", 2, True))
+
+    def test_an_attempt_that_was_overtaken_is_no_newer_version(self):
+        rd = self.new()
+        (rd / "approved-plan.json").write_text(json.dumps({"scopes": [{"id": "a", "title": "A", "difficulty": "moderate"}], "established": []}))
+        self.launch(rd, "--approved")
+        ran, claim, ok = {"checks_run": [{"check": "x", "executed": True, "kind": "ran"}], "integrity_ok": True, "objections": []}, {"status": "claim", "claim": "five"}, {"core_verdict": "core_holds", "material_flaws": [], "fixable_flaws": []}
+        side = [("solver:a:r1", claim), ("critic:a:r1", {**ran, "verdict": "refuted"}), ("solver:a:r2", claim), ("solver:a:r3", claim), ("critic:a:r3", None), ("critic:a:r2", {**ran, "verdict": "unrefuted"}), ("debunk:a:1", ok), ("debunk:a:2", ok)]
+        self.host(rd, "wf_1", [(f"x{n}", seat, f"c{n}", r, 10) for n, (seat, r) in enumerate(side)])
+        self.assertEqual(json.loads(self.cr("continue-info", rd))["parts"], ["A: verified"])
+        a = json.loads((rd / "checkpoint.json").read_text())["scopes"][0]
+        self.assertEqual((a["best_round"], "unchecked" in a, "repair_open" in a), (2, False, False))
 
     def test_where_a_stopped_run_stands_is_said_in_words_the_front_desk_can_use(self):
         rd = self.planned("--approved")

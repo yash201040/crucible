@@ -2,7 +2,7 @@
 """Tests of helper sessions (scripts/crucible_helper.py): counted, capped, recorded and always closed. No model: the
 `claude` command is replaced by tests/fake_claude.py.
     python3 tests/test_helper.py"""
-import json, os, shlex, signal, subprocess, sys, tempfile, time, unittest
+import json, os, shlex, shutil, signal, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -405,7 +405,11 @@ class Trials(Base):
         (here / "real" / "claude").write_text(CLAUDE)
         (here / "real" / "claude").chmod(0o755)
         self.log = here / "log.txt"
-        self.env.update({"PATH": f"{here / 'real'}{os.pathsep}{self.env['PATH']}", "CRUCIBLE_PLACES": str(here / "places"), "FAKE_LOG": str(self.log)})
+        (here / "tools").mkdir()
+        (here / "tools" / "python3").symlink_to(sys.executable)
+        plain = os.pathsep.join([str(here / "tools"), "/usr/bin", "/bin"])
+        self.assertIsNone(shutil.which("claude", path=plain))      # nothing here may ever reach the real program behind the fake one
+        self.env.update({"PATH": f"{here / 'real'}{os.pathsep}{plain}", "CRUCIBLE_PLACES": str(here / "places"), "FAKE_LOG": str(self.log)})
 
     def pool(self, n=None):
         code = f"import sys, json; sys.path.insert(0, {str(REPO / 'scripts')!r}); import crucible_helper as h; print(json.dumps(h.open_pool({str(self.run_dir)!r}, {n!r})))"
@@ -521,9 +525,64 @@ class Trials(Base):
         self.assertEqual(self.trial("hi").wait(timeout=30), 0)
         self.recorded(1)
         self.assertEqual(h.trials(self.run_dir.parent / "run"), {})
-        (Path(self.tmp.name) / "real" / "claude").write_text(f"#!/bin/sh\nexec {self.told['bin']}/claude \"$@\"\n")      # one that leads back to the stand-in
-        r = self.trial("hi")
-        self.assertEqual((r.wait(timeout=20), "calls the stand-in of the run again" in r.stderr.read()), (127, True))
+        for how in ("exec ", ""):                                # one that leads back to the stand-in, and nothing else is there
+            (Path(self.tmp.name) / "real" / "claude").write_text(f"#!/bin/sh\n{how}{self.told['bin']}/claude \"$@\"\n")
+            r = self.trial("hi")
+            self.assertEqual((r.wait(timeout=20), r.stderr.read().count("calls the stand-in of the run again")), (127, 1), how)
+
+    def test_a_script_of_that_name_in_front_of_the_program_is_part_of_one_session(self):
+        wrap = Path(self.tmp.name).resolve() / "wrap"
+        wrap.mkdir()
+        self.env["PATH"] = f"{wrap}{os.pathsep}{self.env['PATH']}"
+        for i, (how, flags) in enumerate((('"$d/claude" "$@"; exit $?', []), ('exec "$d/claude" "$@"', []), ('"$d/claude" --verbose "$@"; exit $?', ["--no-session-persistence"])), 1):      # it runs the next one in PATH, or becomes it
+            (wrap / "claude").write_text(f'#!/bin/bash\nIFS=:; for d in $PATH; do [ "$d" != {wrap} ] && [ -x "$d/claude" ] && {{ unset IFS; {how}; }}; done\n')
+            (wrap / "claude").chmod(0o755)
+            self.pool(1)
+            p = self.trial("hi nest" if i == 1 else "hi", *flags)      # nest: and the session itself starts another one
+            self.assertEqual((p.wait(timeout=30), p.stdout.read().split("said: hi")[1:] != []), (0, True))
+            self.recorded(i + 1)
+        time.sleep(0.6)
+        self.assertEqual(h.trials(self.run_dir)["count"], 4)
+
+    def test_a_trial_with_an_environment_of_its_own_finds_the_program(self):
+        self.pool()
+        env = {"PATH": f"{self.told['bin']}{os.pathsep}/usr/bin{os.pathsep}/bin", **{k: self.env[k] for k in ("CRUCIBLE_PLACES", "CRUCIBLE_HELPER_PROJECTS", "FAKE_LOG")}}
+        r = subprocess.run(["claude", "-p"], input="hi", capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual((r.stdout[:8], r.returncode), ("said: hi", 0), r.stderr)
+        self.assertEqual(self.recorded(1)[0]["usd"], 4.7)
+
+    def test_a_session_is_known_by_its_flags_and_a_command_is_none(self):
+        self.pool()
+        (Path(self.tmp.name) / "real" / "claude").write_text("#!/bin/sh\necho \"$*\"\n")
+        said = lambda *a: subprocess.run(["claude", *a], stdin=subprocess.DEVNULL, capture_output=True, text=True, env={**self.env, "PATH": self.path()}, timeout=30).stdout.strip()
+        for a in (["mcp", "add", "x", "npx", "-p", "pkg"], ["mcp", "add", "x", "--", "npx", "-p", "pkg"], ["-c"], ["explain", "--", "-p"], ["-rp"]):
+            self.assertEqual(said(*a), " ".join(a))
+        self.assertEqual(h.trials(self.run_dir), {})
+        for a in (["-cp", "go on"], ["-pr", "abc", "go on"], ["-p", "-c", "go on"]):      # these go on with an earlier session: they get no number of their own
+            self.assertEqual(said(*a), " ".join(a))
+        self.assertRegex(said("--print", "x"), r"^--session-id [\w-]{36} --print x$")
+        self.assertEqual([one["session"] for one in self.recorded(4)[1]][:3], [None, "abc", None])
+
+    def test_a_stop_reaches_what_a_session_has_started(self):
+        kid, patience = Path(self.tmp.name) / "kid", h.PATIENCE
+        for i, deaf in enumerate(("", "trap '' TERM; "), 1):      # a script in front of the program does not pass the word on; the second one has to be ended by force
+            kid.write_text("")
+            p = subprocess.Popen(["sh", "-c", f"{deaf}sleep 60 & echo $! > '{kid}'; wait; sleep 60"], start_new_session=True)
+            self.assertTrue(self.until(lambda: kid.read_text().strip()))
+            h.PATIENCE = 0.5
+            try:
+                beside = os.fork()
+                if not beside:
+                    try:
+                        h._beside(self.run_dir, p.pid, lambda: True, [open(kid)], None, h.now(), {"waited": 0, "heavy": False, "cwd": ""})
+                    finally:
+                        os._exit(0)
+            finally:
+                h.PATIENCE = patience
+            self.assertEqual(p.wait(timeout=20), -signal.SIGKILL if deaf else -signal.SIGTERM)
+            self.assertTrue(self.until(lambda: not alive(kid.read_text())), deaf)
+            os.waitpid(beside, 0)
+            self.assertTrue(self.recorded(i)[1][-1]["stopped"])
 
     def test_a_stop_ends_what_runs_and_what_waits_and_the_next_launch_lifts_it(self):
         self.pool(1)
@@ -569,10 +628,13 @@ class Trials(Base):
         closed, odd = Path(self.tmp.name) / "closed", Path(self.tmp.name) / "odd"
         closed.mkdir(); closed.chmod(0o500); odd.mkdir()
         (odd / "json.py").write_text("raise SystemExit('a module of the project')\n")
-        self.assertEqual(self.trial("hi", env={"CRUCIBLE_PLACES": str(closed / "x")}).wait(timeout=20), 0)
+        p = self.trial("hi", env={"CRUCIBLE_PLACES": str(closed / "x")})
+        self.assertEqual(p.wait(timeout=20), 0, p.stderr.read())
+        r = subprocess.run(["nice", "-n", "20", "claude", "-p"], input="hi", capture_output=True, text=True, env={**self.env, "PATH": self.path()})
+        self.assertEqual((r.returncode, r.stdout.split()[:2]), (0, ["said:", "hi"]), r.stderr)      # there is no lower priority than that: nothing to give way with
         (Path(self.tmp.name) / "real" / "claude").write_text("#!/bin/sh\necho said: hi\n")
         self.assertEqual(subprocess.run(["claude", "-p"], input="hi", capture_output=True, text=True, cwd=odd, env={**self.env, "PATH": self.path(), "PYTHONPATH": str(odd)}).stdout.split()[:2], ["said:", "hi"])
-        self.recorded(2)
+        self.recorded(3)
         self.assertEqual(h.open_pool(self.run_dir.parent / "a:b"), {})      # such a folder cannot stand in PATH
 
 

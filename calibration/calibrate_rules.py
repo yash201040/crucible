@@ -238,6 +238,15 @@ def render(engine, spec, run: Path):
     return json.loads(out.stdout)
 
 
+def asks_for(engine, plan_, run: Path):
+    """What the engine would show the user for this plan. A rule that makes plans ask for more agents shows here (PROTECTED.md, 22)."""
+    try:
+        c = render(engine, {"runDir": str(run), "problem": "p", "plan": plan_, "label": "cost"}, run)
+        return {"agents": c["estimate"]["agents"], "week_pct": c["estimate"]["weeklyPct"], "minutes": c.get("minutes"), "trial_sessions": (c.get("trials") or {}).get("sessions", 0)}
+    except (RuntimeError, KeyError, TypeError) as x:
+        return {"error": str(x)[:200]}
+
+
 NEVER = ("test_strength", "out_of_part")
 CAPS = re.compile(r"\b(?:one|a single|two|three|four|\d+) (?:trial )?sessions? at (?:a time|once|most)|\bat most (?:one|two|three|four|\d+) (?:trial )?sessions? (?:at once|at a time|side by side|in parallel)|\bsessions? one (?:at a time|by one|after (?:the other|another))\b", re.I)
 
@@ -378,6 +387,8 @@ def run_cases(out: Path, engines, routes="", only=None, cases=None, timeout=900,
         if res.get("ok") and isinstance(res.get("result"), dict):
             rec["score"] = score(case, res["result"], new_rules="class: {" in json.dumps(p["schema"]) or '"class"' in json.dumps(p["schema"]))
             (run / "returned.json").write_text(json.dumps(res["result"], indent=1))
+            if case["kind"] == "planner":
+                rec["asks_for"] = asks_for(e, res["result"], run)
         done.write_text(json.dumps(rec, indent=1))
         print(f"{tag}: {'ok' if rec['ok'] else 'FAILED'} in {rec['seconds']} s {json.dumps(rec.get('score') or rec['error'])[:300]}", file=sys.stderr, flush=True)
         return rec
@@ -385,6 +396,9 @@ def run_cases(out: Path, engines, routes="", only=None, cases=None, timeout=900,
     with ThreadPoolExecutor(max_workers=jobs_n) as ex:
         recs = list(ex.map(one, jobs))
     (out / "summary.json").write_text(json.dumps(recs, indent=1))
+    for r in recs:
+        if r.get("asks_for"):
+            print(f"{r['case']}, {r['engine']}: {r['score'].get('scopes')} parts ask for {json.dumps(r['asks_for'])}", file=sys.stderr)
     print(f"{sum(1 for r in recs if (r.get('score') or {}).get('right'))} of {len(recs)} right; summary: {out / 'summary.json'}", file=sys.stderr)
     return labels
 

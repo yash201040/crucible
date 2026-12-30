@@ -202,6 +202,17 @@ test('a session of a model that an agent starts goes through the pool of the run
   for (const cmd of [`cd "${RUN}" && ./bin/claude -p hi`, `R="${RUN}"; PATH="$R/bin:$PATH" claude -p hi`, `cd "${RUN}/scopes" && export PATH="../bin:$PATH"; claude -p hi & claude -p ho`, 'bash -c "PATH=$POOL:$PATH claude -p hi"', 'python3 - <<EOF\nenv = {"PATH": f"{run}/bin:" + p}\nsubprocess.run(["claude", "-p", "hi"], env=env)\nEOF', 'python3 try.py claude -p',
     'claude mcp add x -- npx -y -p pkg cmd', 'claude -p --help', 'git commit -m "Use \\`claude -p\\` for a try"', `git commit -m "$(cat <<'EOF'\nTry claude -p\nEOF\n)"`, 'echo "then: claude -p hi"', "echo 'x=$(claude -p hi)'"])
     expect([cmd, await bash(cmd, card(), pool)]).toEqual([cmd, ''])
+  // a few lines of python or node start one by a call that is given these words, at once or by a name ...
+  const py = (...lines) => ["python3 - <<'EOF'", ...lines, 'EOF'].join('\n')
+  for (const cmd of [py('import subprocess as s', 's.run([', '  "claude", "--model", "sonnet",', '  "-p", prompt,', '], text=True)'), py("cmd = ['claude', '-p', x]", 'for i in range(3):', '    subprocess.Popen(cmd)'), py('p = await asyncio.create_subprocess_exec("claude", "-p", "hi")'), py('subprocess.run(["/opt/homebrew/bin/claude", "-p", "hi"])'),
+    `node -e 'require("child_process").spawnSync("claude", ["-p", "hi"])'`, `cd x && uv run python -c 'import subprocess; subprocess.run(["claude", "-p", "hi"])'`, 'claude -cp "go on"', 'claude -pr abc "go on"', 'find . -name a -exec claude -p {} \\;', 'ls | xargs -I ITEM -P 4 claude -p ITEM', 'ls | xargs -0 -n1 timeout 60 claude -p', 'script -q out.log claude -p hi'])
+    expect([cmd, await bash(cmd, card(), pool)]).toEqual([cmd, expect.stringMatching(/goes through this run's pool/)])
+  // ... and not by naming them: a refusal that hits a harmless command costs more than a session nobody counted
+  for (const cmd of [py("p = 'try.py'", 's = open(p).read()', `s = s.replace('["claude", "-p"]', '["claude", "--print"]')`, "open(p, 'w').write(s)"), py('from t import build', 'assert build("x") == ["claude", "-p", "x"]'), py('want = ["claude", "-p", "x"]', 'assert made == want'), py('print(["claude", "-p"])   # subprocess.run(["claude", "-p"])'),
+    py('open("try.py", "w").write("""import subprocess', 'subprocess.run(["claude", "-p", "hi"])', '""")'), py('subprocess.run(["claude", "--version"])'), py(`subprocess.run(["${RUN}/bin/claude", "-p", "hi"])`), `PATH="${RUN}/bin:$PATH" ` + py('subprocess.run(["claude", "-p", "hi"])'), `python3 -c 'print("x")' && grep -n '"claude", "-p"' try.py`,
+    `cat > "${RUN}/scopes/s1/try.py" <<'EOF'\nsubprocess.run(["claude", "-p", "hi"])\nEOF\npython3 "${RUN}/scopes/s1/try.py"`, 'find . -name claude -type d -exec mkdir -p {}/old \\;', 'find . -name "*.md" | xargs grep -l claude -p', 'ls | xargs -n1 grep -l claude -p', 'cmd=(claude -p hi); PATH="$R/bin:$PATH" "${cmd[@]}"', '. ./env.sh && claude -p hi', 'source env.sh; claude -p hi'])
+    expect([cmd, await bash(cmd, card(), pool)]).toEqual([cmd, ''])
+  for (const long of ['"' + 'x'.repeat(55000), "'claude',".repeat(5500), "run('claude',".repeat(4200), `c = ['claude', '-p'];`.repeat(2500), 'a = ('.repeat(9000)]) { const t = Date.now(); await bash(py(long), card(), pool); expect(Date.now() - t).toBeLessThan(1000) }
 })
 
 test('in a folder for temporary files that everybody shares, nothing is deleted by a pattern', async () => {

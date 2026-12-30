@@ -48,6 +48,7 @@ Stdlib only.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -1151,8 +1152,11 @@ def _said(xs) -> list:
     return [t for t in (str(x or "").strip() for x in (xs if isinstance(xs, list) else [])) if t and not NONE_ONLY.match(t)]
 
 
+NEVER_BLOCKS = ("test_strength", "out_of_part")      # the engine's own list
+
+
 def _blocking(o: dict) -> bool:
-    return o.get("severity") == "fatal" or (o.get("severity") == "major" and o.get("blocks_acceptance") is not False)
+    return o.get("class") not in NEVER_BLOCKS and (o.get("severity") == "fatal" or (o.get("severity") == "major" and o.get("blocks_acceptance") is not False))
 
 
 def _revision_failed(f: Path, td) -> bool:
@@ -1197,22 +1201,27 @@ def _latest_plan(run_dir: Path, td=None, res=None):
 
 
 def _returned(run_dir: Path, transcript=None) -> tuple:
-    """(what the agents of a run returned, by label; who was started, by label; the newest transcript folder). Since v6 over
-    every launch of the run (an agent carries the record of its seat); before, from the one journal."""
+    """(what the agents of a run returned, by label; who was started, by label; the newest transcript folder; when each began:
+    (label, whether it came to an end) -> its place in that order). Since v6 over every launch of the run (an agent carries the
+    record of its seat); before, from the one journal."""
     import crucible_launch as cl
     meta = json.loads((run_dir / "run-meta.json").read_text()) if (run_dir / "run-meta.json").exists() else {}
-    res, started = {}, {}
+    res, started, when, n = {}, {}, {}, itertools.count(1)
+    def order(events):
+        ended = {e.get("agentId") for e in events if e.get("type") == "result" and e.get("result") is not None}
+        for e in events:
+            if e.get("type") == "started" and e.get("label"):
+                started.setdefault(e["label"], e.get("agentId"))
+                when[e["label"], e.get("agentId") in ended] = next(n)
     store = cl.collect(run_dir, [transcript])
     if store:
-        for rec in store.values():      # in the order they finished: of two versions of one step the later one counts
+        for i, rec in enumerate(store.values()):      # launch by launch, in the order they began: of two versions of one step the later one counts
             lab = rec["k"].rsplit("|", 1)[0]
-            res[lab] = rec["r"]; started[lab] = rec["a"]
+            res[lab] = rec["r"]; started[lab] = rec["a"]; when[lab, True] = i - len(store)      # the host deletes journals after a while: what stands in none came first
         dirs = cl.launches_of(run_dir, [transcript])
         for d in dirs:
-            for e in cl._events(d):
-                if e.get("type") == "started" and e.get("label"):
-                    started.setdefault(e["label"], e.get("agentId"))
-        return res, started, str(dirs[-1]) if dirs else transcript or meta.get("transcriptDir")
+            order(cl._events(d))
+        return res, started, str(dirs[-1]) if dirs else transcript or meta.get("transcriptDir"), when
     td = transcript or meta.get("transcriptDir") or _locate_transcript(run_dir)[0]
     if td and (Path(td) / "journal.jsonl").exists():
         for line in (Path(td) / "journal.jsonl").read_text(errors="replace").splitlines():
@@ -1226,7 +1235,8 @@ def _returned(run_dir: Path, transcript=None) -> tuple:
                 lab = next((l for l, a in started.items() if a == e["agentId"]), None)
                 if lab:
                     res[lab] = e.get("result")
-    return res, started, td
+        order(cl._events(Path(td)))
+    return res, started, td, when
 
 
 def _planned_units(plan: dict, res: dict) -> list:
@@ -1296,11 +1306,40 @@ def _settled(votes: list, planned: int, appeal=None, repair=None, check=None, gi
     return "flawed" if final == "verified" and (matter or not check.get("repaired")) else final, once(matter + left + points + aside), False
 
 
-def _held_up(check: dict, findings: list) -> bool:
+def _attack(res: dict, sid: str, r: int) -> dict:
+    """The check of a version; where two checkers worked side by side, what the engine makes of both (its mergeCritics)."""
+    a, b = (res.get(f"{who}:{sid}:r{r}") for who in ("critic", "critic2"))
+    if not a or not b:
+        return a or b or {}
+    ids, both = {o.get("id") for o in a.get("objections") or []}, lambda k: (a.get(k) or []) + (b.get(k) or [])
+    return {**a, "verdict": min(a, b, key=lambda c: RANK.get(c.get("verdict"), 1)).get("verdict"), "checks_run": both("checks_run"), "integrity_ok": not (_breach(a) or _breach(b)),
+            "objections": (a.get("objections") or []) + [{**o, "id": f"{o['id']}-b"} if o.get("id") in ids else o for o in b.get("objections") or []],
+            "exhaustion": {"untried_avenues": [x for c in (a, b) for x in (c.get("exhaustion") or {}).get("untried_avenues") or []]}}
+
+
+def _breach(check: dict) -> bool:
+    return check["integrity_ok"] is False if isinstance(check.get("integrity_ok"), bool) else bool(_said([check.get("integrity_violation")]))
+
+
+def _ran(check: dict) -> bool:
+    return any(x.get("executed") and x.get("kind") != "inspected" for x in check.get("checks_run") or [])
+
+
+def _verdict(check: dict):
+    """As the engine counts it: a breach is a major issue whatever else is said, and a check that ran nothing has tested nothing."""
+    v = check.get("verdict")
+    return "major_issues" if _breach(check) and v != "refuted" else "unverified" if v == "unrefuted" and not _ran(check) else v
+
+
+def _held_up(check: dict, blocking: int) -> bool:
     """Whether the check of a version sent nothing back: what the engine asks for in its loop of rounds."""
-    return (check.get("verdict") in ("major_issues", "minor_issues", "unrefuted") and not any(o["blocking"] for o in findings)
-            and any(x.get("executed") and x.get("kind") != "inspected" for x in check.get("checks_run") or [])
-            and (check["integrity_ok"] is True if isinstance(check.get("integrity_ok"), bool) else not _said([check.get("integrity_violation")])))
+    return _verdict(check) in ("major_issues", "minor_issues", "unrefuted") and not blocking and _ran(check) and not _breach(check)
+
+
+def _best(rounds: list) -> dict:
+    """The round the engine takes as the best one: whose version passed its check, else the one with the mildest verdict; of two alike the later."""
+    claims = [x for x in rounds if x.get("solver_status") == "claim" and x.get("claim_file")]
+    return max(claims, key=lambda x: (bool(x.get("held_up")), RANK.get(x.get("verdict"), 1), x["round"]), default={})
 
 
 def _points_of(run_dir: Path, transcript, agent) -> dict:
@@ -1324,7 +1363,7 @@ def build_checkpoint(run_dir: Path, transcript=None, write=True):
     """checkpoint.json: where every unit stands, from what the run's agents returned.
     Agents that were still running when the run stopped are lost; everything they built on is kept.
     Returns the file's path, or with write=False the text without touching the file."""
-    res, started, td = _returned(run_dir, transcript)
+    res, started, td, when = _returned(run_dir, transcript)
     final = {}
     rj = run_dir / "result.json"
     plan, plan_path = _latest_plan(run_dir, td, res)
@@ -1348,7 +1387,7 @@ def build_checkpoint(run_dir: Path, transcript=None, write=True):
     for sid in ids:
         sd = run_dir / "scopes" / sid
         versions = sorted({int(m.group(1)) for l in res for m in [re.match(rf"^(?:solver|join):{re.escape(sid)}:r(\d+)$", l)] if m})
-        rounds = [r for r in versions if f"critic:{sid}:r{r}" in res]
+        rounds = [r for r in versions if _attack(res, sid, r)]
         rec = {"id": sid, "title": by_plan.get(sid, {}).get("title", sid), "difficulty": by_plan.get(sid, {}).get("difficulty"),
                "depends_on": by_plan.get(sid, {}).get("depends_on", []), "dir": str(sd), "rounds": [], "contract_path": None}
         if by_plan.get(sid, {}).get("parent"):
@@ -1357,29 +1396,36 @@ def build_checkpoint(run_dir: Path, transcript=None, write=True):
             rec["parts"] = [u["id"] for u in scopes_all if u.get("parent") == sid]
         if f"contract:{sid}" in res or (sd / "contract.md").exists():
             rec["contract_path"] = str(sd / "contract.md")
-        best, best_rank, avenues, untried = None, -1, {}, []
+        avenues, untried = {}, []
         for r in rounds:
-            sv, cr = made(sid, r) or {}, res[f"critic:{sid}:r{r}"] or {}
-            obs = (cr.get("objections") or []) + ((res.get(f"critic2:{sid}:r{r}") or {}).get("objections") or [])
-            rec["rounds"].append({"round": r, "solver_status": sv.get("status"), "claim": (sv.get("claim") or "")[:600], "verdict": cr.get("verdict"),
-                                  "blocking": sum(map(_blocking, obs)), "non_blocking": len(obs) - sum(map(_blocking, obs)),
+            sv, cr = made(sid, r) or {}, _attack(res, sid, r)
+            obs = cr.get("objections") or []
+            n = sum(map(_blocking, obs))
+            rec["rounds"].append({"round": r, "solver_status": sv.get("status"), "claim": (sv.get("claim") or "")[:600], "verdict": _verdict(cr),
+                                  "blocking": n, "non_blocking": len(obs) - n, **({"held_up": True} if _held_up(cr, n) else {}),
                                   "claim_file": str(sd / f"round-{r:02d}" / "claim.md"), "critique_file": str(sd / f"round-{r:02d}" / "critique.md")})
             for a in sv.get("avenues") or []:
                 avenues[a.get("avenue")] = a
-            if sv.get("status") == "claim" and RANK.get(cr.get("verdict"), 1) >= best_rank:
-                best_rank, best = RANK.get(cr.get("verdict"), 1), r
             untried = (cr.get("exhaustion") or {}).get("untried_avenues") or []
-        # made, and the run stopped before its check came back: nobody has judged it, but it is there (until v6.3: "not started")
+        best = _best(rec["rounds"]).get("round")
+        began = lambda *labels: next((when[l, True] for l in labels if (l, True) in when), None)
+        # a review, a ruling or a repair is about the version that was there when it began: after a continuation those of an earlier one say nothing about the new one
+        since = began(f"solver:{sid}:r{best}", f"join:{sid}:r{best}")
+        counts = lambda l, ended=True: (l, ended) in when and (since is None or when[l, ended] > since)
+        got = lambda role: res.get(f"{role}:{sid}") if counts(f"{role}:{sid}") else None
+        # made, and the run stopped before its check came back: nobody has judged it, but it is there (until v6.3: "not started").
+        # Where a version has passed its check, only one that was begun after that matters: not an attempt it was quicker than
+        passed = began(f"critic:{sid}:r{best}", f"critic2:{sid}:r{best}") if _best(rec["rounds"]).get("held_up") else None
         made_only = [{"round": r, "solver_status": sv.get("status"), "claim": (sv.get("claim") or "")[:600], "claim_file": str(sd / f"round-{r:02d}" / "claim.md")}
-                     for r in versions if r not in rounds for sv in [made(sid, r) or {}] if str(sv.get("claim") or "").strip()]
+                     for r in versions if r not in rounds and (passed is None or (began(f"solver:{sid}:r{r}", f"join:{sid}:r{r}") or 0) > passed) for sv in [made(sid, r) or {}] if str(sv.get("claim") or "").strip()]
         if made_only:
             rec["unchecked"] = made_only
         # the attack that stands is the best round's (after parallel attempts the last round is not the best one)
-        last_c = res.get(f"critic:{sid}:r{best or rounds[-1]}") if rounds else None
-        ruled = {x.get("id"): x for x in ((res.get(f"referee:{sid}") or {}).get("rulings") or []) if isinstance(x, dict)}
+        last_c = _attack(res, sid, best or rounds[-1]) if rounds else {}
+        ruled = {x.get("id"): x for x in ((got("referee") or {}).get("rulings") or []) if isinstance(x, dict)}
         cleared = lambda o: (ruled.get(o.get("id")) or {}).get("ruling") == "caveat" or ((ruled.get(o.get("id")) or {}).get("ruling") == "rejected" and (ruled.get(o.get("id")) or {}).get("check_executed"))
         rec["open_findings"] = [{"id": o.get("id"), "blocking": _blocking(o) and not cleared(o), "severity": o.get("severity"), "class": o.get("class"), "issue": o.get("issue"), "failing_check": o.get("failing_check")}
-                                for o in (last_c or {}).get("objections") or []]
+                                for o in last_c.get("objections") or []]
         if ruled:
             rec["referee"] = {"upheld": sum(1 for o in rec["open_findings"] if o["blocking"]), "ruled": len(ruled)}
         rec["untried_avenues"] = [a["avenue"] for a in avenues.values() if a.get("outcome") == "next"] + list(untried)
@@ -1387,11 +1433,11 @@ def build_checkpoint(run_dir: Path, transcript=None, write=True):
             rec["best_round"], rec["best_claim_file"] = best, str(sd / f"round-{best:02d}" / "claim.md")
         if rounds:
             rec["latest_claim_file"] = str(sd / f"round-{rounds[-1]:02d}" / "claim.md")
-        votes = [res[l] for l in sorted(res) if l.startswith(f"debunk:{sid}:") and res[l]]
-        deb_started = [l for l in started if l.startswith(f"debunk:{sid}:")]
+        votes = [res[l] for l in sorted(res) if l.startswith(f"debunk:{sid}:") and res[l] and counts(l)]
+        deb_started = [l for l in started if l.startswith(f"debunk:{sid}:") and (counts(l) or counts(l, False))]
         rec["review"] = [{"core_verdict": v.get("core_verdict"), "material_flaws": v.get("material_flaws", []), "fixable_flaws": (v.get("fixable_flaws") or [])[:8]} for v in votes]
-        repair_started, repair_done = f"repair:{sid}" in started, f"repair-check:{sid}" in res
-        if repair_done and (res.get(f"repair-check:{sid}") or {}).get("repaired") and res.get(f"repair:{sid}"):
+        mended, chk = got("repair"), got("repair-check")
+        if mended and (chk or {}).get("repaired"):
             rec["best_claim_file"] = str(sd / "debunk" / "repair" / "claim.md")
         if sid in final:
             rec["stage"], rec["final"] = "finished", final[sid].get("final")
@@ -1400,18 +1446,17 @@ def build_checkpoint(run_dir: Path, transcript=None, write=True):
                 rec["open_findings"] = [{**{"id": o.get("id"), "severity": o.get("severity"), "class": o.get("class"), "issue": o.get("issue"), "failing_check": o.get("check")}, **full.get(o.get("id"), {}), "blocking": bool(o.get("blocking"))}
                                         for o in final[sid]["open"]]
                 rec["caveats"] = final[sid].get("caveats") or []
-        elif votes and (len(votes) == len(deb_started) or any(f"{x}:{sid}" in started for x in ("appeal", "repair"))):      # what follows the reviews has begun: one of them failed, and none is still to come
+        elif votes and (len(votes) == len(deb_started) or any(counts(f"{x}:{sid}", ended) for x in ("appeal", "repair") for ended in (True, False))):      # what follows the reviews has begun: one of them failed, and none is still to come
             rec["stage"] = "reviewed"
-            chk = res.get(f"repair-check:{sid}")
             given = _points_of(run_dir, transcript, started.get(f"repair-check:{sid}")) if chk else {}
-            rec["final"], rec["caveats"], owed = _settled(votes, len(deb_started), res.get(f"appeal:{sid}"), res.get(f"repair:{sid}"), chk, given)
-            if owed:
+            rec["final"], rec["caveats"], owed = _settled(votes, len(deb_started), got("appeal"), mended, chk, given)
+            if owed or made_only:                  # or the part was taken up again, and its newer version is still to be checked
                 rec["repair_open"] = True
-            if given and chk.get("repaired"):      # what the attacker saw was among these points: what is left of it stands under caveats now
+            if given and chk.get("repaired") and isinstance(chk.get("points_left"), list):      # what the attacker saw was among these points: what is left of it stands under caveats now
                 rec["open_findings"] = [o for o in rec["open_findings"] if o["blocking"]]
         elif deb_started:
             rec["stage"] = "in_review"
-        elif best and rec["difficulty"] == "trivial" and not made_only and _held_up(last_c or {}, rec["open_findings"]):
+        elif best and rec["difficulty"] == "trivial" and not made_only and _held_up(last_c, sum(o["blocking"] for o in rec["open_findings"])):
             # a trivial part gets no reviewers: its check is all that was planned for it, and it passed
             rec["stage"], rec["final"] = "reviewed", "flawed" if any(o.get("severity") != "minor" for o in rec["open_findings"]) else "verified"
         elif rounds or made_only:
@@ -1449,9 +1494,8 @@ def build_checkpoint(run_dir: Path, transcript=None, write=True):
                 for k in ("best_round", "best_claim_file", "latest_claim_file"):  # an earlier best claim stands while this session has none
                     if k not in rec and o.get(k):
                         rec[k] = o[k]
-                cl = [x for x in rec["rounds"] if x.get("solver_status") == "claim" and x.get("claim_file")]
-                if have and cl and "/debunk/repair/" not in str(rec.get("best_claim_file")):  # ranked over every session's rounds, as one session does
-                    top = max(cl, key=lambda x: (RANK.get(x.get("verdict"), 1), x["round"]))
+                top = _best(rec["rounds"])
+                if have and top and "/debunk/repair/" not in str(rec.get("best_claim_file")):  # ranked over every session's rounds, as one session does
                     rec["best_round"], rec["best_claim_file"] = top["round"], top["claim_file"]
                 if not have:  # its agents of this session finished no round (resumed scope stopped in flight): the earlier attack still stands
                     rec.update({k: o[k] for k in ("open_findings", "untried_avenues", "last_attack_blocking") if o.get(k) is not None})
@@ -1466,8 +1510,8 @@ def build_checkpoint(run_dir: Path, transcript=None, write=True):
           "built": time.strftime("%Y-%m-%dT%H:%M:%S"), "agents_finished": len(res), "agents_lost_in_flight": lost,
           "stages": {k: sum(1 for x in scopes if x["stage"] == k) for k in ("finished", "reviewed", "in_review", "in_rounds", "gathering", "contract_only", "not_started")},
           "scopes": scopes,
-          "how_to_read": "stage: finished (the run ended normally; final = its status), reviewed (attacker and review panel done, or a trivial scope whose attacker found nothing that sends it back; caveats = what is still open on it: a flaw named only under review was mended; repair_open = the run stopped before those flaws were mended), in_review (survived the attacker; review incomplete), "
-                         "in_rounds (best attempt so far; open_findings are from the last attack; unchecked = finished versions whose attack had not ended: nobody has judged them), gathering (its parts or finders have begun to report, nothing is joined yet: read the parts, or its files), "
+          "how_to_read": "stage: finished (the run ended normally; final = its status), reviewed (attacker and review panel done, or a trivial scope whose attacker found nothing that sends it back; caveats = what is still open on it: a flaw named only under review was mended; repair_open = the run stopped before those flaws were mended, or before a newer version, listed under unchecked, was judged), in_review (survived the attacker; review incomplete), "
+                         "in_rounds (best attempt so far; open_findings are from the last attack; unchecked = finished versions whose attack had not ended: nobody has judged them; next to a version that passed its attack, only newer ones), gathering (its parts or finders have begun to report, nothing is joined yet: read the parts, or its files), "
                          "contract_only, not_started. A unit with parts is a team; a part names its parent. Blocking findings are what kept a scope from being accepted."}
     if not write:
         return json.dumps(ck)
@@ -1496,7 +1540,7 @@ def continue_info(path: Path) -> int:
     ho = run_dir / "crucible-handoff.md"
     n = 1 + max([int(re.sub(r"\D", "", p.stem) or 1) for p in run_dir.glob("context-continue*")] or [0])
     print(json.dumps({"runDir": str(run_dir), "problem": _problem_text(run_dir), "handoff": str(ho) if ho.exists() else None, "stages": d.get("stages"),
-                      "parts": [f"{s.get('title') or s['id']}: {s.get('final') or s['stage']}" + (" (its flaws were still to be mended)" if s.get("repair_open") else " (a finished version nobody has checked yet)" if s.get("unchecked") else "")
+                      "parts": [f"{s.get('title') or s['id']}: {s.get('final') or s['stage']}" + ((" (there is a newer version that" if s.get("final") else " (a finished version") + " nobody has checked yet)" if s.get("unchecked") else " (its flaws were still to be mended)" if s.get("repair_open") else "")
                                 for s in d.get("scopes", []) if not s.get("parent")],
                       "write_what_is_new_to": str(run_dir / f"context-continue{n if n > 1 else ''}.md")}, indent=1, ensure_ascii=False))
     return 0

@@ -100,16 +100,25 @@ export const veil = (text, closed, run, cwd, home0, command) => {
 // ended: the commands that end processes by a name or a pattern which others on this machine may share (pkill, killall, kill with
 // what pgrep found), or all of the user's at once (kill -9 -1). By number, by a variable or by a full path of one's own is fine.
 // models: the sessions of a model it starts (claude -p), also from a string it hands to a shell, inside $( ), through xargs or from
-// a few lines of python: { path: which claude ('' = the first in PATH, null = a variable says), dirs: what it puts into PATH
-// (null = a variable) }. What a script file of its own starts is not seen; its author is told of the pool, and that is all.
+// a few lines of python or node: { path: which claude ('' = the first in PATH, null = a variable says), dirs: what it puts into PATH
+// (null = a variable, or a file it reads in) }. What a script file of its own starts is not seen; its author is told of the pool, and
+// that is all. A refusal that hits a harmless command costs more than a session nobody counted: in doubt it is none.
 const TOKEN = /[ \t]+|\\\n|(?<=^|[\s;])#[^\n]*|(?:\d*>&\d?-?|<&\d?)|(\d*>>?\|?|&>>?|<<<|<)|(&&|\|\|?|[;&\n(){}])|((?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\.|[^\s'"\\;|&<>()])+)/g
 const TREE = ['checkout', 'switch', 'restore', 'clean', 'rebase', 'merge', 'pull', 'cherry-pick', 'revert', 'am']
 const BEFORE = ['sudo', 'time', 'timeout', 'gtimeout', 'command', 'exec', 'env', 'nohup', 'nice', 'setsid', 'caffeinate', 'stdbuf', 'arch', 'then', 'do', 'else', 'if', 'while', 'until', '!']
 const TAKES = { env: /^(?:-[uC]|--unset|--chdir)$/, timeout: /^(?:-[ks]|--kill-after|--signal)$/, gtimeout: /^(?:-[ks]|--kill-after|--signal)$/, nice: /^-n$/, sudo: /^-[ugp]$/, caffeinate: /^-[tw]$/, exec: /^-a$/ }      // their options whose value is a word of its own
 const CARRIES = ['xargs', 'parallel', 'npx', 'bunx', 'script', 'find']      // they start a command that stands further back among their words
-const CLAUDE = /^(?:.*\/)?claude(?:-code)?(?:@[\w.-]+)?$/, NO_SESSION = /^(?:mcp|plugins?|config|update|upgrade|doctor|install|auth|agents|setup-token)$/
+const CLAUDE = /^(?:.*\/)?claude(?:-code)?(?:@[\w.-]+)?$/, NO_SESSION = /^(?:mcp|plugins?|config|update|upgrade|doctor|install|import|auth|auto-mode|agents|gateway|purge|accept-program|attach|logs|respawn|rm|setup-token)$/
 const INNER = /\$\(((?:[^()]|\([^()]*\))*)|`([^`]*)`/g      // a command inside a string in double quotes (its end may be missing: quotes within quotes are not followed)
-const INLINE = [/\b(?:python[\d.]*|node)\b[^\n;|&]*(?:\s-[ce]\b|<<)/, /["']claude["']\s*,[^\])]{0,300}?["'](?:-p|--print)["']/, /PATH[^\n]{0,160}\/bin/]
+const PRINT = /^(?:-[cp]*p[cp]*r?|--print)$/, OWN_PATH = /PATH[^\n]{0,160}\/bin/
+// a few lines of python or node: the sessions they start themselves, in a call that is given its words one by one or by a name.
+// What stands in a string is a word there, never code: a list of these words that is compared, printed or written to a file starts nothing
+const CODE = /^(?:.*\/)?(?:python[\d.]*|node)$/, RUNS = '(?:run|Popen|call|check_call|check_output|spawn(?:Sync)?|execFile(?:Sync)?|execa|create_subprocess_exec|exec[lv]p?e?)'
+const lines = code => {
+  const said = [], text = code.replace(/("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|(?:#|\/\/)[^\n]*/g, (m, s) => (s ? `\u0002${said.push(s.replace(/^("""|'''|[\s\S])([\s\S]*)\1$/, '$2')) - 1}\u0002` : ''))
+  return [...text.matchAll(/\b(\w+)\s*([(=])\s*[[(]?\s*\u0002(\d+)\u0002\s*,([^\])]{0,400})/g)].filter(([, name, how, first, more]) => CLAUDE.test(said[first]) && [...more.matchAll(/\u0002(\d+)\u0002/g)].some(x => PRINT.test(said[x[1]]))
+    && (how === '(' ? new RegExp(`^${RUNS}$`).test(name) : new RegExp(`\\b${RUNS}\\(\\s*${name}\\b`).test(text))).map(m => said[m[3]])
+}
 const LISTS = ['ls', 'find', 'stat', 'test', '[', '[[', 'echo', 'printf', 'mkdir', 'touch', 'cd', 'pushd', 'popd', 'git']      // they do not show what is in a file they name
 const PROGRAM = ['grep', 'egrep', 'fgrep', 'rg', 'sed', 'awk', 'gawk', 'jq']      // their first word is what to look for or to do, not a file
 const VALUED = /^(?:--(?:exclude|include|filter|exclude-from|include-from|files-from|rsh|log-file|suffix|mode|owner|group)|-[efSmog])$/      // an option of cp, install or rsync whose value is a word of its own
@@ -129,9 +138,9 @@ const wordOf = raw => {
 }
 export const doings = (command, cwd, home0, dirs = []) => {
   if (String(command || '').length > LONG) return { changed: [], read: [], ended: [], models: [] }
-  const text = String(command || '').replace(/<<-?\s*\\?(['"]?)([\w.-]+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, '$3')      // what a heredoc holds is no command
+  const given = [], text = String(command || '').replace(/<<-?\s*\\?(['"]?)([\w.-]+)\1([^\n]*)\n([\s\S]*?)\n[ \t]*\2[ \t]*(?=\n|$)/g, (m, q, end, more, body) => ` <<<\u0001${given.push(body) - 1} ${more}`)      // what a heredoc holds is no command; python may read it
   const out = [], read = [], ended = [], models = [], outer = [], left = []      // outer: the folder in force before each open bracket; left: those pushd left
-  let base = cwd, words = [], into = '', cmd = '', listed = '', asks = ''      // listed: what this pipeline has found by name; asks: the command that $( feeds
+  let base = cwd, words = [], into = '', cmd = '', listed = '', asks = '', fed = '', list = false      // listed: what this pipeline has found by name; asks: the command that $( feeds; fed: the heredoc of this command; list: inside name=( )
   const at = w => (!w || !w.known || !w.text || (base === null && !/^[/~]/.test(w.text)) ? null : clean(w.text, base, home0))
   const put = (w, how) => { const p = at(w); if (p && !under(p, '/dev')) out.push({ path: p, how }) }
   const see = w => { const p = at(w); if (p) read.push(w.full ? { path: clean(w.full, base, home0), pattern: true } : { path: p }) }
@@ -144,12 +153,19 @@ export const doings = (command, cwd, home0, dirs = []) => {
   const FOUND = 'kill with the numbers that a search by name finds'
   const starts = (it, rest) => {      // claude with these words behind it: a session that nobody sits at, or something else
     const till = rest.findIndex(x => x.text === '--'), said = (till < 0 ? rest : rest.slice(0, till)).map(x => x.text)
-    if (said.some(x => /^(?:-p|--print)$/.test(x)) && !said.some(x => /^(?:-h|--help|-v|--version)$/.test(x)) && !NO_SESSION.test(said[0])) models.push({ path: !it.text.includes('/') ? '' : at(it), dirs })
+    if (said.some(x => PRINT.test(x)) && !said.some(x => /^(?:-h|--help|-v|--version)$/.test(x)) && !NO_SESSION.test(said[0])) models.push({ path: !it.text.includes('/') ? '' : at(it), dirs })
   }
   const within = t => { models.push(...doings(t, base, home0, dirs).models) }
+  // of a command that starts another one: where that is claude, the place of claude among the words behind it, else -1
+  const carried = (name, rest) => {
+    if (name === 'find') return rest.findIndex((x, i) => i && CLAUDE.test(x.text) && /^-(?:exec|ok)(?:dir)?$/.test(rest[i - 1].text))
+    const i = rest.findIndex(x => CLAUDE.test(x.text)), named = /^-(?:[IJLnPRSsEdj]|-(?:replace|max-\w+|jobs|delimiter))$/
+    const front = rest.slice(0, Math.max(i, 0)).filter((x, k) => !(k && named.test(rest[k - 1].text)) && !BEFORE.includes(x.text) && !/^(?:-|\w+=|\d+[smh]?$)/.test(x.full || x.text))
+    return front.length > (name === 'script' ? 1 : 0) ? -1 : i      // another command stands before it, and claude is only one of that one's words
+  }
   const end = () => {
-    let w = words, led = ''
-    words = []; cmd = ''
+    let w = words, led = '', code = fed
+    words = []; cmd = fed = ''
     for (const x of w) if (x.text.startsWith('PATH=')) dirs = [...dirs, ...x.text.slice(5).split(':').filter(d => d && !/^\$\{?PATH\}?$/.test(d)).map(d => (/[$`]/.test(d) || (base === null && !/^[/~]/.test(d)) ? null : clean(d, base, home0)))]
     if (w.some((x, i) => x.text === 'command' && /^-[vV]/.test((w[i + 1] || {}).text || ''))) return      // it only asks where a command is
     for (let t; w.length; w = w.slice(TAKES[led] && TAKES[led].test(t) ? 2 : 1)) {
@@ -160,8 +176,11 @@ export const doings = (command, cwd, home0, dirs = []) => {
     if (!w.length) return
     const name = cmd = w[0].text.replace(/.*\//, ''), rest = w.slice(1), plain = rest.filter(x => !x.text.startsWith('-')), flag = r => rest.some(x => r.test(x.text))
     if (!LISTS.includes(name)) plain.slice(PROGRAM.includes(name) && !flag(/^(?:-\w*[ef]|--(?:regexp|expression|file)(?:=.*)?)$/) ? 1 : 0).forEach(see)
+    const lang = LISTS.includes(name) || PROGRAM.includes(name) ? -1 : w.findIndex(x => CODE.test(x.text)), c = w.findIndex((x, i) => lang >= 0 && i > lang && /^(?:-\w*[cep]|--eval|--print)$/.test(x.text))
+    if (lang >= 0) for (const p of lines(c >= 0 ? (w[c + 1] || { text: '' }).text : code)) models.push({ path: !p.includes('/') ? '' : at({ text: p, known: true }), dirs: OWN_PATH.test(command) ? [...dirs, null] : dirs })
     if (['cd', 'pushd'].includes(name)) { if (name === 'pushd') left.push(base); base = plain.length ? at(plain[0]) : home0 || null }
     else if (name === 'popd') base = left.length ? left.pop() : null
+    else if (['source', '.'].includes(name)) dirs = [...dirs, null]
     else if ((name === 'sed' && flag(/^(?:-[a-zA-Z]*i|--in-place)/)) || (name === 'perl' && flag(/^-(?!M)[a-zA-Z0]*i/))) plain.forEach(x => put(x, 'edit'))
     else if (['tee', 'truncate'].includes(name)) plain.forEach(x => put(x, name === 'tee' && flag(/^(?:-\w*a|--append)/) ? 'add' : 'write'))
     else if (['rm', 'mv', 'unlink', 'rmdir'].includes(name)) plain.forEach((x, i) => put(x, name === 'mv' && i === plain.length - 1 ? 'write' : 'rm'))
@@ -172,7 +191,7 @@ export const doings = (command, cwd, home0, dirs = []) => {
     else if (['pkill', 'killall'].includes(name) ? byName(rest) : name === 'kill' && rest.slice(1).some(x => x.text === '-1')) ended.push(w.map(x => x.full || x.text).join(' '))
     else if (CLAUDE.test(w[0].text)) starts(w[0], rest)
     else if ((/^(?:ba|z|da|k)?sh$/.test(name) && flag(/^-\w*c$/)) || name === 'eval') within(name === 'eval' ? rest.map(x => x.text).join(' ') : (rest[rest.findIndex(x => /^-\w*c$/.test(x.text)) + 1] || { text: '' }).text)
-    else if (CARRIES.includes(name) && rest.some(x => CLAUDE.test(x.text)) && !(name === 'xargs' && rest.some(x => x.text === 'kill'))) { const i = rest.findIndex(x => CLAUDE.test(x.text)); starts(rest[i], rest.slice(i + 1)) }
+    else if (CARRIES.includes(name) && carried(name, rest) >= 0) { const i = carried(name, rest); starts(rest[i], rest.slice(i + 1)) }
     else if (name === 'ps') listed = 'all'
     else if (['pgrep', 'pidof'].includes(name) || (name === 'grep' && listed && !flag(/^-\w*v/))) listed = byName(rest) && listed !== 'own' ? 'by name' : 'own'
     else if (name === 'xargs' && listed === 'by name' && rest.some(x => x.text === 'kill')) ended.push(FOUND)
@@ -195,16 +214,16 @@ export const doings = (command, cwd, home0, dirs = []) => {
     if (m[1]) into = m[1].includes('>>') ? 'add' : m[1].includes('>') ? 'write' : m[1] === '<' ? 'in' : 'text'
     else if (m[2]) {
       const feeds = m[2] === '(' && words.length && words[words.length - 1].text.endsWith('$')
+      if (list || (m[2] === '(' && words.length && /^\w+\+?=$/.test(words[words.length - 1].text))) { list = m[2] !== ')'; words = []; continue }      // words kept under a name: no command yet
       end(); into = ''
       if (m[2] === ')' && asks === 'kill' && listed === 'by name') ended.push(FOUND)
       if (m[2] !== '|') { listed = ''; asks = feeds ? cmd : '' }
       if (m[2] === '(') outer.push(base); else if (m[2] === ')' && outer.length) base = outer.pop()      // a cd in brackets ends with them
-    } else if (m[3]) { const w = wordOf(m[3]); if (into) { if (into === 'in') see(w); else if (into !== 'text') put(w, into); into = '' } else words.push(w)
+    } else if (m[3]) { const w = wordOf(m[3]); if (into) { if (into === 'in') see(w); else if (into !== 'text') put(w, into); else if (w.text[0] === '\u0001') fed = given[+w.text.slice(1)] || ''; into = '' } else if (!list) words.push(w)
       if (/\$\(|`/.test(m[3])) for (const part of m[3].match(/'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S]|[^'"\\]+/g) || []) if (part[0] === '"') for (const x of part.replace(/\\[`$\\]/g, '').matchAll(INNER)) within((x[1] || x[2] || '').replace(/\\"/g, '"'))
     }
   }
   end()
-  if (INLINE[0].test(command) && INLINE[1].test(command)) models.push({ path: '', dirs: INLINE[2].test(command) ? [...dirs, null] : dirs })
   return { changed: out, read, ended, models }
 }
 export const changes = (command, cwd, home0) => doings(command, cwd, home0).changed

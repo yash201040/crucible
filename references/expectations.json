@@ -261,7 +261,7 @@
    "baseline": 0.82,
    "op": "<=",
    "target": 0.33,
-   "why": "in the same run such sessions drew about 28% of a week, 2.5 times what the agents did. The approval had named about 5% for all kinds of extra sessions, and nothing counted them. A third over the plan is the room the ceiling leaves for them",
+   "why": "in the same run such sessions drew about 28% of a week, 2.5 times what the agents did. The approval had named about 5% for all kinds of extra sessions, and nothing counted them. A third over the plan is the room the ceiling leaves for them. Judge it on runs whose trials take hours: the plan does not count what checkers start, and in two small test runs their sessions of a few seconds came to most of it (0.89 and 0.82 beyond the plan, for half a percent of a week)",
    "status": "open",
    "checked": []
   }

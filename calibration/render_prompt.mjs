@@ -4,6 +4,7 @@
 //
 // spec: { label, runDir, problem, depth?, plan, contract?, submission?, critic? }
 //   label       the agent whose prompt is wanted: planner | plan-critic:v1 | contract:<id> | solver:<id>:r1 | critic:<id>:r1 | referee:<id>
+//               "cost" prints what the engine would show the user for this plan instead of a prompt
 //   plan        the plan the run works on (for label "planner" it is only what the stub planner answers)
 //   contract    what the contract writer "returned"; submission: what every solver "returned"; critic: what every attacker "returned"
 // The engine runs with scripted answers and no model call, exactly as in tests/mock.mjs, so a calibration probe tests
@@ -34,7 +35,8 @@ async function agent(prompt, o) {
 const parallel = async th => Promise.all(th.map(t => t().catch(() => null)))
 const pipeline = async (items, ...stages) => Promise.all(items.map(async (it, i) => { let v = it; try { for (const s of stages) v = await s(v, it, i); return v } catch (e) { return null } }))
 const fn = new Function('args', 'budget', 'agent', 'parallel', 'pipeline', 'phase', 'log', `return (async () => { ${src} })()`)
-const args = { runDir: spec.runDir, problem: spec.problem, depth: spec.depth || 'standard', noReflect: true, ...(spec.label === 'planner' || spec.label.startsWith('plan-critic') ? {} : { plan: spec.plan }), ...(spec.args || {}) }
-await fn(args, { total: null, spent: () => 0, remaining: () => Infinity }, agent, parallel, pipeline, () => {}, () => {})
+const args = { runDir: spec.runDir, problem: spec.problem, depth: spec.depth || 'standard', noReflect: true, ...(spec.label === 'planner' || spec.label.startsWith('plan-critic') ? {} : { plan: spec.plan }), ...(spec.label === 'cost' ? { planOnly: true } : {}), ...(spec.args || {}) }
+const res = await fn(args, { total: null, spent: () => 0, remaining: () => Infinity }, agent, parallel, pipeline, () => {}, () => {})
+if (spec.label === 'cost') seen.cost = res.cost
 if (!seen[spec.label]) { console.error(`the engine never called ${spec.label}; it called: ${Object.keys(seen).join(' ')}`); process.exit(1) }
 process.stdout.write(JSON.stringify(seen[spec.label]))
